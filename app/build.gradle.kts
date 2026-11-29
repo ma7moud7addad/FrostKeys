@@ -124,7 +124,7 @@ android {
             }
             variant.outputs.forEach { output ->
                 if (output is com.android.build.api.variant.impl.VariantOutputImpl) {
-                    output.outputFileName = "FrostKeys_${defaultConfig.versionName}-${variant.buildType}.apk"
+                    output.outputFileName = "MacBoard_${defaultConfig.versionName}-${variant.buildType}.apk"
                 }
             }
         }

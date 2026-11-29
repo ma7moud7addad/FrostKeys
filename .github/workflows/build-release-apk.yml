@@ -58,7 +58,7 @@ jobs:
       - name: Upload release APK
         uses: actions/upload-artifact@v4
         with:
-          name: FrostKeys-release
+          name: MacBoard-release
           path: app/build/outputs/apk/release/*-release.apk
           if-no-files-found: error
 

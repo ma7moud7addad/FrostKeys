@@ -9,11 +9,11 @@
     xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2"
     tools:ignore="MissingTranslation">
     <!-- Name of Android spell checker service. The app name should not be translated. -->
-    <string name="spell_checker_service_name">FrostKeys Spell Checker</string>
+    <string name="spell_checker_service_name">MacBoard Spell Checker</string>
     <!-- Title for IME settings screen. The app name should not be translated. -->
-    <string name="ime_settings">FrostKeys Settings</string>
+    <string name="ime_settings">MacBoard Settings</string>
     <!-- Title for the spell checking service settings screen. The app name should not be translated. -->
-    <string name="android_spell_checker_settings">FrostKeys Spell Checker Settings</string>
+    <string name="android_spell_checker_settings">MacBoard Spell Checker Settings</string>
     <string name="voice_input_initializing">Initializing...</string>
     <string name="voice_input_listening">Listening...</string>
     <string name="voice_input_processing">Processing...</string>
@@ -29,7 +29,7 @@
     <!-- Option to play back sound on keypress in soft keyboard -->
     <string name="sound_on_keypress">Sound on keypress</string>
     <string name="sound_on_voice_input">Sound on voice input</string>
-    <string name="sound_on_voice_input_summary">When off, FrostKeys temporarily mutes media, system, and notification audio during voice input to suppress recognizer tones. This may also mute other sounds and may not work with every recognition service.</string>
+    <string name="sound_on_voice_input_summary">When off, MacBoard temporarily mutes media, system, and notification audio during voice input to suppress recognizer tones. This may also mute other sounds and may not work with every recognition service.</string>
     <!-- Option to suggest emojis -->
     <string name="suggest_emojis">Suggest emojis</string>
     <!-- Description for option to suggest emojis -->
@@ -116,7 +116,7 @@
     <!-- Description for option enabling or disabling the use of names of people in Contacts for suggestion and correction -->
     <string name="use_contacts_dict_summary">Use names from Contacts for suggestions and corrections</string>
     <string name="contacts_permission_disclosure_title">Contacts Disclosure</string>
-    <string name="contacts_permission_disclosure_message">FrostKeys accesses your device contacts solely to suggest contact names as you type.\n\nYour contact data remains 100% private and stored locally on your device. It is never uploaded or shared with any third party.</string>
+    <string name="contacts_permission_disclosure_message">MacBoard accesses your device contacts solely to suggest contact names as you type.\n\nYour contact data remains 100% private and stored locally on your device. It is never uploaded or shared with any third party.</string>
     <!-- Option name for enabling or disabling the use of installed app names for suggestion and correction -->
     <string name="use_apps_dict">Look up app names</string>
     <!-- Description for option enabling or disabling the use of installed app names for suggestion and correction -->
@@ -283,12 +283,12 @@
     <!-- Button text for deleting gesture library -->
     <string name="load_gesture_library_button_delete">Delete library</string>
 
-    <!-- FrostKeys custom guides and progressive onboarding strings -->
+    <!-- MacBoard custom guides and progressive onboarding strings -->
     <string name="gesture_not_loaded_summary">Proprietary library required. Tap to set up.</string>
     <string name="gesture_guide_title">Gesture Typing Setup</string>
-    <string name="gesture_guide_desc">FrostKeys remains 100% offline and respects your privacy. Because of licensing restrictions, the gesture (swipe) typing library cannot be bundled with the open-source app by default. You must manually download and import it.</string>
+    <string name="gesture_guide_desc">MacBoard remains 100% offline and respects your privacy. Because of licensing restrictions, the gesture (swipe) typing library cannot be bundled with the open-source app by default. You must manually download and import it.</string>
     <string name="gesture_guide_step1">1. Click below to download the gesture library for your device architecture (%s) from the OpenBoard repository.</string>
-    <string name="gesture_guide_step2">2. Click the import button and select the downloaded file to enable swipe typing. FrostKeys will restart automatically.</string>
+    <string name="gesture_guide_step2">2. Click the import button and select the downloaded file to enable swipe typing. MacBoard will restart automatically.</string>
     <string name="gesture_guide_download_btn">Download Gesture Library (GitHub)</string>
     <string name="gesture_guide_import_btn">Select &amp; Import Library File</string>
 
@@ -296,8 +296,8 @@
     <string name="gemini_get_key_btn">Get Gemini API Key 🔑</string>
     <string name="klipy_get_key_btn">Get Klipy API Key 🔑</string>
 
-    <string name="quick_setup_title">FrostKeys Quick Setup</string>
-    <string name="quick_setup_desc">Configure these essential settings to unlock the full power of FrostKeys:</string>
+    <string name="quick_setup_title">MacBoard Quick Setup</string>
+    <string name="quick_setup_desc">Configure these essential settings to unlock the full power of MacBoard:</string>
     <string name="quick_setup_gesture_title">1. Setup Swipe (Gesture) Typing</string>
     <string name="quick_setup_gesture_desc">Import the gesture library for your CPU architecture</string>
     <string name="quick_setup_dict_title">2. Add Offline Dictionaries</string>
@@ -1118,7 +1118,7 @@ New dictionary:
     <!-- Text requesting the user to gesture a word
      string will probably be removed once data gathering is finished (end of 2026 latest) -->
     <string name="gesture_data_please_type">Please gesture type:</string>
-    <!-- Text requesting the user to switch to FrostKeys, in case a different keyboard app is active
+    <!-- Text requesting the user to switch to MacBoard, in case a different keyboard app is active
      string will probably be removed once data gathering is finished (end of 2026 latest) -->
     <string name="gesture_data_please_switch_keyboard">Please switch to %s</string>
     <!-- Button for saving data and go to next word (now only shows up when the word %s is not in suggestions)
@@ -1201,7 +1201,7 @@ New dictionary:
      string will probably be removed once data gathering is finished (end of 2026 latest) -->
     <string name="gesture_data_promotion_message">
         Hey there!\n
-        Since you installed the gesture typing library, you might be interested in the FrostKeys project for creating a fully open gesture typing library.
+        Since you installed the gesture typing library, you might be interested in the MacBoard project for creating a fully open gesture typing library.
         You can help by contributing gesture data. For more information visit the gesture data gathering screen.
     </string>
     <!-- Message asking the user to contribute to gesture data gathering again (dialog in main settings)
