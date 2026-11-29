@@ -19,8 +19,8 @@ SPDX-License-Identifier: Apache-2.0 AND GPL-3.0-only
 
     <application android:label="@string/english_ime_name"
             android:name="com.macboard.keyboard.latin.App"
-            android:icon="@mipmap/ic_launcher"
-            android:roundIcon="@mipmap/ic_launcher_round"
+            android:icon="@drawable/macboard"
+            android:roundIcon="@drawable/macboard"
             android:supportsRtl="true"
             android:allowBackup="true"
             android:defaultToDeviceProtectedStorage="true"
@@ -56,7 +56,7 @@ SPDX-License-Identifier: Apache-2.0 AND GPL-3.0-only
         <!-- Activities -->
         <activity android:name="com.macboard.keyboard.settings.SettingsActivity"
                 android:theme="@style/platformActivityTheme"
-                android:icon="@mipmap/ic_launcher"
+                android:icon="@drawable/macboard"
                 android:windowSoftInputMode="adjustResize"
                 android:exported="true">
             <intent-filter>
@@ -68,7 +68,7 @@ SPDX-License-Identifier: Apache-2.0 AND GPL-3.0-only
         <!-- separate activity that's used internally, only necessary in case the launcher icon is disabled on Android < 10 -->
         <activity android:name="com.macboard.keyboard.settings.SettingsActivity2"
             android:theme="@style/platformActivityTheme"
-            android:icon="@mipmap/ic_launcher"
+            android:icon="@drawable/macboard"
             android:windowSoftInputMode="adjustResize"
             android:exported="true">
             <!-- intent filter for opening .dict files -->
