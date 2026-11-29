@@ -89,9 +89,9 @@
     <style
         name="MainKeyboardView"
         parent="KeyboardView" />
-    <!-- Though {@link helium314.keyboard.keyboard.emoji.EmojiPalettesView} doesn't extend
-         {@link helium314.keyboard.keyboard.KeyboardView}, some views inside it, for instance
-         delete button, need themed {@link helium314.keyboard.keyboard.KeyboardView}
+    <!-- Though {@link com.macboard.keyboard.keyboard.emoji.EmojiPalettesView} doesn't extend
+         {@link com.macboard.keyboard.keyboard.KeyboardView}, some views inside it, for instance
+         delete button, need themed {@link com.macboard.keyboard.keyboard.KeyboardView}
          attributes. -->
     <style name="EmojiPalettesView" />
     <style name="ClipboardHistoryView" />

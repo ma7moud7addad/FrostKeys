@@ -70,7 +70,7 @@
             android:importantForAccessibility="no"
             android:visibility="gone" />
 
-        <helium314.keyboard.keyboard.internal.SparkleDustView
+        <com.macboard.keyboard.keyboard.internal.SparkleDustView
             android:id="@+id/sparkle_dust"
             android:layout_width="match_parent"
             android:layout_height="match_parent"

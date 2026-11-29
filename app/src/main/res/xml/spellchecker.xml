@@ -8,7 +8,7 @@
      for the spell checker -->
 <spell-checker xmlns:android="http://schemas.android.com/apk/res/android"
         android:label="@string/spell_checker_service_name"
-        android:settingsActivity="helium314.keyboard.latin.spellcheck.SpellCheckerSettingsActivity">
+        android:settingsActivity="com.macboard.keyboard.latin.spellcheck.SpellCheckerSettingsActivity">
     <subtype
         android:label="@string/subtype_generic"
         android:subtypeLocale="ar" />

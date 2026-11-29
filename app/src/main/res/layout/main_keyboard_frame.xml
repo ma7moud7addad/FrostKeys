@@ -5,7 +5,7 @@
     SPDX-License-Identifier: Apache-2.0 AND GPL-3.0-only
 -->
 
-<helium314.keyboard.latin.RoundedKeyboardFrameView
+<com.macboard.keyboard.latin.RoundedKeyboardFrameView
     xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/main_keyboard_frame"
     android:layout_width="match_parent"
@@ -43,7 +43,7 @@
 
     <!-- To ensure that key preview popup is correctly placed when the current system locale is
          one of RTL locales, layoutDirection="ltr" is needed in the SDK version 17+. -->
-    <helium314.keyboard.latin.KeyboardWrapperView
+    <com.macboard.keyboard.latin.KeyboardWrapperView
         android:id="@+id/keyboard_view_wrapper"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -51,7 +51,7 @@
         android:clipChildren="false"
         android:clipToPadding="false" >
 
-        <helium314.keyboard.keyboard.MainKeyboardView
+        <com.macboard.keyboard.keyboard.MainKeyboardView
             android:id="@+id/keyboard_view"
             android:layoutDirection="ltr"
             android:layout_width="match_parent"
@@ -65,12 +65,12 @@
         <include
             android:id="@+id/klipy_palettes_view"
             layout="@layout/klipy_palettes_view" />
-        <helium314.keyboard.keyboard.AccessPointMenuView
+        <com.macboard.keyboard.keyboard.AccessPointMenuView
             android:id="@+id/access_point_menu_view"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:visibility="gone" />
-        <helium314.keyboard.keyboard.internal.AiWritingToolsView
+        <com.macboard.keyboard.keyboard.internal.AiWritingToolsView
             android:id="@+id/ai_writing_tools_view"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -103,6 +103,6 @@
             android:scaleType="fitCenter"
             style="?attr/suggestionWordStyle" />
 
-    </helium314.keyboard.latin.KeyboardWrapperView>
+    </com.macboard.keyboard.latin.KeyboardWrapperView>
 
-</helium314.keyboard.latin.RoundedKeyboardFrameView>
+</com.macboard.keyboard.latin.RoundedKeyboardFrameView>

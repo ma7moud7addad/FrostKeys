@@ -5,7 +5,7 @@
     SPDX-License-Identifier: Apache-2.0 AND GPL-3.0-only
 -->
 
-<helium314.keyboard.keyboard.emoji.EmojiPalettesView
+<com.macboard.keyboard.keyboard.emoji.EmojiPalettesView
     xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
@@ -98,7 +98,7 @@
         android:scrollbars="none"
         android:visibility="gone">
 
-        <helium314.keyboard.keyboard.emoji.EmojiPageKeyboardView
+        <com.macboard.keyboard.keyboard.emoji.EmojiPageKeyboardView
             android:id="@+id/emoji_search_results_view"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content" />
@@ -109,11 +109,11 @@
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1" />
-    <helium314.keyboard.keyboard.emoji.EmojiCategoryPageIndicatorView
+    <com.macboard.keyboard.keyboard.emoji.EmojiCategoryPageIndicatorView
         android:id="@+id/emoji_category_page_id_view"
         android:layout_width="match_parent"
         android:layout_height="2dip" />
-    <helium314.keyboard.keyboard.MainKeyboardView
+    <com.macboard.keyboard.keyboard.MainKeyboardView
         android:id="@+id/bottom_row_keyboard"
         android:layout_width="match_parent"
         android:layout_height="wrap_content" />
@@ -124,4 +124,4 @@
         android:layout_height="0dp"
         android:visibility="gone" />
 
-</helium314.keyboard.keyboard.emoji.EmojiPalettesView>
+</com.macboard.keyboard.keyboard.emoji.EmojiPalettesView>

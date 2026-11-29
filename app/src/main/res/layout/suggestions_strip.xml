@@ -90,7 +90,7 @@
                     android:paddingEnd="4dp"
                     android:textSize="13sp"
                     style="?attr/suggestionWordStyle" />
-                <helium314.keyboard.latin.suggestions.AudioWaveformView
+                <com.macboard.keyboard.latin.suggestions.AudioWaveformView
                     android:id="@+id/voice_input_waveform"
                     android:layout_width="48dp"
                     android:layout_height="match_parent"

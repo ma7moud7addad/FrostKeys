@@ -18,7 +18,7 @@ SPDX-License-Identifier: Apache-2.0 AND GPL-3.0-only
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <application android:label="@string/english_ime_name"
-            android:name="helium314.keyboard.latin.App"
+            android:name="com.macboard.keyboard.latin.App"
             android:icon="@mipmap/ic_launcher"
             android:roundIcon="@mipmap/ic_launcher_round"
             android:supportsRtl="true"
@@ -54,7 +54,7 @@ SPDX-License-Identifier: Apache-2.0 AND GPL-3.0-only
         </service>
 
         <!-- Activities -->
-        <activity android:name="helium314.keyboard.settings.SettingsActivity"
+        <activity android:name="com.macboard.keyboard.settings.SettingsActivity"
                 android:theme="@style/platformActivityTheme"
                 android:icon="@mipmap/ic_launcher"
                 android:windowSoftInputMode="adjustResize"
@@ -66,7 +66,7 @@ SPDX-License-Identifier: Apache-2.0 AND GPL-3.0-only
         </activity>
 
         <!-- separate activity that's used internally, only necessary in case the launcher icon is disabled on Android < 10 -->
-        <activity android:name="helium314.keyboard.settings.SettingsActivity2"
+        <activity android:name="com.macboard.keyboard.settings.SettingsActivity2"
             android:theme="@style/platformActivityTheme"
             android:icon="@mipmap/ic_launcher"
             android:windowSoftInputMode="adjustResize"
@@ -107,12 +107,12 @@ SPDX-License-Identifier: Apache-2.0 AND GPL-3.0-only
 
         <receiver android:name="DictionaryPackInstallBroadcastReceiver" android:exported="false">
             <intent-filter>
-                <action android:name="helium314.keyboard.dictionarypack.aosp.UNKNOWN_CLIENT" />
+                <action android:name="com.macboard.keyboard.dictionarypack.aosp.UNKNOWN_CLIENT" />
             </intent-filter>
         </receiver>
 
         <!-- necessary for sending mail attachments, remove when data gathering phase is done (end of 2026 latest) -->
-        <provider android:name="helium314.keyboard.settings.screens.gesturedata.GestureFileProvider"
+        <provider android:name="com.macboard.keyboard.settings.screens.gesturedata.GestureFileProvider"
             android:authorities="${applicationId}.gestureprovider"
             android:enabled="true"
             android:grantUriPermissions="true"
@@ -133,7 +133,7 @@ SPDX-License-Identifier: Apache-2.0 AND GPL-3.0-only
         </provider>
 
         <provider
-            android:name="helium314.keyboard.latin.stickers.StickerContentProvider"
+            android:name="com.macboard.keyboard.latin.stickers.StickerContentProvider"
             android:authorities="${stickerProviderAuthority}"
             android:enabled="true"
             android:exported="true"

@@ -2,7 +2,7 @@
 <!--
     SPDX-License-Identifier: GPL-3.0-only
 -->
-<helium314.keyboard.keyboard.clipboard.ClipboardHistoryView
+<com.macboard.keyboard.keyboard.clipboard.ClipboardHistoryView
     xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
@@ -64,7 +64,7 @@
             android:text="¯\\_(ツ)_/¯"
             tools:ignore="HardcodedText" />
 
-        <helium314.keyboard.keyboard.clipboard.ClipboardHistoryRecyclerView
+        <com.macboard.keyboard.keyboard.clipboard.ClipboardHistoryRecyclerView
             android:id="@+id/clipboard_list"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
@@ -108,4 +108,4 @@
 
     </FrameLayout>
 
-</helium314.keyboard.keyboard.clipboard.ClipboardHistoryView>
+</com.macboard.keyboard.keyboard.clipboard.ClipboardHistoryView>

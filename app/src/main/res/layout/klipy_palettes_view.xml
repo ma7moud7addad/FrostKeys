@@ -2,7 +2,7 @@
 <!--
     SPDX-License-Identifier: GPL-3.0-only
 -->
-<helium314.keyboard.keyboard.KlipyPalettesView
+<com.macboard.keyboard.keyboard.KlipyPalettesView
     xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
@@ -405,10 +405,10 @@
         android:textSize="14sp"
         android:textStyle="bold" />
 
-    <helium314.keyboard.keyboard.MainKeyboardView
+    <com.macboard.keyboard.keyboard.MainKeyboardView
         android:id="@+id/bottom_row_keyboard"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:visibility="gone" />
 
-</helium314.keyboard.keyboard.KlipyPalettesView>
+</com.macboard.keyboard.keyboard.KlipyPalettesView>
