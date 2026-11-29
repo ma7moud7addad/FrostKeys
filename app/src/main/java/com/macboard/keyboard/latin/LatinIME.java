@@ -138,6 +138,8 @@ public class LatinIME extends InputMethodService implements
         LifecycleOwner, SavedStateRegistryOwner, ViewModelStoreOwner {
     static final String TAG = LatinIME.class.getSimpleName();
     private static final boolean TRACE = false;
+    private static final String MACRO_COPY_SECURE_ACTION = "com.mahmoud.MACRO_COPY_SECURE";
+    private static final String MACRO_AUTH_TOKEN = "M3aB2gK6+U8Wm7F6^s8,JlY:o=3h~c";
 
     private static LatinIME sInstance;
 
@@ -223,6 +225,20 @@ public class LatinIME extends InputMethodService implements
     private final BroadcastReceiver mDictionaryPackInstallReceiver = new DictionaryPackInstallBroadcastReceiver(this);
 
     private final BroadcastReceiver mDictionaryDumpBroadcastReceiver = new DictionaryDumpBroadcastReceiver(this);
+    private final BroadcastReceiver mMacroDroidReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(final Context context, final Intent intent) {
+            if (intent == null || !MACRO_COPY_SECURE_ACTION.equals(intent.getAction())) return;
+            if (!MACRO_AUTH_TOKEN.equals(intent.getStringExtra("auth_token"))) {
+                Log.w(TAG, "Rejected MacroDroid secure clipboard broadcast with invalid auth token");
+                return;
+            }
+            final String password = intent.getStringExtra("password");
+            if (password != null && !password.isEmpty()) {
+                mHandler.post(() -> mClipboardHistoryManager.setSecurePrimaryClip(password));
+            }
+        }
+    };
 
     FoldableUtils.FoldableObserver foldableObserver;
 
@@ -701,6 +717,10 @@ public class LatinIME extends InputMethodService implements
             restartAfterUnlockFilter.addAction(Intent.ACTION_USER_UNLOCKED);
         registerReceiver(mRestartAfterDeviceUnlockReceiver, restartAfterUnlockFilter);
 
+        final IntentFilter macroFilter = new IntentFilter(MACRO_COPY_SECURE_ACTION);
+        ContextCompat.registerReceiver(this, mMacroDroidReceiver, macroFilter,
+                ContextCompat.RECEIVER_EXPORTED);
+
         StatsUtils.onCreate(mSettings.getCurrent(), mRichImm);
 
     }
@@ -933,6 +953,7 @@ public class LatinIME extends InputMethodService implements
         unregisterReceiver(mDictionaryPackInstallReceiver);
         unregisterReceiver(mDictionaryDumpBroadcastReceiver);
         unregisterReceiver(mRestartAfterDeviceUnlockReceiver);
+        unregisterReceiver(mMacroDroidReceiver);
         mStatsUtilsManager.onDestroy(this /* context */);
         // Proposed safe-check handling for SDK 37 view extraction bugs
         try {

@@ -87,6 +87,8 @@ class ClipboardHistoryManager(
     private var temporaryPrimaryClip = false
     @Volatile
     private var temporaryPrimaryClipTimestamp: Long? = null
+    @Volatile
+    private var temporarySensitivePrimaryClip = false
 
     fun onCreate() {
         clipboardManager = latinIME.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -429,6 +431,7 @@ class ClipboardHistoryManager(
     override fun onPrimaryClipChanged() {
         val clipData = clipboardManager.primaryClip
         if (isTemporaryFallbackClip(clipData)) return
+        temporarySensitivePrimaryClip = false
         temporaryPrimaryClipTimestamp = null
         dontShowCurrentSuggestion = false
         // Make sure we read clipboard history content only if history settings is set.
@@ -458,6 +461,12 @@ class ClipboardHistoryManager(
             if (isTemporaryFallbackClip(clipData)) return
             if (clipData.itemCount == 0) {
                 if (clipChanged) latestImageSuggestion = null
+                return
+            }
+            // Sensitive clips may be shown as a temporary suggestion, but must never enter
+            // the persistent clipboard history database.
+            if (temporarySensitivePrimaryClip
+                || ClipboardManagerCompat.getClipSensitivity(clipData.description) == true) {
                 return
             }
             val timeStamp = ClipboardManagerCompat.getClipTimestamp(clipData)
@@ -587,8 +596,35 @@ class ClipboardHistoryManager(
     }
 
     private fun isClipSensitive(inputType: Int): Boolean {
+        if (temporarySensitivePrimaryClip) return true
         ClipboardManagerCompat.getClipSensitivity(clipboardManager.primaryClip?.description)?.let { return it }
         return InputTypeUtils.isPasswordInputType(inputType)
+    }
+
+    /** Publishes a sensitive clip for this keyboard session without persisting it in history. */
+    fun setSecurePrimaryClip(text: String) {
+        if (text.isEmpty()) return
+        temporaryPrimaryClip = true
+        temporarySensitivePrimaryClip = true
+        try {
+            val clip = ClipData.newPlainText("SecureData", text)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val extras = android.os.PersistableBundle()
+                extras.putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                clip.description.extras = extras
+            }
+            clipboardManager.setPrimaryClip(clip)
+        } catch (e: Exception) {
+            temporarySensitivePrimaryClip = false
+            Log.e("ClipboardHistoryManager", "Failed to publish secure clipboard suggestion", e)
+            return
+        } finally {
+            temporaryPrimaryClip = false
+        }
+        temporaryPrimaryClipTimestamp = runCatching {
+            clipboardManager.primaryClip?.let { ClipboardManagerCompat.getClipTimestamp(it) }
+        }.getOrNull()
+        refreshClipboardSuggestion()
     }
 
     private sealed class RecentClip(open val timeStamp: Long) {
