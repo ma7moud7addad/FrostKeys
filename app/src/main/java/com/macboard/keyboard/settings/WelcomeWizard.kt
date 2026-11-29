@@ -286,7 +286,7 @@ fun WelcomeWizard(
             if (isEnabled && isCurrent) {
                 close()
             } else {
-                showToast("Please make sure to both Enable and Switch to Frostkeys!")
+                    showToast("Please make sure to both Enable and Switch to MacBoard!")
             }
         }
     }
@@ -576,7 +576,7 @@ fun SplashScreenView(
                 )
             }
 
-            AnimatedMacBoardIcon(
+                    AnimatedFrostKeysIcon(
                 modifier = Modifier.size(320.dp),
                 isAnimating = isAnimating,
                 tint = MaterialTheme.colorScheme.primary
@@ -1055,4 +1055,3 @@ fun SegmentedListItem(
         }
     }
 }
-
