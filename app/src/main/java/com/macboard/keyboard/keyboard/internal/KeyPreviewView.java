@@ -321,7 +321,7 @@ public class KeyPreviewView extends TextView {
     }
 
     private boolean isCircularPreviewStyle() {
-        // FrostKeys has one keyboard appearance: Heliboard's Round design.
+        // MacBoard has one keyboard appearance: Heliboard's Round design.
         // Older installs may still contain a legacy style value, so never fall
         // back to the old rectangular character-preview drawable.
         return !mHasCustomPreviewBackground;

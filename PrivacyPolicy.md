@@ -1,19 +1,19 @@
-# Privacy Policy for FrostKeys
+# Privacy Policy for MacBoard
 
 **Last Updated:** Aug 06 2026
 
-Orion DevStudio is committed to protecting your privacy. This Privacy Policy explains how we handle your data when you use the FrostKeys keyboard app.
+Orion DevStudio is committed to protecting your privacy. This Privacy Policy explains how we handle your data when you use the MacBoard keyboard app.
 
 ## 1. Offline First & No Data Collection
 
-FrostKeys is designed to be an **offline-first** keyboard. We believe that what you type is your business. 
+MacBoard is designed to be an **offline-first** keyboard. We believe that what you type is your business.
 - **No Keystroke Logging:** We do not log, record, or store your keystrokes on any external servers.
 - **No Analytics or Tracking:** We do not include any tracking tools or analytics software (like Google Analytics, Firebase, etc.) in the core application.
 - **No Personal Data Collection:** We do not collect, store, or sell any personal data.
 
 ## 2. Optional Internet Features (Opt-In)
 
-FrostKeys includes selective internet capabilities (e.g., AI integration, GIF search) which are strictly **opt-in**. Internet access for the keyboard is disabled by default.
+MacBoard includes selective internet capabilities (e.g., AI integration, GIF search) which are strictly **opt-in**. Internet access for the keyboard is disabled by default.
 
 If you choose to enable the **Master Switch** for cloud features:
 - The app will request the `INTERNET` permission solely to communicate with the specific third-party APIs you interact with.
@@ -35,7 +35,7 @@ If you use the GIF search feature:
 
 ## 4. Permissions
 
-FrostKeys may request the following permissions to provide its features:
+MacBoard may request the following permissions to provide its features:
 - **Internet:** Only used if you explicitly enable cloud features (as detailed above).
 - **Vibration/Haptics:** Used for typing feedback (processed locally).
 - **Read Contacts (Optional):** If you choose to enable contact name suggestions, this is processed entirely offline on your device to help you type names faster. This data never leaves your device.

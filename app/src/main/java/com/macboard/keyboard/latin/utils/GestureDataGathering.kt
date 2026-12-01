@@ -346,7 +346,7 @@ class WordData(
         SuggestedWords.SuggestedWordInfo("", "", Int.MIN_VALUE, 0, mSourceDict, 0, 0)
 
     private fun SuggestedWords.SuggestedWordInfo.isFromKnownMainDict(context: Context): Boolean {
-        // FrostKeys' dictionary instances expose their own internal hash, which is not the same
+        // MacBoard' dictionary instances expose their own internal hash, which is not the same
         // value as a SHA-256 file checksum. The previous implementation compared those two
         // different formats and consequently rejected every suggestion. The source dictionary
         // type is the authoritative check here: user, contacts and app dictionaries have their
@@ -358,7 +358,7 @@ class WordData(
 private var knownHashes: Set<String>? = null
 fun getKnownDictHashes(context: Context): Set<String> {
     if (knownHashes == null) {
-        // Build the allow-list from FrostKeys' own dictionary resolver instead of relying on a
+        // Build the allow-list from MacBoard' own dictionary resolver instead of relying on a
         // copied HeliBoard hash list. This covers the actual built-in or installed main
         // dictionaries for the user's enabled locales and excludes user/contact/app dictionaries.
         val locales = SubtypeSettings.getEnabledSubtypes(true).flatMap {

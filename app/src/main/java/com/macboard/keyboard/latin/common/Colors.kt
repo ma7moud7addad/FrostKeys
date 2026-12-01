@@ -40,7 +40,7 @@ interface Colors {
     val hasKeyBorders: Boolean
     /** User-created themes keep their explicitly selected preview text colors. */
     val isUserDefinedTheme: Boolean get() = false
-    // FrostKeys does not expose HeliBoard's optional accent-shifted-icon preference.
+    // MacBoard does not expose HeliBoard's optional accent-shifted-icon preference.
     // Keep HeliBoard's default behavior (false) for visual parity.
     val accentShiftedIcon: Boolean get() = false
 

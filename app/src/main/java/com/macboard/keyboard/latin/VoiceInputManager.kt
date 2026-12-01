@@ -1,5 +1,5 @@
 /*
- * Continuous voice typing owned by the FrostKeys IME.
+ * Continuous voice typing owned by the MacBoard IME.
  * SPDX-License-Identifier: GPL-3.0-only
  */
 package com.macboard.keyboard.latin

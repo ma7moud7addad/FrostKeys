@@ -126,7 +126,7 @@ fun BackgroundGatheringSettings() {
                 if (!GestureDataGatheringSettings.hasBackgroundGatheringPref(ctx.prefs()))
                     showFirstStartDialog = true
                 if (it) {
-                    // FrostKeys exposes dictionaries through its existing settings; the
+                    // MacBoard exposes dictionaries through its existing settings; the
                     // background feature remains usable even when a known-dictionary hash is absent.
                 }
                 backgroundGathering = it

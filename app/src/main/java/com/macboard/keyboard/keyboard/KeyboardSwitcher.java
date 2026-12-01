@@ -1495,7 +1495,7 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
     }
 
     public void setBackgroundGatheringIndicator(boolean enabled, boolean hasData, boolean saving) {
-        // FrostKeys currently has no dedicated indicator view.
+        // MacBoard currently has no dedicated indicator view.
     }
 
     public void toggleSplitKeyboardMode() {

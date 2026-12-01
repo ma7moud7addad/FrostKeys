@@ -415,7 +415,7 @@ public class KeyboardView extends View {
                 : Settings.getValues().mFontSizeMultiplier;
         mHintFontSizeMultiplier = 1.0f;
     }
-    /** Compatibility entry point used by FrostKeys' case-switch path. */
+    /** Compatibility entry point used by MacBoard' case-switch path. */
     protected void setKeyboardWithoutRequestLayout(@NonNull final Keyboard keyboard) {
         setKeyboard(keyboard);
     }
