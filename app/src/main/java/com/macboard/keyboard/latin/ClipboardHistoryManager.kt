@@ -790,7 +790,7 @@ class ClipboardHistoryManager(
         when (clip) {
             is RecentClip.Text -> {
                 preview.isGone = true
-                val rawText = if (isClipSensitive(inputType)) "*".repeat(clip.content.length) else clip.content
+                val rawText = if (isClipSensitive(inputType)) "•".repeat(clip.content.length) else clip.content
                 textView.text = rawText.take(40) // Limit display characters for clean pill sizing
                 textView.setCompoundDrawablesRelativeWithIntrinsicBounds(clipIcon, null, null, null)
                 textView.setOnClickListener {
