@@ -59,7 +59,7 @@ public class GestureFloatingTextDrawingPreview extends AbstractDrawingPreview {
 
         public GesturePreviewTextParams(final TypedArray mainKeyboardViewAttr) {
             final Colors colors = Settings.getValues().mColors;
-            mGesturePreviewDynamic = Settings.getValues().mGestureFloatingPreviewDynamicEnabled;
+            mGesturePreviewDynamic = false;
             mGesturePreviewTextSize = mainKeyboardViewAttr.getDimensionPixelSize(
                     R.styleable.MainKeyboardView_gestureFloatingPreviewTextSize, 0);
             final int gesturePreviewColor = getFloatingPreviewBackgroundColor(

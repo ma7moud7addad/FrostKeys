@@ -1409,7 +1409,7 @@ public class LatinIME extends InputMethodService implements
         mainKeyboardView.setGestureHandlingEnabledByUser(
                 currentSettingsValues.mGestureInputEnabled,
                 currentSettingsValues.mGestureTrailEnabled,
-                currentSettingsValues.mGestureFloatingPreviewTextEnabled);
+                false);
 
         if (TRACE)
             Debug.startMethodTracing("/data/trace/latinime");
@@ -1955,9 +1955,6 @@ public class LatinIME extends InputMethodService implements
             return;
         }
         setSuggestions(suggestedWords);
-        final MainKeyboardView mainKeyboardView = mKeyboardSwitcher.getMainKeyboardView();
-        mainKeyboardView.showGestureFloatingPreviewText(suggestedWords,
-                dismissGestureFloatingPreviewText /* dismissDelayed */);
     }
 
     public boolean hasSuggestionStripView() {
