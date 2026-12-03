@@ -509,13 +509,29 @@ class DictionaryFacilitatorImpl : DictionaryFacilitator {
         )
         waitForOtherDicts?.await()
 
-        suggestionsArray.forEach {
+        // During ordinary typing, prefix completions must win over nearby-key corrections.
+        // Otherwise a one-letter input such as "م" can be dominated by unrelated words such
+        // as "ن" or "د" simply because those keys are spatially close. Keep approximate
+        // corrections only as a fallback when no dictionary contains a matching prefix.
+        val usePrefixMatching = !composedData.mIsBatchMode && composedData.mTypedWord.isNotEmpty()
+        val hasPrefixMatch = usePrefixMatching && suggestionsArray.any { dictionarySuggestions ->
+            dictionarySuggestions?.any { it.word.startsWithTypedPrefix(composedData.mTypedWord) } == true
+        }
+        val suggestionsForRanking = if (hasPrefixMatch) {
+            suggestionsArray.map { dictionarySuggestions ->
+                dictionarySuggestions?.filter { it.word.startsWithTypedPrefix(composedData.mTypedWord) }
+            }.toTypedArray()
+        } else {
+            suggestionsArray
+        }
+
+        suggestionsForRanking.forEach {
             if (it == null) return@forEach
             suggestionResults.addAll(it)
             suggestionResults.mRawSuggestions?.addAll(it)
         }
 
-        includeAtLeastTwoWordSuggestions(suggestionResults, suggestionsArray, composedData.mTypedWord)
+        includeAtLeastTwoWordSuggestions(suggestionResults, suggestionsForRanking, composedData.mTypedWord)
 
         return suggestionResults
     }
@@ -585,6 +601,10 @@ class DictionaryFacilitatorImpl : DictionaryFacilitator {
     }
 
     private fun isBlacklisted(word: String): Boolean = dictionaryGroups.any { it.isBlacklisted(word) }
+
+    /** Case-insensitive prefix matching for ordinary typing; Arabic remains an exact prefix match. */
+    private fun String.startsWithTypedPrefix(typedWord: String): Boolean =
+        length >= typedWord.length && regionMatches(0, typedWord, 0, typedWord.length, true)
 
     override fun removeWord(word: String) {
         for (dictionaryGroup in dictionaryGroups) {
