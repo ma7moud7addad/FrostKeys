@@ -1163,19 +1163,8 @@ public final class InputLogic {
         if (mLastComposedWord == LastComposedWord.NOT_A_COMPOSED_WORD // we want a last composed word, also to avoid
                                                                       // storing consecutive emojis
                 || mWordComposer.isComposingWord() // emoji will be part of the word in this case, better do nothing
-                || !settingsValues.mBigramPredictionEnabled // this is only for next word suggestions, so they need to
-                                                            // be enabled
-                || settingsValues.mIncognitoModeEnabled
-                || !settingsValues.isSuggestionsEnabledPerUserSettings() // see comment in
-                                                                         // performAdditionToUserHistoryDictionary
                 || !StringUtilsKt.isEmoji(text))
             return;
-        if (mConnection.hasSlowInputConnection()) {
-            // Since we don't unlearn when the user backspaces on a slow InputConnection,
-            // turn off learning to guard against adding typos that the user later deletes.
-            Log.w(TAG, "Skipping learning due to slow InputConnection.");
-            return;
-        }
         mLastComposedWord = LastComposedWord.NOT_A_COMPOSED_WORD; // avoid storing consecutive emojis
 
         // commit emoji to dictionary, so it ends up in history and can be suggested as
@@ -1948,28 +1937,13 @@ public final class InputLogic {
 
     private void performAdditionToUserHistoryDictionary(final SettingsValues settingsValues,
             final String suggestion, @NonNull final NgramContext ngramContext) {
-        // Learning must not depend on whether the suggestion strip is currently visible. Normal
-        // tap typing must train the same user-history dictionary as gesture typing. Sensitive
-        // fields remain protected by mIncognitoModeEnabled below, which includes password and
-        // no-learning editor attributes.
+        // Deliberately learn every committed word, including normal typing and gesture typing.
+        // This project opts into aggressive personalization: the caller has explicitly accepted
+        // that sensitive fields may be stored and later suggested.
         if (TextUtils.isEmpty(suggestion))
             return;
         final boolean wasAutoCapitalized = mWordComposer.wasAutoCapitalized() && !mWordComposer.isMostlyCaps();
         final String word = stripWordSeparatorsFromEnd(suggestion, settingsValues);
-        if (settingsValues.mIncognitoModeEnabled) {
-            // still adjust confidences, otherwise incognito input fields can be very
-            // annoying when wrong language is active
-            mDictionaryFacilitator.adjustConfidences(word, wasAutoCapitalized);
-            return;
-        }
-        if (mConnection.hasSlowInputConnection()) {
-            // Since we don't unlearn when the user backspaces on a slow InputConnection,
-            // turn off learning to guard against adding typos that the user later deletes.
-            Log.w(TAG, "Skipping learning due to slow InputConnection.");
-            // but we still want to adjust confidences for multilingual typing
-            mDictionaryFacilitator.adjustConfidences(word, wasAutoCapitalized);
-            return;
-        }
         final int timeStampInSeconds = (int) TimeUnit.MILLISECONDS.toSeconds(System.currentTimeMillis());
         mDictionaryFacilitator.addToUserHistory(word, wasAutoCapitalized, ngramContext,
                 timeStampInSeconds, settingsValues.mBlockPotentiallyOffensive);

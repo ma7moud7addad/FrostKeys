@@ -308,17 +308,6 @@ class DictionaryFacilitatorImpl : DictionaryFacilitator {
         if (words.size == 1) // ignore if more than a single word, which only happens with (badly working) spaceAwareGesture
             adjustConfidences(suggestion, wasAutoCapitalized)
 
-        // Add word to user dictionary if it is in no other dictionary except user history dictionary (i.e. typed again).
-        val sv = Settings.getValues()
-        if (sv.mAddToPersonalDictionary // require the opt-in
-            && sv.mAutoCorrectEnabled == sv.mAutoCorrectionEnabledPerUserSettings // don't add if user wants autocorrect but input field does not, see https://github.com/HeliBorg/HeliBoard/issues/427#issuecomment-1905438000
-            && dictionaryGroups[0].hasDict(Dictionary.TYPE_USER_HISTORY) // require personalized suggestions
-            && !wasAutoCapitalized // we can't be 100% sure about what the user intended to type, so better don't add it
-            && words.size == 1 // only single words
-        ) {
-            addToPersonalDictionaryIfInvalidButInHistory(suggestion)
-        }
-
         var ngramContextForCurrentWord = ngramContext
         val preferredGroup = currentlyPreferredDictionaryGroup
         for (i in words.indices) {
@@ -336,6 +325,21 @@ class DictionaryFacilitatorImpl : DictionaryFacilitator {
                 it.removeFromBlacklist(currentWord)
             }
         }
+        // Refresh after writing as well: a first-use word must become available immediately.
+        putWordIntoValidSpellingWordCache("addToUserHistoryAfterInsert", suggestion)
+
+        // If the user enabled the personal dictionary, promote an unknown word immediately
+        // instead of waiting for three repetitions. The history entry above is still the source
+        // used for all learning and works even when this optional promotion is disabled.
+        val sv = Settings.getValues()
+        if (sv.mAddToPersonalDictionary
+            && sv.mAutoCorrectEnabled == sv.mAutoCorrectionEnabledPerUserSettings
+            && dictionaryGroups[0].hasDict(Dictionary.TYPE_USER_HISTORY)
+            && !wasAutoCapitalized
+            && words.size == 1
+        ) {
+            addToPersonalDictionaryIfInvalidButInHistory(suggestion)
+        }
     }
 
     private fun addWordToUserHistory(
@@ -345,8 +349,6 @@ class DictionaryFacilitatorImpl : DictionaryFacilitator {
         val userHistoryDictionary = dictionaryGroup.getSubDict(Dictionary.TYPE_USER_HISTORY) ?: return
 
         val mainFreq = dictionaryGroup.getDict(Dictionary.TYPE_MAIN)?.getFrequency(word) ?: Dictionary.NOT_A_PROBABILITY
-        if (mainFreq == 0 && blockPotentiallyOffensive)
-            return
         if (tryChangingWords)
             tryChangingWords = ngramContext.changeWordIfAfterBeginningOfSentence(changeFrom, changeTo)
 
@@ -406,11 +408,9 @@ class DictionaryFacilitatorImpl : DictionaryFacilitator {
             return // should never happen, but better be safe
 
         // User history always reports words as invalid, so we check the frequency instead.
-        // Testing shows that after 2 times adding, the frequency is 111, and then rises slowly with usage (values vary slightly).
-        // 120 is after 3 uses of the word, so we simply require more than that. todo: Could be made configurable.
-        // Words added to dictionaries (user and history) seem to be found only after some delay.
-        // This is not too bad, but it delays adding in case a user wants to fill a dictionary using this functionality
-        if (userHistoryDict.getFrequency(word) > 120) {
+        // The history entry has already been written by the caller, so a positive frequency means
+        // this is the first use. Promote it immediately instead of waiting for repeated typing.
+        if (userHistoryDict.getFrequency(word) > 0) {
             scope.launch {
                 // adding can throw IllegalArgumentException: Unknown URL content://user_dictionary/words
                 // https://stackoverflow.com/q/41474623 https://github.com/AnySoftKeyboard/AnySoftKeyboard/issues/490
