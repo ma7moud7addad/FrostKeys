@@ -64,7 +64,7 @@ public class UserHistoryDictionary extends ExpandableBinaryDictionary {
         if (word.length() > BinaryDictionary.DICTIONARY_MAX_WORD_LENGTH) {
             return;
         }
-        userHistoryDictionary.updateEntriesForWord(ngramContext, word,
+        userHistoryDictionary.updateEntriesForWordAndWait(ngramContext, word,
                 isValid, 1 /* count */, timestamp);
     }
 

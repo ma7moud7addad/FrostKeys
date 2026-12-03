@@ -57,6 +57,9 @@ abstract public class ExpandableBinaryDictionary extends Dictionary {
 
     private static final int TIMEOUT_FOR_READ_OPS_IN_MILLISECONDS = 100;
 
+    /** User-history writes must finish before the following suggestion request. */
+    private static final int TIMEOUT_FOR_USER_HISTORY_WRITE_IN_MILLISECONDS = 1000;
+
     /**
      * The maximum length of a word in this dictionary.
      */
@@ -266,6 +269,35 @@ abstract public class ExpandableBinaryDictionary extends Dictionary {
     }
 
     /**
+     * Updates the dictionary and waits until the in-memory BinaryDictionary has been updated.
+     * User-history updates use this path because the next suggestion request can happen
+     * immediately after the commit that learned a word.
+     *
+     * @return true when the update task ran, false if the dictionary was unavailable or timed out
+     */
+    protected final boolean updateDictionaryWithWriteLockAndWait(
+            @NonNull final Runnable updateTask) {
+        reloadDictionaryIfRequired();
+        final AsyncResultHolder<Boolean> result = new AsyncResultHolder<>(
+                "UpdateDictionaryWithWriteLockAndWait");
+        asyncExecuteTaskWithWriteLock(() -> {
+            boolean updated = false;
+            try {
+                if (getBinaryDictionary() == null) {
+                    return;
+                }
+                runGCIfRequiredLocked(true /* mindsBlockByGC */);
+                updateTask.run();
+                updated = true;
+            } finally {
+                result.set(updated);
+            }
+        });
+        return Boolean.TRUE.equals(result.get(Boolean.FALSE,
+                TIMEOUT_FOR_USER_HISTORY_WRITE_IN_MILLISECONDS));
+    }
+
+    /**
      * Adds unigram information of a word to the dictionary. May overwrite an existing entry.
      */
     public void addUnigramEntry(final String word, final int frequency,
@@ -334,6 +366,27 @@ abstract public class ExpandableBinaryDictionary extends Dictionary {
     public void updateEntriesForWord(@NonNull final NgramContext ngramContext,
             final String word, final boolean isValidWord, final int count, final int timestamp) {
         updateDictionaryWithWriteLock(() -> {
+            final BinaryDictionary binaryDictionary = getBinaryDictionary();
+            if (binaryDictionary == null) {
+                return;
+            }
+            if (!binaryDictionary.updateEntriesForWordWithNgramContext(ngramContext, word,
+                    isValidWord, count, timestamp)) {
+                if (DEBUG) {
+                    Log.e(TAG, "Cannot update counter. word: " + word
+                            + " context: " + ngramContext);
+                }
+            }
+        });
+    }
+
+    /**
+     * Updates the n-gram information and waits for the write to finish.
+     * This is used by user history so a subsequent suggestion query sees the new word.
+     */
+    public boolean updateEntriesForWordAndWait(@NonNull final NgramContext ngramContext,
+            final String word, final boolean isValidWord, final int count, final int timestamp) {
+        return updateDictionaryWithWriteLockAndWait(() -> {
             final BinaryDictionary binaryDictionary = getBinaryDictionary();
             if (binaryDictionary == null) {
                 return;
