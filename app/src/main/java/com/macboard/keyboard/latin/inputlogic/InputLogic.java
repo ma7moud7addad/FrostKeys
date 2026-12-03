@@ -1948,13 +1948,11 @@ public final class InputLogic {
 
     private void performAdditionToUserHistoryDictionary(final SettingsValues settingsValues,
             final String suggestion, @NonNull final NgramContext ngramContext) {
-        // If correction is not enabled, we don't add words to the user history
-        // dictionary.
-        // That's to avoid unintended additions in some sensitive fields, or fields that
-        // expect to receive non-words.
-        // mInputTypeNoAutoCorrect changed to !isSuggestionsEnabledPerUserSettings
-        // because this was cancelling learning way too often
-        if (!settingsValues.isSuggestionsEnabledPerUserSettings() || TextUtils.isEmpty(suggestion))
+        // Learning must not depend on whether the suggestion strip is currently visible. Normal
+        // tap typing must train the same user-history dictionary as gesture typing. Sensitive
+        // fields remain protected by mIncognitoModeEnabled below, which includes password and
+        // no-learning editor attributes.
+        if (TextUtils.isEmpty(suggestion))
             return;
         final boolean wasAutoCapitalized = mWordComposer.wasAutoCapitalized() && !mWordComposer.isMostlyCaps();
         final String word = stripWordSeparatorsFromEnd(suggestion, settingsValues);
