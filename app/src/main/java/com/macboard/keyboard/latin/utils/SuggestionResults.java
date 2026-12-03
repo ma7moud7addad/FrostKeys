@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.TreeSet;
+import java.util.concurrent.ThreadLocalRandom;
 
 /**
  * A TreeSet of SuggestedWordInfo that is bounded in size and throws everything that's smaller
@@ -63,6 +64,14 @@ public final class SuggestionResults extends TreeSet<SuggestedWordInfo> {
     }
 
     static final class SuggestedWordInfoComparator implements Comparator<SuggestedWordInfo> {
+        /**
+         * A new seed per keyboard process makes equal-frequency predictions vary naturally,
+         * while keeping the comparator stable for the lifetime of this TreeSet. This is used
+         * only after score and word length have tied, so learned frequency and context remain
+         * the primary ranking signals.
+         */
+        private static final int RANDOM_TIE_BREAKER_SEED = ThreadLocalRandom.current().nextInt();
+
         // This comparator ranks the word info with the higher frequency first. That's because
         // that's the order we want our elements in.
         @Override
@@ -71,7 +80,24 @@ public final class SuggestionResults extends TreeSet<SuggestedWordInfo> {
             if (o1.mScore < o2.mScore) return 1;
             if (o1.mCodePointCount < o2.mCodePointCount) return -1;
             if (o1.mCodePointCount > o2.mCodePointCount) return 1;
+            if (o1.isKindOf(SuggestedWordInfo.KIND_PREDICTION)
+                    && o2.isKindOf(SuggestedWordInfo.KIND_PREDICTION)
+                    && !o1.mWord.equals(o2.mWord)) {
+                final int randomOrder1 = randomOrder(o1.mWord);
+                final int randomOrder2 = randomOrder(o2.mWord);
+                if (randomOrder1 != randomOrder2) {
+                    return Integer.compare(randomOrder1, randomOrder2);
+                }
+            }
             return o1.mWord.compareTo(o2.mWord);
+        }
+
+        private static int randomOrder(final String word) {
+            int value = word.hashCode() ^ RANDOM_TIE_BREAKER_SEED;
+            value ^= value >>> 16;
+            value *= 0x45d9f3b;
+            value ^= value >>> 16;
+            return value;
         }
     }
 
