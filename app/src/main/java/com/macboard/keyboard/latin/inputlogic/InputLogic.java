@@ -753,6 +753,26 @@ public final class InputLogic {
     }
 
     /**
+     * Returns whether an asynchronously computed result still belongs to the current input.
+     * Normal typing mutates WordComposer on the UI thread while dictionary lookup runs on the
+     * suggestion thread, so a lookup for an older prefix may finish later.
+     */
+    public boolean isSuggestionResultCurrent(final SuggestedWords suggestedWords) {
+        if (suggestedWords == null || suggestedWords.isEmpty()) {
+            return true;
+        }
+        if (suggestedWords.mInputStyle != SuggestedWords.INPUT_STYLE_TYPING) {
+            return true;
+        }
+        final SuggestedWordInfo typedWordInfo = suggestedWords.mTypedWordInfo;
+        if (typedWordInfo == null) {
+            return true;
+        }
+        return mWordComposer.isComposingWord()
+                && TextUtils.equals(mWordComposer.getTypedWord(), typedWordInfo.mWord);
+    }
+
+    /**
      * Handle a consumed event.
      * <p>
      * Consumed events represent events that have already been consumed, typically
@@ -1991,19 +2011,11 @@ public final class InputLogic {
         mInputLogicHandler.getSuggestedWords(() -> getSuggestedWords(
                 inputStyle, SuggestedWords.NOT_A_SEQUENCE_NUMBER,
                 suggestedWords -> {
-                    final String typedWordString = mWordComposer.getTypedWord();
-                    final SuggestedWordInfo typedWordInfo = new SuggestedWordInfo(
-                            typedWordString, "", SuggestedWordInfo.MAX_SCORE, SuggestedWordInfo.KIND_TYPED,
-                            Dictionary.DICTIONARY_USER_TYPED, SuggestedWordInfo.NOT_AN_INDEX,
-                            SuggestedWordInfo.NOT_A_CONFIDENCE);
-                    // Show new suggestions if we have at least one. Otherwise keep the old
-                    // suggestions with the new typed word. Exception: if the length of the
-                    // typed word is <= 1 (after a deletion typically) we clear old suggestions.
-                    if (suggestedWords.size() > 1 || typedWordString.length() <= 1) {
-                        holder.set(suggestedWords);
-                    } else {
-                        holder.set(retrieveOlderSuggestions(typedWordInfo, mSuggestedWords));
-                    }
+                    // Never merge an incomplete result with mSuggestedWords while typing.
+                    // Doing so resurrects suggestions for an older prefix (for example, results
+                    // for "مستشف" after the user has typed "مستشفى") and can hide a word that
+                    // was just learned. The typed word in this result is the only safe fallback.
+                    holder.set(suggestedWords);
                 }));
         // This line may cause the current thread to wait.
         final SuggestedWords suggestedWords = holder.get(null,

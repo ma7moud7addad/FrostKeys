@@ -1965,6 +1965,13 @@ public class LatinIME extends InputMethodService implements
         if (mIsDestroyed) {
             return;
         }
+        // Dictionary lookups run asynchronously. Drop a normal-typing result if the
+        // WordComposer has already advanced to another prefix since that lookup started.
+        // Gesture results use their own batch-input sequencing and are intentionally not
+        // filtered here.
+        if (!mInputLogic.isSuggestionResultCurrent(suggestedWords)) {
+            return;
+        }
         final SettingsValues currentSettingsValues = mSettings.getCurrent();
         mInputLogic.setSuggestedWords(suggestedWords);
         // TODO: Modify this when we support suggestions with hard keyboard
