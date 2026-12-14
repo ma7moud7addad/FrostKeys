@@ -12,8 +12,6 @@ import android.content.res.TypedArray;
 import android.graphics.Canvas;
 import android.graphics.Bitmap;
 import android.graphics.Paint;
-import android.graphics.Path;
-import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
 import android.util.AttributeSet;
 import android.view.Gravity;
@@ -106,16 +104,10 @@ public class PopupKeysKeyboardView extends KeyboardView implements PopupKeysPane
             super.draw(canvas);
             return;
         }
-        final int save = canvas.save();
-        // Use a capsule-shaped surface like Gboard. The end radius follows half of the
-        // panel height instead of a small fixed radius, so the outermost selected key
-        // always has visible horizontal breathing room.
-        final float radius = Math.min(getWidth(), getHeight()) * 0.5f;
-        final Path clipPath = new Path();
-        clipPath.addRoundRect(new RectF(0, 0, getWidth(), getHeight()), radius, radius, Path.Direction.CW);
-        canvas.clipPath(clipPath);
+        // The themed drawable already provides the rounded horizontal popup surface and its
+        // layered shadow. Do not clip the canvas here: a half-height clip creates exaggerated
+        // semicircular ends and cuts the drawable's natural shadow.
         super.draw(canvas);
-        canvas.restoreToCount(save);
     }
 
     @Override
