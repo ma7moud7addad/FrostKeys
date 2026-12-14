@@ -72,9 +72,11 @@ public class PopupKeysKeyboardView extends KeyboardView implements PopupKeysPane
         mDivider = popupKeysKeyboardViewAttr.getDrawable(R.styleable.PopupKeysKeyboardView_divider);
         popupKeysKeyboardViewAttr.recycle();
         mDefaultPopupBackground = getBackground();
-        mDefaultPaddingLeft = getPaddingLeft();
+        final int popupHorizontalPadding = getResources().getDimensionPixelSize(
+                R.dimen.config_popup_keys_keyboard_horizontal_padding);
+        mDefaultPaddingLeft = getPaddingLeft() + popupHorizontalPadding;
         mDefaultPaddingTop = getPaddingTop();
-        mDefaultPaddingRight = getPaddingRight();
+        mDefaultPaddingRight = getPaddingRight() + popupHorizontalPadding;
         mDefaultPaddingBottom = getPaddingBottom();
         mKeyDetector = new PopupKeysDetector(getResources().getDimension(
                 R.dimen.config_popup_keys_keyboard_slide_allowance));
@@ -100,9 +102,15 @@ public class PopupKeysKeyboardView extends KeyboardView implements PopupKeysPane
             setPadding(mDefaultPaddingLeft, mDefaultPaddingTop, mDefaultPaddingRight,
                     mDefaultPaddingBottom);
         }
+        if (hasCustomBackground) {
+            super.draw(canvas);
+            return;
+        }
         final int save = canvas.save();
-        // Match the fixed 10dp corner radius used by the Round key drawables.
-        final float radius = 10.0f * getResources().getDisplayMetrics().density;
+        // Use a capsule-shaped surface like Gboard. The end radius follows half of the
+        // panel height instead of a small fixed radius, so the outermost selected key
+        // always has visible horizontal breathing room.
+        final float radius = Math.min(getWidth(), getHeight()) * 0.5f;
         final Path clipPath = new Path();
         clipPath.addRoundRect(new RectF(0, 0, getWidth(), getHeight()), radius, radius, Path.Direction.CW);
         canvas.clipPath(clipPath);
