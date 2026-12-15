@@ -12,6 +12,7 @@ import android.content.res.TypedArray;
 import android.graphics.Canvas;
 import android.graphics.Bitmap;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
 import android.util.AttributeSet;
@@ -71,11 +72,9 @@ public class PopupKeysKeyboardView extends KeyboardView implements PopupKeysPane
         mDivider = popupKeysKeyboardViewAttr.getDrawable(R.styleable.PopupKeysKeyboardView_divider);
         popupKeysKeyboardViewAttr.recycle();
         mDefaultPopupBackground = getBackground();
-        final int popupHorizontalPadding = getResources().getDimensionPixelSize(
-                R.dimen.config_popup_keys_keyboard_horizontal_padding);
-        mDefaultPaddingLeft = getPaddingLeft() + popupHorizontalPadding;
+        mDefaultPaddingLeft = getPaddingLeft();
         mDefaultPaddingTop = getPaddingTop();
-        mDefaultPaddingRight = getPaddingRight() + popupHorizontalPadding;
+        mDefaultPaddingRight = getPaddingRight();
         mDefaultPaddingBottom = getPaddingBottom();
         mKeyDetector = new PopupKeysDetector(getResources().getDimension(
                 R.dimen.config_popup_keys_keyboard_slide_allowance));
@@ -105,10 +104,16 @@ public class PopupKeysKeyboardView extends KeyboardView implements PopupKeysPane
             super.draw(canvas);
             return;
         }
-        // The themed drawable already provides the rounded horizontal popup surface and its
-        // layered shadow. Do not clip the canvas here: a half-height clip creates exaggerated
-        // semicircular ends and cuts the drawable's natural shadow.
+        // The popup is a true capsule: each side has a semicircle whose diameter is the
+        // complete panel height. The side space is added during measurement below.
+        final int save = canvas.save();
+        final float radius = getHeight() * 0.5f;
+        final Path capsule = new Path();
+        capsule.addRoundRect(new RectF(0, 0, getWidth(), getHeight()), radius, radius,
+                Path.Direction.CW);
+        canvas.clipPath(capsule);
         super.draw(canvas);
+        canvas.restoreToCount(save);
     }
 
     @Override
@@ -127,7 +132,6 @@ public class PopupKeysKeyboardView extends KeyboardView implements PopupKeysPane
     protected void onMeasure(final int widthMeasureSpec, final int heightMeasureSpec) {
         final Keyboard keyboard = getKeyboard();
         if (keyboard != null) {
-            final int width = keyboard.mOccupiedWidth + getPaddingLeft() + getPaddingRight();
             int minY = Integer.MAX_VALUE;
             int maxY = Integer.MIN_VALUE;
             for (final Key key : keyboard.getSortedKeys()) {
@@ -136,6 +140,13 @@ public class PopupKeysKeyboardView extends KeyboardView implements PopupKeysPane
             }
             final int contentHeight = minY != Integer.MAX_VALUE && maxY > minY
                     ? maxY - minY : keyboard.mOccupiedHeight;
+            final boolean hasCustomBackground = getCustomBackground("_long_press_popup") != null;
+            final int horizontalPadding = hasCustomBackground ? 0 : Math.max(
+                    getResources().getDimensionPixelSize(
+                            R.dimen.config_popup_keys_keyboard_horizontal_padding),
+                    contentHeight / 2);
+            setPadding(horizontalPadding, getPaddingTop(), horizontalPadding, getPaddingBottom());
+            final int width = keyboard.mOccupiedWidth + getPaddingLeft() + getPaddingRight();
             final int height = contentHeight + getPaddingTop() + getPaddingBottom();
             setMeasuredDimension(width, height);
             if (minY != Integer.MAX_VALUE && maxY > minY) {
