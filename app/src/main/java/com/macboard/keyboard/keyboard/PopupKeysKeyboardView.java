@@ -107,7 +107,7 @@ public class PopupKeysKeyboardView extends KeyboardView implements PopupKeysPane
         // Keep a pill shape for a single row, but cap the radius for multi-row popups so
         // their corners remain rounded rectangles instead of becoming oversized capsules.
         final int save = canvas.save();
-        final float maxCornerRadius = 20.0f * getResources().getDisplayMetrics().density;
+        final float maxCornerRadius = 24.0f * getResources().getDisplayMetrics().density;
         final float radius = Math.min(getHeight() * 0.5f, maxCornerRadius);
         final Path capsule = new Path();
         capsule.addRoundRect(new RectF(0, 0, getWidth(), getHeight()), radius, radius,
