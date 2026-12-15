@@ -104,10 +104,11 @@ public class PopupKeysKeyboardView extends KeyboardView implements PopupKeysPane
             super.draw(canvas);
             return;
         }
-        // The popup is a true capsule: each side has a semicircle whose diameter is the
-        // complete panel height. The side space is added during measurement below.
+        // Keep a pill shape for a single row, but cap the radius for multi-row popups so
+        // their corners remain rounded rectangles instead of becoming oversized capsules.
         final int save = canvas.save();
-        final float radius = getHeight() * 0.5f;
+        final float maxCornerRadius = 16.0f * getResources().getDisplayMetrics().density;
+        final float radius = Math.min(getHeight() * 0.5f, maxCornerRadius);
         final Path capsule = new Path();
         capsule.addRoundRect(new RectF(0, 0, getWidth(), getHeight()), radius, radius,
                 Path.Direction.CW);
@@ -141,10 +142,8 @@ public class PopupKeysKeyboardView extends KeyboardView implements PopupKeysPane
             final int contentHeight = minY != Integer.MAX_VALUE && maxY > minY
                     ? maxY - minY : keyboard.mOccupiedHeight;
             final boolean hasCustomBackground = getCustomBackground("_long_press_popup") != null;
-            final int horizontalPadding = hasCustomBackground ? 0 : Math.max(
-                    getResources().getDimensionPixelSize(
-                            R.dimen.config_popup_keys_keyboard_horizontal_padding),
-                    contentHeight / 2);
+            final int horizontalPadding = hasCustomBackground ? 0 : getResources()
+                    .getDimensionPixelSize(R.dimen.config_popup_keys_keyboard_horizontal_padding);
             setPadding(horizontalPadding, getPaddingTop(), horizontalPadding, getPaddingBottom());
             final int width = keyboard.mOccupiedWidth + getPaddingLeft() + getPaddingRight();
             final int height = contentHeight + getPaddingTop() + getPaddingBottom();

@@ -282,8 +282,9 @@ class DynamicColors(
     override fun get(color: ColorType): Int = when (color) {
         TOOL_BAR_KEY_ENABLED_BACKGROUND, EMOJI_CATEGORY_SELECTED, ACTION_KEY_BACKGROUND, ENTER_KEY_BACKGROUND, CLIPBOARD_PIN -> accent
         SHIFT_KEY_ICON -> if (accentShiftedIcon) accent else keyText
-        AUTOFILL_BACKGROUND_CHIP, GESTURE_PREVIEW, POPUP_KEYS_BACKGROUND, POPUP_WINDOW_BACKGROUND,
+        AUTOFILL_BACKGROUND_CHIP, GESTURE_PREVIEW, POPUP_KEYS_BACKGROUND,
             MORE_SUGGESTIONS_BACKGROUND, KEY_PREVIEW_BACKGROUND -> adjustedBackground
+        POPUP_WINDOW_BACKGROUND -> keyBackground
         TOOL_BAR_EXPAND_KEY_BACKGROUND -> if (!isNight) accent else doubleAdjustedBackground
         GESTURE_TRAIL -> gesture
         KEY_TEXT, SUGGESTION_AUTO_CORRECT, REMOVE_SUGGESTION_ICON, EMOJI_KEY_TEXT, KEY_PREVIEW_TEXT, POPUP_KEY_TEXT,
@@ -312,7 +313,8 @@ class DynamicColors(
             FUNCTIONAL_KEY_BACKGROUND, SPECIAL_KEY_BACKGROUND -> functionalKeyStateList
             ACTION_KEY_BACKGROUND, ENTER_KEY_BACKGROUND -> actionKeyStateList
             SPACE_BAR_BACKGROUND -> spaceBarStateList
-            POPUP_KEYS_BACKGROUND, POPUP_WINDOW_BACKGROUND -> adjustedBackgroundStateList
+            POPUP_KEYS_BACKGROUND -> adjustedBackgroundStateList
+            POPUP_WINDOW_BACKGROUND -> keyStateList
             POPUP_KEY_BACKGROUND -> keyStateList
             STRIP_BACKGROUND -> stripBackgroundList
             ACTION_KEY_POPUP_KEYS_BACKGROUND -> if (false) adjustedBackgroundStateList
@@ -487,7 +489,8 @@ class DefaultColors (
         TOOL_BAR_KEY_ENABLED_BACKGROUND, EMOJI_CATEGORY_SELECTED, ACTION_KEY_BACKGROUND, ENTER_KEY_BACKGROUND, CLIPBOARD_PIN -> accent
         SHIFT_KEY_ICON -> if (accentShiftedIcon) accent else keyText
         AUTOFILL_BACKGROUND_CHIP -> if (false && !hasKeyBorders) background else adjustedBackground
-        GESTURE_PREVIEW, POPUP_KEYS_BACKGROUND, POPUP_WINDOW_BACKGROUND, MORE_SUGGESTIONS_BACKGROUND, KEY_PREVIEW_BACKGROUND -> adjustedBackground
+        GESTURE_PREVIEW, POPUP_KEYS_BACKGROUND, MORE_SUGGESTIONS_BACKGROUND, KEY_PREVIEW_BACKGROUND -> adjustedBackground
+        POPUP_WINDOW_BACKGROUND -> keyBackground
         TOOL_BAR_EXPAND_KEY_BACKGROUND, CLIPBOARD_SUGGESTION_BACKGROUND -> doubleAdjustedBackground
         GESTURE_TRAIL -> gesture
         KEY_TEXT, REMOVE_SUGGESTION_ICON, FUNCTIONAL_KEY_TEXT, KEY_ICON, EMOJI_KEY_TEXT,
@@ -515,7 +518,8 @@ class DefaultColors (
             FUNCTIONAL_KEY_BACKGROUND, SPECIAL_KEY_BACKGROUND -> functionalKeyStateList
             ACTION_KEY_BACKGROUND, ENTER_KEY_BACKGROUND -> actionKeyStateList
             SPACE_BAR_BACKGROUND -> spaceBarStateList
-            POPUP_KEYS_BACKGROUND, POPUP_WINDOW_BACKGROUND -> adjustedBackgroundStateList
+            POPUP_KEYS_BACKGROUND -> adjustedBackgroundStateList
+            POPUP_WINDOW_BACKGROUND -> keyStateList
             POPUP_KEY_BACKGROUND -> keyStateList
             STRIP_BACKGROUND -> stripBackgroundList
             ACTION_KEY_POPUP_KEYS_BACKGROUND -> if (false) adjustedBackgroundStateList
