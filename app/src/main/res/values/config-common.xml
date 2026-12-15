@@ -21,7 +21,7 @@
     <integer name="config_accessibility_long_press_key_timeout">3000</integer>
     <integer name="config_max_popup_keys_column">5</integer>
     <!-- Empty space between the popup capsule edge and its outermost keys. -->
-    <dimen name="config_popup_keys_keyboard_horizontal_padding">8dp</dimen>
+    <dimen name="config_popup_keys_keyboard_horizontal_padding">4dp</dimen>
 
     <!-- Sliding key input preview parameters -->
     <dimen name="config_sliding_key_input_preview_width">8.0dp</dimen>
