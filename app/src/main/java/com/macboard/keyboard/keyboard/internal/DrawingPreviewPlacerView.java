@@ -8,6 +8,7 @@ package com.macboard.keyboard.keyboard.internal;
 
 import android.content.Context;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffXfermode;
@@ -22,6 +23,7 @@ public final class DrawingPreviewPlacerView extends RelativeLayout {
     private final int[] mKeyboardViewOrigin = CoordinateUtils.newInstance();
 
     private final CopyOnWriteArrayList<AbstractDrawingPreview> mPreviews = new CopyOnWriteArrayList<>();
+    private boolean mPopupBackdropEnabled;
 
     public DrawingPreviewPlacerView(final Context context, final AttributeSet attrs) {
         super(context, attrs);
@@ -41,6 +43,13 @@ public final class DrawingPreviewPlacerView extends RelativeLayout {
         if (!mPreviews.contains(preview)) {
             mPreviews.add(preview);
         }
+    }
+
+    /** Draws the popup veil without adding a child view that could affect layout measurement. */
+    public void setPopupBackdropEnabled(final boolean enabled) {
+        if (mPopupBackdropEnabled == enabled) return;
+        mPopupBackdropEnabled = enabled;
+        invalidate();
     }
 
     public void setKeyboardViewGeometry(final int[] originCoords, final int width,
@@ -73,5 +82,8 @@ public final class DrawingPreviewPlacerView extends RelativeLayout {
             preview.drawPreview(canvas);
         }
         canvas.translate(-originX, -originY);
+        if (mPopupBackdropEnabled) {
+            canvas.drawColor(Color.argb(28, 0, 0, 0));
+        }
     }
 }
