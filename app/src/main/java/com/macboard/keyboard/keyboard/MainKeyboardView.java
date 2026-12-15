@@ -112,6 +112,8 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
     private final Paint mBackgroundDimAlphaPaint = new Paint(); // todo: not used at all
     private final View mPopupKeysKeyboardContainer;
     private final View mPopupKeysKeyboardForActionContainer;
+    /** A light veil over the keyboard while a long-press popup is open. */
+    private final View mPopupBackdropView;
     private final WeakHashMap<Key, Keyboard> mPopupKeysKeyboardCache = new WeakHashMap<>();
     private final boolean mConfigShowPopupKeysKeyboardAtTouchedPoint;
     // More keys panel (used by both popup keys keyboard and more suggestions view)
@@ -214,6 +216,9 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
         final LayoutInflater inflater = LayoutInflater.from(getContext());
         mPopupKeysKeyboardContainer = inflater.inflate(popupKeysKeyboardLayoutId, null);
         mPopupKeysKeyboardForActionContainer = inflater.inflate(popupKeysKeyboardForActionLayoutId, null);
+        mPopupBackdropView = new View(getContext());
+        mPopupBackdropView.setBackgroundColor(Color.argb(28, 0, 0, 0));
+        mPopupBackdropView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         mLanguageOnSpacebarFadeoutAnimator = loadObjectAnimator(languageOnSpacebarFadeoutAnimatorResId, this);
         if (mLanguageOnSpacebarFadeoutAnimator != null)
             mLanguageOnSpacebarFadeoutAnimator.setIntValues(255, mLanguageOnSpacebarFinalAlpha);
@@ -649,6 +654,12 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
         PointerTracker.setReleasedKeyGraphicsToAllKeys();
         // Dismiss sliding key input preview that may be being showed.
         mSlidingKeyInputDrawingPreview.dismissSlidingKeyInputPreview();
+        if (mPopupBackdropView.getParent() == null) {
+            mDrawingPreviewPlacerView.addView(mPopupBackdropView, 0,
+                    new RelativeLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT));
+        }
         panel.showInParent(mDrawingPreviewPlacerView);
         mPopupKeysPanel = panel;
     }
@@ -667,6 +678,9 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
         if (isShowingPopupKeysPanel()) {
             mPopupKeysPanel.removeFromParent();
             mPopupKeysPanel = null;
+        }
+        if (mPopupBackdropView.getParent() instanceof ViewGroup) {
+            ((ViewGroup) mPopupBackdropView.getParent()).removeView(mPopupBackdropView);
         }
     }
 

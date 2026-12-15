@@ -360,6 +360,7 @@ class DynamicColors(
                 if (true)
                     setColor(view.background, POPUP_KEYS_BACKGROUND)
                 else view.background.colorFilter = adjustedBackgroundFilter
+            POPUP_WINDOW_BACKGROUND -> setColor(view.background, POPUP_WINDOW_BACKGROUND)
             MAIN_BACKGROUND -> {
                 if (keyboardBackground != null) {
                     if (!backgroundSetupDone) {
