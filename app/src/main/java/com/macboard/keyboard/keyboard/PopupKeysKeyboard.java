@@ -290,13 +290,13 @@ public final class PopupKeysKeyboard extends Keyboard {
                 // each cell in a regular multi-key popup. Do not inherit the
                 // character-preview diameter: that makes the single popup
                 // visibly larger than the popup containing several choices.
-                keyWidth = mParams.mAbsolutePopupKeyWidth;
+                keyWidth = rowHeight;
             } else {
                 final float padding = context.getResources().getDimension(
                         R.dimen.config_popup_keys_keyboard_key_horizontal_padding)
                         + (key.hasLabelsInPopupKeys()
                                 ? mParams.mAbsolutePopupKeyWidth * LABEL_PADDING_RATIO : 0.0f);
-                keyWidth = getMaxKeyWidth(key, mParams.mAbsolutePopupKeyWidth, padding, paintToMeasure);
+                keyWidth = getMaxKeyWidth(key, rowHeight, padding, paintToMeasure);
             }
             final int dividerWidth;
             if (key.needsDividersInPopupKeys()) {
