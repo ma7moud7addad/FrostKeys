@@ -283,7 +283,7 @@ public final class PopupKeysKeyboard extends Keyboard {
             final int keyWidth;
             // The regular keyboard height includes its vertical gap, while popup keys use a
             // smaller gap. Adjust the row height so the visible key height remains identical.
-            int rowHeight = keyboard.mMostCommonKeyHeight - keyboard.mVerticalGap
+            final int rowHeight = keyboard.mMostCommonKeyHeight - keyboard.mVerticalGap
                     + mParams.mVerticalGap;
             if (isSinglePopupKeyWithPreview) {
                 // A one-key popup must use exactly the same cell dimensions as
@@ -305,13 +305,6 @@ public final class PopupKeysKeyboard extends Keyboard {
                 dividerWidth = 0;
             }
             final PopupKeySpec[] popupKeys = key.getPopupKeys();
-            // For a regular long-press popup containing exactly one key, remove only the
-            // excess vertical cell space. This makes the panel square without changing the
-            // width, label size, or geometry of multi-key popups. The separate single-key
-            // character preview keeps its existing dimensions.
-            if (!isSinglePopupKeyWithPreview && popupKeys.length == 1) {
-                rowHeight = Math.min(rowHeight, keyWidth);
-            }
             final int defaultColumns = key.getPopupKeysColumnNumber();
             final int spaceForKeys = keyboard.mId.mWidth / keyWidth;
             int finalNumColumns = spaceForKeys >= Math.min(popupKeys.length, defaultColumns)
