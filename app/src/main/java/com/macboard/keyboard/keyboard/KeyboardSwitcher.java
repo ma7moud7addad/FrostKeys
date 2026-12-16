@@ -104,7 +104,9 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
     private int mResizeOverlayAnchorBottomY = -1;
     private boolean mResizeOverlayWindowFullscreen;
     private boolean mExpandablePanelWindowFullscreen;
+    private boolean mSuggestionDragOverlayWindowFullscreen;
     private boolean mCurrentInputWindowFullscreen;
+    private com.macboard.keyboard.latin.suggestions.SuggestionDragRemoveOverlayView mSuggestionDragRemoveOverlay;
     private boolean mResizeOverlayBlurSuppressed;
     private boolean mResizeOverlayBlurWasEnabled;
     private final ViewOutlineProvider mResizeOverlayOutlineProvider = new ViewOutlineProvider() {
@@ -866,7 +868,9 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
     }
 
     private void updateInputWindowFullscreenState() {
-        final boolean shouldFullscreen = mResizeOverlayWindowFullscreen || mExpandablePanelWindowFullscreen;
+        final boolean shouldFullscreen = mResizeOverlayWindowFullscreen
+                || mExpandablePanelWindowFullscreen
+                || mSuggestionDragOverlayWindowFullscreen;
         if (mCurrentInputWindowFullscreen == shouldFullscreen) {
             return;
         }
@@ -882,7 +886,35 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
         mCurrentInputView.requestLayout();
     }
 
+    public void setSuggestionDragRemoveActive(final boolean active) {
+        if (mSuggestionDragOverlayWindowFullscreen == active) {
+            if (mCurrentInputView != null) {
+                mCurrentInputView.requestLayout();
+            }
+            return;
+        }
+        mSuggestionDragOverlayWindowFullscreen = active;
+        updateInputWindowFullscreenState();
+    }
+
+    public boolean isSuggestionDragRemoveActive() {
+        return mSuggestionDragOverlayWindowFullscreen
+                || (mSuggestionDragRemoveOverlay != null && mSuggestionDragRemoveOverlay.isDragActive());
+    }
+
+    public void cancelSuggestionDragRemove() {
+        if (mSuggestionStripView != null) {
+            mSuggestionStripView.cancelDragToRemove();
+        } else if (mSuggestionDragRemoveOverlay != null) {
+            mSuggestionDragRemoveOverlay.cancelDragImmediate();
+        }
+        setSuggestionDragRemoveActive(false);
+    }
+
     private void setActiveExpandablePanel(@Nullable final ExpandablePanel panel) {
+        if (isSuggestionDragRemoveActive()) {
+            cancelSuggestionDragRemove();
+        }
         final boolean allowExpand = panel != null && (mLatinIME == null || !mLatinIME.isFullscreenMode());
         final ExpandablePanel effectivePanel = allowExpand ? panel : null;
         if (mExpandablePanelController != null) {
@@ -1851,8 +1883,10 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
             mKeyboardView.closing();
         }
         exitResizeMode();
+        cancelSuggestionDragRemove();
         resetExpandablePanelState();
         mExpandablePanelWindowFullscreen = false;
+        mSuggestionDragOverlayWindowFullscreen = false;
         mCurrentInputWindowFullscreen = false;
         PointerTracker.clearOldViewData();
         final SharedPreferences prefs = KtxKt.prefs(displayContext);
@@ -1869,6 +1903,10 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
         mCurrentInputView = (InputView) LayoutInflater.from(mThemeContext).inflate(R.layout.input_view, null);
         mPanelExpandScrim = mCurrentInputView.findViewById(R.id.panel_expand_scrim);
         mMainKeyboardFrame = mCurrentInputView.findViewById(R.id.main_keyboard_frame);
+        mSuggestionDragRemoveOverlay = mCurrentInputView.findViewById(R.id.suggestion_drag_remove_overlay);
+        if (mSuggestionDragRemoveOverlay != null) {
+            mSuggestionDragRemoveOverlay.setKeyboardFrameProvider(() -> mMainKeyboardFrame);
+        }
         if (mMainKeyboardFrame instanceof RoundedKeyboardFrameView && mPanelExpandScrim != null) {
             final RoundedKeyboardFrameView roundedFrame = (RoundedKeyboardFrameView) mMainKeyboardFrame;
             mExpandablePanelController = new ExpandablePanelController(

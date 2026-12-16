@@ -1015,6 +1015,7 @@ public class LatinIME extends InputMethodService implements
             }
         }
         // KeyboardSwitcher will check by itself if theme update is necessary
+        mKeyboardSwitcher.cancelSuggestionDragRemove();
         mKeyboardSwitcher.onExpandablePanelConfigurationChanged();
         mKeyboardSwitcher.updateKeyboardTheme(KtxKt.getDisplayContext(this));
         super.onConfigurationChanged(conf);
@@ -1433,6 +1434,7 @@ public class LatinIME extends InputMethodService implements
         mLifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE);
         Log.i(TAG, "onWindowHidden");
 
+        mKeyboardSwitcher.cancelSuggestionDragRemove();
         mKeyboardSwitcher.resetExpandablePanelState();
         mKeyboardSwitcher.clearCachedPersistentEmojis();
 
@@ -1467,6 +1469,7 @@ public class LatinIME extends InputMethodService implements
     void onFinishInputViewInternal(final boolean finishingInput) {
         if (mVoiceInputManager != null && !mVoiceInputManager.isPermissionRequestPending())
             mVoiceInputManager.stopAndDiscard();
+        mKeyboardSwitcher.cancelSuggestionDragRemove();
         mKeyboardSwitcher.resetExpandablePanelState();
         super.onFinishInputView(finishingInput);
         Log.i(TAG, "onFinishInputView");
@@ -1677,7 +1680,14 @@ public class LatinIME extends InputMethodService implements
         outInsets.contentTopInsets = visibleTopY;
         outInsets.visibleTopInsets = visibleTopY;
 
-        if (mKeyboardSwitcher.isExpandablePanelActive()
+        if (mKeyboardSwitcher.isSuggestionDragRemoveActive()
+                && visibleKeyboardView != null && visibleKeyboardView.isShown()) {
+            final int touchWidth = mInputView.getWidth() > 0
+                    ? mInputView.getWidth()
+                    : getResources().getDisplayMetrics().widthPixels;
+            outInsets.touchableInsets = InputMethodService.Insets.TOUCHABLE_INSETS_REGION;
+            outInsets.touchableRegion.set(0, 0, touchWidth, inputHeight);
+        } else if (mKeyboardSwitcher.isExpandablePanelActive()
                 && visibleKeyboardView != null && visibleKeyboardView.isShown()) {
             final int touchWidth = mInputView.getWidth() > 0
                     ? mInputView.getWidth()
@@ -2115,7 +2125,9 @@ public class LatinIME extends InputMethodService implements
 
     @Override
     public void removeSuggestion(final String word) {
+        if (word == null || word.isEmpty()) return;
         mDictionaryFacilitator.removeWord(word);
+        mInputLogic.mSuggest.clearNextWordSuggestionsCache();
     }
 
     @Override

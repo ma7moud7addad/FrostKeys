@@ -22,7 +22,7 @@ import com.macboard.keyboard.keyboard.KeyboardSwitcher;
 import com.macboard.keyboard.keyboard.MainKeyboardView;
 import com.macboard.keyboard.latin.common.ColorType;
 import com.macboard.keyboard.latin.settings.Settings;
-import com.macboard.keyboard.latin.suggestions.MoreSuggestionsView;
+import com.macboard.keyboard.latin.suggestions.SuggestionDragRemoveOverlayView;
 import com.macboard.keyboard.latin.suggestions.SuggestionStripView;
 import kotlin.Unit;
 
@@ -30,8 +30,8 @@ import kotlin.Unit;
 public final class InputView extends FrameLayout {
     private final Rect mInputViewRect = new Rect();
     private MainKeyboardView mMainKeyboardView;
+    private SuggestionDragRemoveOverlayView mSuggestionDragRemoveOverlay;
     private KeyboardTopPaddingForwarder mKeyboardTopPaddingForwarder;
-    private MoreSuggestionsViewCanceler mMoreSuggestionsViewCanceler;
     private MotionEventForwarder<?, ?> mActiveForwarder;
 
     public InputView(final Context context, final AttributeSet attrs) {
@@ -46,9 +46,8 @@ public final class InputView extends FrameLayout {
         final SuggestionStripView suggestionStripView =
                 findViewById(R.id.suggestion_strip_view);
         mMainKeyboardView = findViewById(R.id.keyboard_view);
+        mSuggestionDragRemoveOverlay = findViewById(R.id.suggestion_drag_remove_overlay);
         mKeyboardTopPaddingForwarder = new KeyboardTopPaddingForwarder(
-                mMainKeyboardView, suggestionStripView);
-        mMoreSuggestionsViewCanceler = new MoreSuggestionsViewCanceler(
                 mMainKeyboardView, suggestionStripView);
         ViewKt.doOnNextLayout(this, this::onNextLayout);
     }
@@ -83,6 +82,17 @@ public final class InputView extends FrameLayout {
     }
 
     @Override
+    public boolean dispatchTouchEvent(final MotionEvent ev) {
+        if (mSuggestionDragRemoveOverlay != null) {
+            mSuggestionDragRemoveOverlay.recordTouchEvent(ev);
+            if (mSuggestionDragRemoveOverlay.isDragActive()) {
+                return mSuggestionDragRemoveOverlay.handleDragTouchEvent(ev);
+            }
+        }
+        return super.dispatchTouchEvent(ev);
+    }
+
+    @Override
     protected boolean dispatchHoverEvent(final MotionEvent event) {
         if (AccessibilityUtils.Companion.getInstance().isTouchExplorationEnabled()
                 && mMainKeyboardView.isShowingPopupKeysPanel()) {
@@ -95,6 +105,9 @@ public final class InputView extends FrameLayout {
 
     @Override
     public boolean onInterceptTouchEvent(final MotionEvent me) {
+        if (mSuggestionDragRemoveOverlay != null && mSuggestionDragRemoveOverlay.isDragActive()) {
+            return true;
+        }
         if (KeyboardSwitcher.getInstance().isResizeModeActive()) {
             return false;
         }
@@ -108,13 +121,6 @@ public final class InputView extends FrameLayout {
         // {@link SuggestionStripView}.
         if (mKeyboardTopPaddingForwarder.onInterceptTouchEvent(x, y, me)) {
             mActiveForwarder = mKeyboardTopPaddingForwarder;
-            return true;
-        }
-
-        // To cancel {@link MoreSuggestionsView}, we should intercept a touch event to
-        // {@link MainKeyboardView} and dismiss the {@link MoreSuggestionsView}.
-        if (mMoreSuggestionsViewCanceler.onInterceptTouchEvent(x, y, me)) {
-            mActiveForwarder = mMoreSuggestionsViewCanceler;
             return true;
         }
 
@@ -259,32 +265,6 @@ public final class InputView extends FrameLayout {
                 return Math.min(translatedY, mEventReceivingRect.height() - 1);
             }
             return translatedY;
-        }
-    }
-
-    /**
-     * This class forwards {@link MotionEvent}s happened in the {@link MainKeyboardView} to
-     * {@link SuggestionStripView} when the {@link MoreSuggestionsView} is showing.
-     * {@link SuggestionStripView} dismisses {@link MoreSuggestionsView} when it receives any event
-     * outside of it.
-     */
-    private static class MoreSuggestionsViewCanceler
-            extends MotionEventForwarder<MainKeyboardView, SuggestionStripView> {
-        public MoreSuggestionsViewCanceler(final MainKeyboardView mainKeyboardView,
-                final SuggestionStripView suggestionStripView) {
-            super(mainKeyboardView, suggestionStripView);
-        }
-
-        @Override
-        protected boolean needsToForward(final int x, final int y) {
-            return mReceiverView.isShowingMoreSuggestionPanel() && mEventSendingRect.contains(x, y);
-        }
-
-        @Override
-        protected void onForwardingEvent(final MotionEvent me) {
-            if (me.getActionMasked() == MotionEvent.ACTION_DOWN) {
-                mReceiverView.dismissMoreSuggestionsPanel();
-            }
         }
     }
 }

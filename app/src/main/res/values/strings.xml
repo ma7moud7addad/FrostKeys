@@ -1321,4 +1321,5 @@ New dictionary:
     <string name="gesture_data_show_active">Show actively gathered data</string>
     <string name="gesture_data_show_background">Show background data</string>
     <string name="gesture_data_swipe_o_scope">Tool for visualizing gesture data: &lt;a href=%s&gt;Swipe-O-Scope&lt;/a&gt;</string>
+    <string name="remove_suggestion_label">Remove suggestion</string>
 </resources>

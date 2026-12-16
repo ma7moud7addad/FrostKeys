@@ -75,10 +75,6 @@
     <integer name="config_delay_in_milliseconds_to_update_suggestions">15</integer>
 
     <!-- Common more suggestions configuration. -->
-    <dimen name="config_more_suggestions_key_horizontal_padding">12dp</dimen>
-    <dimen name="config_more_suggestions_bottom_gap">6dp</dimen>
-    <dimen name="config_more_suggestions_modal_tolerance">32.0dp</dimen>
-    <fraction name="config_more_suggestions_info_ratio">18%</fraction>
 
     <!-- Common gesture trail parameters -->
     <!-- Minimum distance between gesture trail sampling points. -->

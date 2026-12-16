@@ -32,6 +32,7 @@ import com.macboard.keyboard.latin.personalization.UserHistoryDictionary
 import com.macboard.keyboard.latin.settings.Settings
 import com.macboard.keyboard.latin.settings.SettingsValuesForSuggestion
 import com.macboard.keyboard.latin.utils.Log
+import com.macboard.keyboard.latin.suggestions.SuppressedSuggestionsStore
 import com.macboard.keyboard.latin.utils.SubtypeSettings
 import com.macboard.keyboard.latin.utils.SuggestionResults
 import com.macboard.keyboard.latin.utils.getSecondaryLocales
@@ -58,6 +59,8 @@ import java.util.concurrent.TimeUnit
  */
 class DictionaryFacilitatorImpl : DictionaryFacilitator {
     private var dictionaryGroups = listOf(DictionaryGroup())
+    @Volatile
+    private var suppressedSuggestionsStore: SuppressedSuggestionsStore? = null
 
     @Volatile
     private var mLatchForWaitingLoadingMainDictionaries = CountDownLatch(0)
@@ -138,6 +141,9 @@ class DictionaryFacilitatorImpl : DictionaryFacilitator {
         Log.i(TAG, "resetDictionaries, force reloading main dictionary: $forceReloadMainDictionary")
 
         val locales = getUsedLocales(newLocale, context)
+        val store = SuppressedSuggestionsStore.getInstance(context.filesDir)
+        suppressedSuggestionsStore = store
+        locales.forEach { store.preload(it) }
 
         val subDictTypesToUse = listOfNotNull(
             Dictionary.TYPE_USER,
@@ -558,7 +564,7 @@ class DictionaryFacilitatorImpl : DictionaryFacilitator {
 
             for (info in dictionarySuggestions) {
                 val word = info.word
-                if (isBlacklisted(word) || SupportedEmojis.isUnsupported(word)) // don't add blacklisted words and unsupported emojis
+                if (isBlacklisted(word) || isSuppressed(word, dictGroup.locale) || SupportedEmojis.isUnsupported(word)) // don't add blacklisted/suppressed words and unsupported emojis
                     continue
                 if (checkForGarbage
                     // consider the user might use custom main dictionary containing shortcuts
@@ -596,20 +602,30 @@ class DictionaryFacilitatorImpl : DictionaryFacilitator {
 
     // todo: move into dictionaryGroup?
     private fun isValidWord(word: String, dictionariesToCheck: Array<String>, dictionaryGroup: DictionaryGroup): Boolean {
-        if (word.isEmpty() || dictionaryGroup.isBlacklisted(word)) return false
+        if (word.isEmpty() || dictionaryGroup.isBlacklisted(word) || isSuppressed(word, dictionaryGroup.locale)) return false
         return dictionariesToCheck.any { dictionaryGroup.getDict(it)?.isValidWord(word) == true }
     }
 
     private fun isBlacklisted(word: String): Boolean = dictionaryGroups.any { it.isBlacklisted(word) }
+
+    private fun isSuppressed(word: String, locale: Locale): Boolean =
+        suppressedSuggestionsStore?.isSuppressed(word, locale) == true
 
     /** Case-insensitive prefix matching for ordinary typing; Arabic remains an exact prefix match. */
     private fun String.startsWithTypedPrefix(typedWord: String): Boolean =
         length >= typedWord.length && regionMatches(0, typedWord, 0, typedWord.length, true)
 
     override fun removeWord(word: String) {
+        val store = suppressedSuggestionsStore
         for (dictionaryGroup in dictionaryGroups) {
             dictionaryGroup.removeWord(word)
+            store?.suppress(word, dictionaryGroup.locale)
         }
+        if (dictionaryGroups.isEmpty()) {
+            store?.suppress(word, mainLocale)
+        }
+        mValidSpellingWordWriteCache?.evictAll()
+        mValidSpellingWordReadCache?.evictAll()
     }
 
     override fun clearUserHistoryDictionary(context: Context) {

@@ -46,8 +46,6 @@ import com.macboard.keyboard.latin.common.Colors;
 import com.macboard.keyboard.latin.common.Constants;
 import com.macboard.keyboard.latin.common.StringUtilsKt;
 import com.macboard.keyboard.latin.settings.Settings;
-import com.macboard.keyboard.latin.suggestions.MoreSuggestions;
-import com.macboard.keyboard.latin.suggestions.MoreSuggestionsView;
 import com.macboard.keyboard.latin.utils.TypefaceUtils;
 
 import java.util.HashSet;
@@ -239,9 +237,7 @@ public class KeyboardView extends View {
 
         final TypedArray keyboardViewAttr = context.obtainStyledAttributes(attrs,
                 R.styleable.KeyboardView, defStyle, R.style.KeyboardView);
-        if (this instanceof MoreSuggestionsView)
-            mKeyBackground = mColors.selectAndColorDrawable(keyboardViewAttr, ColorType.MORE_SUGGESTIONS_WORD_BACKGROUND);
-        else if (this instanceof PopupKeysKeyboardView)
+        if (this instanceof PopupKeysKeyboardView)
             mKeyBackground = mColors.selectAndColorDrawable(keyboardViewAttr, ColorType.POPUP_KEY_BACKGROUND);
         else
             mKeyBackground = mColors.selectAndColorDrawable(keyboardViewAttr, ColorType.KEY_BACKGROUND);
@@ -392,9 +388,7 @@ public class KeyboardView extends View {
      * @param keyboard the keyboard to display in this view
      */
     public void setKeyboard(@NonNull final Keyboard keyboard) {
-        if (keyboard instanceof MoreSuggestions) {
-            mColors.setBackground(this, ColorType.MORE_SUGGESTIONS_BACKGROUND);
-        } else if (keyboard instanceof PopupKeysKeyboard) {
+        if (keyboard instanceof PopupKeysKeyboard) {
             mColors.setBackground(this, ColorType.POPUP_WINDOW_BACKGROUND);
         } else {
             // actual background color/drawable is applied to main_keyboard_frame

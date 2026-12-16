@@ -64,6 +64,4 @@
     <string name="spoken_letter_0130">"Capital I, dot above"</string>
     <string name="spoken_open_popup_keys_keyboard">"تتوفر الأحرف البديلة"</string>
     <string name="spoken_close_popup_keys_keyboard">"تم تجاهل الأحرف البديلة"</string>
-    <string name="spoken_open_more_suggestions">"تتوفر الاقتراحات البديلة"</string>
-    <string name="spoken_close_more_suggestions">"تم تجاهل الاقتراحات البديلة"</string>
 </resources>
