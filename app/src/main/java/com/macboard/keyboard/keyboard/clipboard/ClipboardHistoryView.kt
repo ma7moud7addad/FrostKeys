@@ -22,6 +22,7 @@ import android.widget.TextView
 import androidx.core.graphics.ColorUtils
 import androidx.recyclerview.widget.StaggeredGridLayoutManager
 import com.macboard.keyboard.event.HapticEvent
+import com.macboard.keyboard.keyboard.ExpandablePanel
 import com.macboard.keyboard.keyboard.KeyboardActionListener
 import com.macboard.keyboard.keyboard.KeyboardTheme
 import com.macboard.keyboard.keyboard.KeyboardTypeface
@@ -52,7 +53,8 @@ class ClipboardHistoryView @JvmOverloads constructor(
 ) : LinearLayout(context, attrs, defStyle), View.OnClickListener,
     ClipboardDao.Listener, OnKeyEventListener,
     ClipboardHistoryRecyclerView.OnClipDismissListener,
-    SharedPreferences.OnSharedPreferenceChangeListener {
+    SharedPreferences.OnSharedPreferenceChangeListener,
+    ExpandablePanel {
 
     private val clipboardLayoutParams = ClipboardLayoutParams(context)
     private val pinIconId: Int
@@ -64,9 +66,11 @@ class ClipboardHistoryView @JvmOverloads constructor(
     private lateinit var clearButton: ImageButton
     private lateinit var titleView: TextView
     private lateinit var clipboardAdapter: ClipboardAdapter
+    private var toolbarView: View? = null
     private var undoBar: View? = null
     private var undoText: TextView? = null
     private var undoButton: TextView? = null
+    private var expandedExtraHeightPx: Int = 0
     private var lastDismissedEntry: ClipboardHistoryEntry? = null
     private var lastDismissedPosition: Int = -1
     private var pendingBulkClearUndo: ClipboardHistoryManager.ClearHistoryUndoState? = null
@@ -97,10 +101,38 @@ class ClipboardHistoryView @JvmOverloads constructor(
         val persistentEmojiEnabled = context.prefs().getBoolean(Settings.PREF_PERSISTENT_EMOJI_ROW, com.macboard.keyboard.latin.settings.Defaults.PREF_PERSISTENT_EMOJI_ROW)
         val emojiRowHeight = if (persistentEmojiEnabled) (41 * resources.displayMetrics.density).toInt() else 0
         val toolbarHeight = resources.getDimensionPixelSize(R.dimen.config_suggestions_strip_height)
-        val finalHeight = abcHeight + emojiRowHeight + toolbarHeight + paddingTop + paddingBottom - (6 * resources.displayMetrics.density).toInt() + 1
+        val collapsedHeight = abcHeight + emojiRowHeight + toolbarHeight + paddingTop + paddingBottom - (6 * resources.displayMetrics.density).toInt() + 1
+        val requestedHeight = collapsedHeight + expandedExtraHeightPx
+        val availableHeight = when (MeasureSpec.getMode(heightMeasureSpec)) {
+            MeasureSpec.AT_MOST, MeasureSpec.EXACTLY -> MeasureSpec.getSize(heightMeasureSpec)
+            else -> Int.MAX_VALUE
+        }
+        val finalHeight = minOf(requestedHeight, availableHeight)
         super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(finalHeight, MeasureSpec.EXACTLY))
         setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), finalHeight)
     }
+
+    override fun setExpandedExtraHeight(extraHeightPx: Int) {
+        val clamped = extraHeightPx.coerceAtLeast(0)
+        if (expandedExtraHeightPx == clamped) return
+        expandedExtraHeightPx = clamped
+        requestLayout()
+    }
+
+    override fun getExpandedExtraHeight(): Int = expandedExtraHeightPx
+
+    override fun getExpandableHeaderView(): View? = toolbarView ?: findViewById(R.id.clipboard_toolbar)
+
+    override fun getExpandableScrollableView(): View? =
+        if (this::clipboardRecyclerView.isInitialized && clipboardRecyclerView.visibility == View.VISIBLE) {
+            clipboardRecyclerView
+        } else {
+            null
+        }
+
+    override fun getExpandableExcludedView(): View? = undoBar?.takeIf { it.visibility == View.VISIBLE }
+
+    override fun canExpandSheet(): Boolean = visibility == View.VISIBLE
 
     @SuppressLint("ClickableViewAccessibility")
     private fun initialize() { // needs to be delayed for access to ClipboardStrip, which is not a child of this view
@@ -120,6 +152,7 @@ class ClipboardHistoryView @JvmOverloads constructor(
             placeholderView = this@ClipboardHistoryView.placeholderView
             clipDismissListener = this@ClipboardHistoryView
         }
+        toolbarView = findViewById(R.id.clipboard_toolbar)
         backButton = findViewById(R.id.clipboard_back_button)
         clearButton = findViewById(R.id.clipboard_clear_button)
         titleView = findViewById(R.id.clipboard_title)
@@ -307,6 +340,7 @@ class ClipboardHistoryView @JvmOverloads constructor(
     }
 
     fun stopClipboardHistory() {
+        expandedExtraHeightPx = 0
         removeCallbacks(hideUndoBarRunnable)
         undoBar?.removeCallbacks(hideUndoBarRunnable)
         finalizePendingBulkClearUndo()

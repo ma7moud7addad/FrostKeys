@@ -43,6 +43,7 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.macboard.keyboard.event.HapticEvent;
+import com.macboard.keyboard.keyboard.ExpandablePanel;
 import com.macboard.keyboard.keyboard.Key;
 import com.macboard.keyboard.keyboard.Keyboard;
 import com.macboard.keyboard.keyboard.KeyboardActionListener;
@@ -98,7 +99,7 @@ import static com.macboard.keyboard.latin.common.Constants.NOT_A_COORDINATE;
  * Because of the above reasons, this class doesn't extend {@link KeyboardView}.
  */
 public final class EmojiPalettesView extends LinearLayout
-        implements View.OnClickListener, EmojiViewCallback {
+        implements View.OnClickListener, EmojiViewCallback, ExpandablePanel {
     private static volatile SingleDictionaryFacilitator sDictionaryFacilitator;
     private static volatile SingleDictionaryFacilitator sSearchDictionaryFacilitator;
 
@@ -129,6 +130,7 @@ public final class EmojiPalettesView extends LinearLayout
     private boolean mUpdatingSearchText = false;
     private String mSearchQuery = "";
     private int mCurrentSearchKeyboardElementId = KeyboardId.ELEMENT_ALPHABET;
+    private int mExpandedExtraHeightPx = 0;
 
     public EmojiPalettesView(final Context context, final AttributeSet attrs) {
         this(context, attrs, R.attr.emojiPalettesViewStyle);
@@ -163,6 +165,8 @@ public final class EmojiPalettesView extends LinearLayout
         final int resultHeight = mSearchResultsKeyboard == null ? mEmojiLayoutParams.getEmojiKeyboardHeight()
                     : mSearchResultsKeyboard.getOccupiedHeight();
             requestedHeight = abcHeight + searchBarHeight + resultHeight + getPaddingTop() + getPaddingBottom() + 1;
+        } else {
+            requestedHeight += mExpandedExtraHeightPx;
         }
         final int availableHeight = switch (MeasureSpec.getMode(heightMeasureSpec)) {
             case MeasureSpec.AT_MOST, MeasureSpec.EXACTLY -> MeasureSpec.getSize(heightMeasureSpec);
@@ -175,6 +179,56 @@ public final class EmojiPalettesView extends LinearLayout
             mEmojiCategoryPageIndicatorView.mWidth = width;
         }
         setMeasuredDimension(width, finalHeight);
+    }
+
+    @Override
+    public void setExpandedExtraHeight(final int extraHeightPx) {
+        final int clamped = Math.max(0, extraHeightPx);
+        if (mExpandedExtraHeightPx == clamped) {
+            return;
+        }
+        mExpandedExtraHeightPx = clamped;
+        requestLayout();
+    }
+
+    @Override
+    public int getExpandedExtraHeight() {
+        return mExpandedExtraHeightPx;
+    }
+
+    @Override
+    public View getExpandableHeaderView() {
+        return KeyboardSwitcher.getInstance().getEmojiTabStrip();
+    }
+
+    @Override
+    public View getExpandableScrollableView() {
+        return mPager;
+    }
+
+    @Override
+    public View getExpandableExcludedView() {
+        return mBottomRowKeyboard;
+    }
+
+    @Override
+    public boolean canExpandSheet() {
+        return getVisibility() == View.VISIBLE && !mSearchMode;
+    }
+
+    @Override
+    public boolean isBlockingSheetGesture() {
+        if (mPager == null) {
+            return false;
+        }
+        final int childCount = mPager.getChildCount();
+        for (int i = 0; i < childCount; i++) {
+            final View child = mPager.getChildAt(i);
+            if (child instanceof EmojiPageKeyboardView && ((EmojiPageKeyboardView) child).isShowingPopupKeysPanel()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void addTab(final LinearLayout host, final int categoryId) {
@@ -523,6 +577,7 @@ public final class EmojiPalettesView extends LinearLayout
             focusSearchField(true);
             return;
         }
+        KeyboardSwitcher.getInstance().onEmojiSearchModeChanged(true);
         mSearchMode = true;
         mCurrentSearchKeyboardElementId = KeyboardId.ELEMENT_ALPHABET;
 
@@ -597,6 +652,7 @@ public final class EmojiPalettesView extends LinearLayout
         swapKeyboardToEmojiSearch(false, restoreViews);
         if (restoreViews) {
             restoreEmojiCategoryStrip();
+            KeyboardSwitcher.getInstance().onEmojiSearchModeChanged(false);
         }
         final MainKeyboardView mainKeyboardView = KeyboardSwitcher.getInstance().getMainKeyboardView();
         if (mainKeyboardView != null) {
@@ -1554,6 +1610,7 @@ public final class EmojiPalettesView extends LinearLayout
     }
 
     public void stopEmojiPalettes() {
+        mExpandedExtraHeightPx = 0;
         if (!initialized) return;
 
         if (mSearchMode) {

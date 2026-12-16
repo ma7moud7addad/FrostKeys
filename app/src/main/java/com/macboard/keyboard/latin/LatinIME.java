@@ -1015,6 +1015,7 @@ public class LatinIME extends InputMethodService implements
             }
         }
         // KeyboardSwitcher will check by itself if theme update is necessary
+        mKeyboardSwitcher.onExpandablePanelConfigurationChanged();
         mKeyboardSwitcher.updateKeyboardTheme(KtxKt.getDisplayContext(this));
         super.onConfigurationChanged(conf);
     }
@@ -1432,6 +1433,7 @@ public class LatinIME extends InputMethodService implements
         mLifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE);
         Log.i(TAG, "onWindowHidden");
 
+        mKeyboardSwitcher.resetExpandablePanelState();
         mKeyboardSwitcher.clearCachedPersistentEmojis();
 
 
@@ -1465,6 +1467,7 @@ public class LatinIME extends InputMethodService implements
     void onFinishInputViewInternal(final boolean finishingInput) {
         if (mVoiceInputManager != null && !mVoiceInputManager.isPermissionRequestPending())
             mVoiceInputManager.stopAndDiscard();
+        mKeyboardSwitcher.resetExpandablePanelState();
         super.onFinishInputView(finishingInput);
         Log.i(TAG, "onFinishInputView");
         cleanupInternalStateForFinishInput();
@@ -1662,20 +1665,40 @@ public class LatinIME extends InputMethodService implements
 
         if (keyboardHeight == 0 && visibleKeyboardView == null) return;
 
-        int visibleTopY = inputHeight - keyboardHeight - stripHeight - persistentEmojiRowHeight;
+        final int expandableExtraHeight = mKeyboardSwitcher.getExpandablePanelExtraHeight();
+        final int currentTotalHeight = keyboardHeight + stripHeight + persistentEmojiRowHeight;
+        final int collapsedTotalHeight = Math.max(0, currentTotalHeight - expandableExtraHeight);
+
+        int visibleTopY = inputHeight - collapsedTotalHeight;
         if (visibleTopY < 0) visibleTopY = 0;
 
+        // Keep contentTopInsets and visibleTopInsets anchored to the collapsed keyboard height so
+        // the host app never resizes or jumps while Clipboard or Emoji expands/collapses.
         outInsets.contentTopInsets = visibleTopY;
         outInsets.visibleTopInsets = visibleTopY;
 
-        if (visibleKeyboardView != null && visibleKeyboardView.isShown()) {
+        if (mKeyboardSwitcher.isExpandablePanelActive()
+                && visibleKeyboardView != null && visibleKeyboardView.isShown()) {
+            final int touchWidth = mInputView.getWidth() > 0
+                    ? mInputView.getWidth()
+                    : getResources().getDisplayMetrics().widthPixels;
+            outInsets.touchableInsets = InputMethodService.Insets.TOUCHABLE_INSETS_REGION;
+            if (mKeyboardSwitcher.isExpandablePanelInterceptingOutsideTouches()) {
+                // Expanding / Expanded: intercept touches over both the expanded sheet and the
+                // dimmed scrim so taps do not leak through to the host app.
+                outInsets.touchableRegion.set(0, 0, touchWidth, inputHeight);
+            } else {
+                // Collapsed: only the standard keyboard/panel area consumes touches.
+                outInsets.touchableRegion.set(0, visibleTopY, touchWidth, inputHeight);
+            }
+        } else if (visibleKeyboardView != null && visibleKeyboardView.isShown()) {
             outInsets.touchableInsets = InputMethodService.Insets.TOUCHABLE_INSETS_CONTENT;
         }
 
         if (mInsetsUpdater != null) mInsetsUpdater.setInsets(outInsets);
 
-        if (keyboardHeight > 0) {
-            mLastKeyboardHeight = keyboardHeight + stripHeight + persistentEmojiRowHeight;
+        if (collapsedTotalHeight > 0) {
+            mLastKeyboardHeight = collapsedTotalHeight;
         }
     }
 
@@ -2197,6 +2220,9 @@ public class LatinIME extends InputMethodService implements
         if (keyCode == KeyEvent.KEYCODE_BACK && mKeyboardSwitcher.isResizeModeActive()) {
             return true;
         }
+        if (keyCode == KeyEvent.KEYCODE_BACK && mKeyboardSwitcher.isExpandablePanelExpandedOrDragging()) {
+            return true;
+        }
         if (keyCode == KeyEvent.KEYCODE_BACK
                 && (mKeyboardSwitcher.isShowingKlipyPalettes() || mKeyboardSwitcher.isShowingEmojiPalettes())) {
             return true;
@@ -2209,6 +2235,9 @@ public class LatinIME extends InputMethodService implements
     @Override
     public boolean onKeyUp(final int keyCode, final KeyEvent keyEvent) {
         if (keyCode == KeyEvent.KEYCODE_BACK && mKeyboardSwitcher.handleResizeOverlayBack()) {
+            return true;
+        }
+        if (keyCode == KeyEvent.KEYCODE_BACK && mKeyboardSwitcher.handleExpandablePanelBack()) {
             return true;
         }
         if (keyCode == KeyEvent.KEYCODE_BACK && mKeyboardSwitcher.isShowingEmojiPalettes()) {

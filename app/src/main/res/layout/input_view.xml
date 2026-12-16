@@ -11,6 +11,15 @@
     android:layout_height="wrap_content"
     android:clipChildren="true"
     android:clipToPadding="true">
+    <View
+        android:id="@+id/panel_expand_scrim"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:alpha="0"
+        android:background="@android:color/black"
+        android:clickable="true"
+        android:focusable="false"
+        android:visibility="gone" />
     <include
         android:id="@+id/fakeToast"
         layout="@layout/fake_toast" />

@@ -56,6 +56,7 @@ import com.macboard.keyboard.latin.LatinIME;
 import com.macboard.keyboard.latin.R;
 import com.macboard.keyboard.latin.RichInputMethodManager;
 import com.macboard.keyboard.latin.RichInputMethodSubtype;
+import com.macboard.keyboard.latin.RoundedKeyboardFrameView;
 import com.macboard.keyboard.latin.WordComposer;
 import com.macboard.keyboard.latin.settings.Settings;
 import com.macboard.keyboard.latin.settings.SettingsValues;
@@ -75,6 +76,8 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
     private static final String TAG = KeyboardSwitcher.class.getSimpleName();
 
     private InputView mCurrentInputView;
+    private View mPanelExpandScrim;
+    private ExpandablePanelController mExpandablePanelController;
     private KeyboardWrapperView mKeyboardViewWrapper;
     private View mMainKeyboardFrame;
     private MainKeyboardView mKeyboardView;
@@ -100,6 +103,8 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
     private int mResizeOverlayAnchorTopY = -1;
     private int mResizeOverlayAnchorBottomY = -1;
     private boolean mResizeOverlayWindowFullscreen;
+    private boolean mExpandablePanelWindowFullscreen;
+    private boolean mCurrentInputWindowFullscreen;
     private boolean mResizeOverlayBlurSuppressed;
     private boolean mResizeOverlayBlurWasEnabled;
     private final ViewOutlineProvider mResizeOverlayOutlineProvider = new ViewOutlineProvider() {
@@ -258,6 +263,7 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
 
     public void onHideWindow() {
         exitResizeMode();
+        resetExpandablePanelState();
         clearTransitions();
         if (mKeyboardView != null) {
             mKeyboardView.onHideWindow();
@@ -848,6 +854,23 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
             return;
         }
         mResizeOverlayWindowFullscreen = fullscreen;
+        updateInputWindowFullscreenState();
+    }
+
+    private void setExpandablePanelWindowFullscreen(final boolean fullscreen) {
+        if (mExpandablePanelWindowFullscreen == fullscreen) {
+            return;
+        }
+        mExpandablePanelWindowFullscreen = fullscreen;
+        updateInputWindowFullscreenState();
+    }
+
+    private void updateInputWindowFullscreenState() {
+        final boolean shouldFullscreen = mResizeOverlayWindowFullscreen || mExpandablePanelWindowFullscreen;
+        if (mCurrentInputWindowFullscreen == shouldFullscreen) {
+            return;
+        }
+        mCurrentInputWindowFullscreen = shouldFullscreen;
         if (mLatinIME == null || mCurrentInputView == null) {
             return;
         }
@@ -855,8 +878,61 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
         KtxKt.updateSoftInputWindowLayoutParameters(
                 mLatinIME,
                 mCurrentInputView,
-                !fullscreen);
+                !shouldFullscreen);
         mCurrentInputView.requestLayout();
+    }
+
+    private void setActiveExpandablePanel(@Nullable final ExpandablePanel panel) {
+        final boolean allowExpand = panel != null && (mLatinIME == null || !mLatinIME.isFullscreenMode());
+        final ExpandablePanel effectivePanel = allowExpand ? panel : null;
+        if (mExpandablePanelController != null) {
+            mExpandablePanelController.attachPanel(effectivePanel);
+        }
+        setExpandablePanelWindowFullscreen(effectivePanel != null);
+    }
+
+    public void onEmojiSearchModeChanged(final boolean inSearchMode) {
+        if (inSearchMode) {
+            setActiveExpandablePanel(null);
+        } else if (isShowingEmojiPalettes()) {
+            setActiveExpandablePanel(mEmojiPalettesView);
+        }
+    }
+
+    public void resetExpandablePanelState() {
+        if (mExpandablePanelController != null) {
+            mExpandablePanelController.resetToCollapsedImmediate();
+        }
+        setActiveExpandablePanel(null);
+    }
+
+    public void onExpandablePanelConfigurationChanged() {
+        if (mExpandablePanelController != null) {
+            mExpandablePanelController.onConfigurationOrSizeChanged();
+        }
+    }
+
+    public boolean isExpandablePanelActive() {
+        return mExpandablePanelController != null && mExpandablePanelController.isPanelAttached();
+    }
+
+    public boolean isExpandablePanelExpandedOrDragging() {
+        return mExpandablePanelController != null && mExpandablePanelController.isExpandedOrDragging();
+    }
+
+    public boolean isExpandablePanelInterceptingOutsideTouches() {
+        return mExpandablePanelController != null
+                && mExpandablePanelController.isInterceptingOutsideTouches();
+    }
+
+    public int getExpandablePanelExtraHeight() {
+        return mExpandablePanelController != null
+                ? mExpandablePanelController.getCurrentExtraHeightPx()
+                : 0;
+    }
+
+    public boolean handleExpandablePanelBack() {
+        return mExpandablePanelController != null && mExpandablePanelController.handleBackPress();
     }
 
     public void onKeyboardHeightScaleChanged() {
@@ -1030,6 +1106,7 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
         if (mSuggestionStripView != null && !klipySearchActive && !emojiSearchActive) {
             mSuggestionStripView.setAccessPointMenuOpen(false);
         }
+        setActiveExpandablePanel(null);
         setKeyboardPanelOffsets(klipySearchActive || emojiSearchActive);
         updatePersistentEmojiRow();
         logTypingListenerInvariant("KeyboardSwitcher.setMainKeyboardFrame", false /* logWhenOk */);
@@ -1074,6 +1151,7 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
                     mSuggestionStripView.setAccessPointMenuOpen(false);
                 }
                 updatePersistentEmojiRow();
+                setActiveExpandablePanel(mEmojiPalettesView);
                 if (mCurrentInputView != null)
                     mCurrentInputView.requestLayout();
             }
@@ -1119,6 +1197,7 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
                     mSuggestionStripView.setAccessPointMenuOpen(false);
                 }
                 updatePersistentEmojiRow();
+                setActiveExpandablePanel(mClipboardHistoryView);
                 if (mCurrentInputView != null)
                     mCurrentInputView.requestLayout();
             }
@@ -1165,6 +1244,7 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
                     mSuggestionStripView.setAccessPointMenuOpen(false);
                 }
                 updatePersistentEmojiRow();
+                setActiveExpandablePanel(null);
                 if (mCurrentInputView != null)
                     mCurrentInputView.requestLayout();
             }
@@ -1208,6 +1288,7 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
                     mSuggestionStripView.setAccessPointMenuOpen(false);
                 }
                 updatePersistentEmojiRow();
+                setActiveExpandablePanel(null);
                 if (mCurrentInputView != null)
                     mCurrentInputView.requestLayout();
             }
@@ -1244,6 +1325,7 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
                     mSuggestionStripView.showPinnedToolbarKeys();
                 }
                 updatePersistentEmojiRow();
+                setActiveExpandablePanel(null);
                 setKeyboardPanelOffsets(false);
                 if (mCurrentInputView != null)
                     mCurrentInputView.requestLayout();
@@ -1769,6 +1851,9 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
             mKeyboardView.closing();
         }
         exitResizeMode();
+        resetExpandablePanelState();
+        mExpandablePanelWindowFullscreen = false;
+        mCurrentInputWindowFullscreen = false;
         PointerTracker.clearOldViewData();
         final SharedPreferences prefs = KtxKt.prefs(displayContext);
         if (mSuggestionStripView != null)
@@ -1782,7 +1867,25 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
 
         updateKeyboardThemeAndContextThemeWrapper(displayContext, KeyboardTheme.getKeyboardTheme(displayContext));
         mCurrentInputView = (InputView) LayoutInflater.from(mThemeContext).inflate(R.layout.input_view, null);
+        mPanelExpandScrim = mCurrentInputView.findViewById(R.id.panel_expand_scrim);
         mMainKeyboardFrame = mCurrentInputView.findViewById(R.id.main_keyboard_frame);
+        if (mMainKeyboardFrame instanceof RoundedKeyboardFrameView && mPanelExpandScrim != null) {
+            final RoundedKeyboardFrameView roundedFrame = (RoundedKeyboardFrameView) mMainKeyboardFrame;
+            mExpandablePanelController = new ExpandablePanelController(
+                    mCurrentInputView,
+                    mPanelExpandScrim,
+                    roundedFrame,
+                    () -> {
+                        if (mCurrentInputView != null) {
+                            mCurrentInputView.requestLayout();
+                        }
+                        return kotlin.Unit.INSTANCE;
+                    }
+            );
+            roundedFrame.setExpandablePanelController(mExpandablePanelController);
+        } else {
+            mExpandablePanelController = null;
+        }
         mEmojiPalettesView = mCurrentInputView.findViewById(R.id.emoji_palettes_view);
         mClipboardHistoryView = mCurrentInputView.findViewById(R.id.clipboard_history_view);
         mAiWritingToolsView = mCurrentInputView.findViewById(R.id.ai_writing_tools_view);

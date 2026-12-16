@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+package com.macboard.keyboard.keyboard
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+class ExpandablePanelControllerTest {
+
+    @Test
+    fun scrimAlphaInterpolatesLinearlyAndClamps() {
+        assertEquals(0f, ExpandablePanelController.computeScrimAlpha(-0.5f), 0.0001f)
+        assertEquals(0f, ExpandablePanelController.computeScrimAlpha(0f), 0.0001f)
+        assertEquals(
+            ExpandablePanelController.MAX_SCRIM_ALPHA * 0.5f,
+            ExpandablePanelController.computeScrimAlpha(0.5f),
+            0.0001f
+        )
+        assertEquals(
+            ExpandablePanelController.MAX_SCRIM_ALPHA,
+            ExpandablePanelController.computeScrimAlpha(1f),
+            0.0001f
+        )
+        assertEquals(
+            ExpandablePanelController.MAX_SCRIM_ALPHA,
+            ExpandablePanelController.computeScrimAlpha(1.5f),
+            0.0001f
+        )
+    }
+
+    @Test
+    fun settleTargetRespectsFlingVelocity() {
+        // Fast upward fling (negative screen Y velocity) expands even from low drag progress.
+        assertEquals(
+            1f,
+            ExpandablePanelController.resolveSettleTargetFraction(
+                currentFraction = 0.1f,
+                dragStartFraction = 0f,
+                screenVelocityYPxPerSec = -2000f,
+                flingVelocityThresholdPxPerSec = 1000f,
+            )
+        )
+        // Fast downward fling (positive screen Y velocity) collapses even from high progress.
+        assertEquals(
+            0f,
+            ExpandablePanelController.resolveSettleTargetFraction(
+                currentFraction = 0.9f,
+                dragStartFraction = 1f,
+                screenVelocityYPxPerSec = 2000f,
+                flingVelocityThresholdPxPerSec = 1000f,
+            )
+        )
+    }
+
+    @Test
+    fun settleTargetAppliesHysteresisThresholdWithoutFling() {
+        // Dragging up from collapsed: below threshold stays collapsed, at/above expands.
+        assertEquals(
+            0f,
+            ExpandablePanelController.resolveSettleTargetFraction(
+                currentFraction = 0.25f,
+                dragStartFraction = 0f,
+                screenVelocityYPxPerSec = 0f,
+                flingVelocityThresholdPxPerSec = 1000f,
+            )
+        )
+        assertEquals(
+            1f,
+            ExpandablePanelController.resolveSettleTargetFraction(
+                currentFraction = 0.35f,
+                dragStartFraction = 0f,
+                screenVelocityYPxPerSec = 0f,
+                flingVelocityThresholdPxPerSec = 1000f,
+            )
+        )
+
+        // Dragging down from expanded: small pull stays expanded, >= 32% pull collapses.
+        assertEquals(
+            1f,
+            ExpandablePanelController.resolveSettleTargetFraction(
+                currentFraction = 0.75f,
+                dragStartFraction = 1f,
+                screenVelocityYPxPerSec = 0f,
+                flingVelocityThresholdPxPerSec = 1000f,
+            )
+        )
+        assertEquals(
+            0f,
+            ExpandablePanelController.resolveSettleTargetFraction(
+                currentFraction = 0.65f,
+                dragStartFraction = 1f,
+                screenVelocityYPxPerSec = 0f,
+                flingVelocityThresholdPxPerSec = 1000f,
+            )
+        )
+    }
+
+    @Test
+    fun maxExpandDeltaUsesScreenRatioAndRespectsTopInsets() {
+        // 2400px tall screen -> 82% = 1968px; collapsed = 850px -> delta = 1118px.
+        assertEquals(
+            1118,
+            ExpandablePanelController.computeMaxExpandDeltaPx(
+                availableHeightPx = 2400,
+                statusBarTopInsetPx = 100,
+                collapsedTotalHeightPx = 850,
+                minTopStripPx = 72,
+                minExpandableDeltaPx = 144,
+            )
+        )
+
+        // Large top inset caps below 82% so status bar + top strip remain visible.
+        assertEquals(
+            650,
+            ExpandablePanelController.computeMaxExpandDeltaPx(
+                availableHeightPx = 1500,
+                statusBarTopInsetPx = 350,
+                collapsedTotalHeightPx = 400,
+                minTopStripPx = 100,
+                minExpandableDeltaPx = 100,
+            )
+        )
+
+        // Tiny delta below minimum disables expansion cleanly.
+        assertEquals(
+            0,
+            ExpandablePanelController.computeMaxExpandDeltaPx(
+                availableHeightPx = 800,
+                statusBarTopInsetPx = 80,
+                collapsedTotalHeightPx = 600,
+                minTopStripPx = 72,
+                minExpandableDeltaPx = 144,
+            )
+        )
+    }
+}

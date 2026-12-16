@@ -9,17 +9,24 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.os.Build
 import android.util.AttributeSet
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewOutlineProvider
 import android.widget.LinearLayout
+import com.macboard.keyboard.keyboard.ExpandablePanelController
 import com.macboard.keyboard.latin.settings.Settings
 import com.macboard.keyboard.latin.utils.prefs
+import kotlin.math.max
 
 class RoundedKeyboardFrameView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
     defStyleAttr: Int = 0
 ) : LinearLayout(context, attrs, defStyleAttr) {
+
+    companion object {
+        private const val EXPANDED_SHEET_MIN_TOP_RADIUS_DP = 16f
+    }
 
     private val clipPath = Path()
     private val outlineClipPath = Path()
@@ -29,6 +36,9 @@ class RoundedKeyboardFrameView @JvmOverloads constructor(
     private var lastRadiusPx = -1f
 
     private var cachedRadiusPx = -1f
+    private var sheetExpansionFraction = 0f
+    var expandablePanelController: ExpandablePanelController? = null
+
     private val prefListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == Settings.PREF_KEYBOARD_CORNER_RADIUS) {
             cachedRadiusPx = -1f
@@ -43,7 +53,7 @@ class RoundedKeyboardFrameView @JvmOverloads constructor(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             outlineProvider = object : ViewOutlineProvider() {
                 override fun getOutline(view: View, outline: Outline) {
-                    val radiusPx = if (cachedRadiusPx >= 0f) cachedRadiusPx else keyboardCornerRadiusPx()
+                    val radiusPx = effectiveTopCornerRadiusPx()
                     if (view.width <= 0 || view.height <= 0 || radiusPx <= 0f) {
                         outline.setRect(0, 0, view.width, view.height)
                         return
@@ -62,6 +72,23 @@ class RoundedKeyboardFrameView @JvmOverloads constructor(
             }
             clipToOutline = true
         }
+    }
+
+    fun setSheetExpansionFraction(fraction: Float) {
+        val clamped = fraction.coerceIn(0f, 1f)
+        if (sheetExpansionFraction == clamped) return
+        sheetExpansionFraction = clamped
+        lastRadiusPx = -1f
+        invalidateOutline()
+        postInvalidateOnAnimation()
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        val controller = expandablePanelController
+        if (controller != null) {
+            return controller.dispatchFrameTouchEvent(ev) { super.dispatchTouchEvent(it) }
+        }
+        return super.dispatchTouchEvent(ev)
     }
 
     override fun onAttachedToWindow() {
@@ -86,10 +113,7 @@ class RoundedKeyboardFrameView @JvmOverloads constructor(
     }
 
     override fun draw(canvas: Canvas) {
-        if (cachedRadiusPx < 0f) {
-            cachedRadiusPx = keyboardCornerRadiusPx()
-        }
-        val radiusPx = cachedRadiusPx
+        val radiusPx = effectiveTopCornerRadiusPx()
         if (radiusPx <= 0f || width <= 0 || height <= 0) {
             super.draw(canvas)
             return
@@ -105,6 +129,19 @@ class RoundedKeyboardFrameView @JvmOverloads constructor(
     override fun dispatchDraw(canvas: Canvas) {
         super.dispatchDraw(canvas)
     }
+
+    private fun effectiveTopCornerRadiusPx(): Float {
+        if (cachedRadiusPx < 0f) {
+            cachedRadiusPx = keyboardCornerRadiusPx()
+        }
+        if (sheetExpansionFraction <= 0f) {
+            return cachedRadiusPx
+        }
+        val expandedSheetRadiusPx =
+            EXPANDED_SHEET_MIN_TOP_RADIUS_DP * resources.displayMetrics.density * sheetExpansionFraction
+        return max(cachedRadiusPx, expandedSheetRadiusPx)
+    }
+
     private fun keyboardCornerRadiusPx(): Float {
         val radiusDp = Settings.readKeyboardCornerRadius(context.prefs()).coerceIn(
                 Settings.KEYBOARD_CORNER_RADIUS_MIN_DP,
