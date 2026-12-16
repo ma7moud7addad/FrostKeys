@@ -144,10 +144,10 @@ public class PopupKeysKeyboardView extends KeyboardView implements PopupKeysPane
             final boolean hasCustomBackground = getCustomBackground("_long_press_popup") != null;
             final int configuredPadding = getResources().getDimensionPixelSize(
                     R.dimen.config_popup_keys_keyboard_horizontal_padding);
-            // Use the same edge padding on all four sides. Popup cells are square, so the
-            // selected circular background has equal breathing room on every edge.
-            final int edgePadding = hasCustomBackground ? 0 : configuredPadding;
-            setPadding(edgePadding, edgePadding, edgePadding, edgePadding);
+            // Keep the original vertical geometry so the popup key content stays centered;
+            // only the horizontal edge breathing room is adjusted here.
+            final int horizontalPadding = hasCustomBackground ? 0 : configuredPadding;
+            setPadding(horizontalPadding, getPaddingTop(), horizontalPadding, getPaddingBottom());
             final int width = keyboard.mOccupiedWidth + getPaddingLeft() + getPaddingRight();
             final int height = contentHeight + getPaddingTop() + getPaddingBottom();
             setMeasuredDimension(width, height);
