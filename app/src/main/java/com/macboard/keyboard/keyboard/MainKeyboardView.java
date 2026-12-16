@@ -18,14 +18,17 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Paint.Align;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.os.Trace;
 import android.util.AttributeSet;
 import android.view.ContextThemeWrapper;
+import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
+import android.widget.PopupWindow;
 import android.widget.RelativeLayout;
 
 import androidx.annotation.NonNull;
@@ -117,6 +120,7 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
     // More keys panel (used by both popup keys keyboard and more suggestions view)
     // TODO: Consider extending to support multiple popup keys panels
     private PopupKeysPanel mPopupKeysPanel;
+    private PopupWindow mPopupKeysWindow;
 
     // Gesture floating preview text
     private final int mGestureFloatingPreviewTextLingerTimeout;
@@ -571,6 +575,7 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
 
     @Override
     protected void onDetachedFromWindow() {
+        onDismissPopupKeysPanel();
         super.onDetachedFromWindow();
         final ViewGroup parent = (ViewGroup) mDrawingPreviewPlacerView.getParent();
         if (parent != null) {
@@ -649,13 +654,53 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
         PointerTracker.setReleasedKeyGraphicsToAllKeys();
         // Dismiss sliding key input preview that may be being showed.
         mSlidingKeyInputDrawingPreview.dismissSlidingKeyInputPreview();
-        mDrawingPreviewPlacerView.setPopupBackdropEnabled(true);
-        panel.showInParent(mDrawingPreviewPlacerView);
+        if (getWindowToken() == null) {
+            return;
+        }
+        final View container = panel.getContainerView();
+        final int popupWidth = container.getMeasuredWidth();
+        final int popupHeight = container.getMeasuredHeight();
+        final int popupX = (panel instanceof PopupKeysKeyboardView)
+                ? ((PopupKeysKeyboardView) panel).getPopupScreenX()
+                : Math.round(container.getX());
+        final int popupY = (panel instanceof PopupKeysKeyboardView)
+                ? ((PopupKeysKeyboardView) panel).getPopupScreenY()
+                : Math.round(container.getY());
+        if (container.getParent() instanceof ViewGroup) {
+            ((ViewGroup) container.getParent()).removeView(container);
+        }
+        container.setX(0f);
+        container.setY(0f);
+
+        final PopupWindow window = new PopupWindow(
+                container,
+                popupWidth,
+                popupHeight,
+                false /* focusable */
+        );
+        window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        window.setFocusable(false);
+        window.setClippingEnabled(true);
+        window.setOutsideTouchable(false);
+        window.setTouchable(AccessibilityUtils.Companion.getInstance().isTouchExplorationEnabled());
+        window.setInputMethodMode(PopupWindow.INPUT_METHOD_NOT_NEEDED);
+        window.setAnimationStyle(0);
+        window.setOnDismissListener(() -> {
+            if (mPopupKeysWindow == window) {
+                mPopupKeysWindow = null;
+            }
+        });
+
+        mPopupKeysWindow = window;
         mPopupKeysPanel = panel;
+        mDrawingPreviewPlacerView.setPopupBackdropEnabled(true);
+        window.showAtLocation(this, Gravity.NO_GRAVITY, popupX, popupY);
     }
 
     public boolean isShowingPopupKeysPanel() {
-        return mPopupKeysPanel != null && mPopupKeysPanel.isShowingInParent();
+        return mPopupKeysPanel != null
+                && ((mPopupKeysWindow != null && mPopupKeysWindow.isShowing())
+                        || mPopupKeysPanel.isShowingInParent());
     }
 
     @Override
@@ -665,7 +710,15 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
 
     @Override
     public void onDismissPopupKeysPanel() {
-        if (isShowingPopupKeysPanel()) {
+        if (mPopupKeysWindow != null) {
+            try {
+                mPopupKeysWindow.dismiss();
+            } catch (final IllegalArgumentException ignored) {
+                // Window token may already be detached during teardown.
+            }
+            mPopupKeysWindow = null;
+        }
+        if (mPopupKeysPanel != null) {
             mPopupKeysPanel.removeFromParent();
             mPopupKeysPanel = null;
         }
@@ -727,6 +780,7 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
 
     public void closing() {
         cancelAllOngoingEvents();
+        onDismissPopupKeysPanel();
         mPopupKeysKeyboardCache.clear();
     }
 

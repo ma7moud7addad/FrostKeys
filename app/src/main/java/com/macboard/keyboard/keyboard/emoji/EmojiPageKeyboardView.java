@@ -207,12 +207,18 @@ public final class EmojiPageKeyboardView extends KeyboardView implements
     }
 
     private void showFloatingPopup(final PopupKeysPanel panel) {
+        if (getWindowToken() == null) {
+            return;
+        }
         final View container = panel.getContainerView();
-        final View rootView = getRootView();
         final int popupWidth = container.getMeasuredWidth();
         final int popupHeight = container.getMeasuredHeight();
-        final int popupX = getClampedPopupX(rootView, Math.round(container.getX()), popupWidth);
-        final int popupY = Math.round(container.getY());
+        final int popupX = (panel instanceof PopupKeysKeyboardView)
+                ? ((PopupKeysKeyboardView) panel).getPopupScreenX()
+                : Math.round(container.getX());
+        final int popupY = (panel instanceof PopupKeysKeyboardView)
+                ? ((PopupKeysKeyboardView) panel).getPopupScreenY()
+                : Math.round(container.getY());
         if (container.getParent() instanceof ViewGroup) {
             ((ViewGroup) container.getParent()).removeView(container);
         }
@@ -220,7 +226,10 @@ public final class EmojiPageKeyboardView extends KeyboardView implements
         container.setY(0f);
 
         if (mPopupWindow != null) {
-            mPopupWindow.dismiss();
+            try {
+                mPopupWindow.dismiss();
+            } catch (final IllegalArgumentException ignored) {
+            }
         }
         final PopupWindow window = new PopupWindow(
                 container,
@@ -230,7 +239,9 @@ public final class EmojiPageKeyboardView extends KeyboardView implements
         );
         window.setTouchable(true);
         window.setOutsideTouchable(false);
-        window.setClippingEnabled(false);
+        window.setClippingEnabled(true);
+        window.setInputMethodMode(PopupWindow.INPUT_METHOD_NOT_NEEDED);
+        window.setAnimationStyle(0);
         window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
 
         mPopupWindow = window;
@@ -239,24 +250,19 @@ public final class EmojiPageKeyboardView extends KeyboardView implements
                 mPopupWindow = null;
             }
         });
-        window.showAtLocation(rootView, Gravity.NO_GRAVITY, popupX, popupY);
-    }
-
-    private int getClampedPopupX(final View rootView, final int popupX, final int popupWidth) {
-        final int[] rootCoords = CoordinateUtils.newInstance();
-        rootView.getLocationInWindow(rootCoords);
-        final int minX = CoordinateUtils.x(rootCoords);
-        final int maxX = Math.max(minX, minX + rootView.getWidth() - popupWidth);
-        return Math.max(minX, Math.min(maxX, popupX));
+        window.showAtLocation(this, Gravity.NO_GRAVITY, popupX, popupY);
     }
 
     @Override
     public void onDismissPopupKeysPanel() {
-        if (isShowingPopupKeysPanel()) {
-            if (mPopupWindow != null) {
+        if (mPopupWindow != null) {
+            try {
                 mPopupWindow.dismiss();
-                mPopupWindow = null;
+            } catch (final IllegalArgumentException ignored) {
             }
+            mPopupWindow = null;
+        }
+        if (mPopupKeysPanel != null) {
             mPopupKeysPanel.removeFromParent();
             mPopupKeysPanel = null;
         }

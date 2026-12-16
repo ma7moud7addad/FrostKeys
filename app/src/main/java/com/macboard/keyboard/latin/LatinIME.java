@@ -1015,6 +1015,10 @@ public class LatinIME extends InputMethodService implements
             }
         }
         // KeyboardSwitcher will check by itself if theme update is necessary
+        final MainKeyboardView mainKeyboardView = mKeyboardSwitcher.getMainKeyboardView();
+        if (mainKeyboardView != null) {
+            mainKeyboardView.onDismissPopupKeysPanel();
+        }
         mKeyboardSwitcher.cancelSuggestionDragRemove();
         mKeyboardSwitcher.onExpandablePanelConfigurationChanged();
         mKeyboardSwitcher.updateKeyboardTheme(KtxKt.getDisplayContext(this));
@@ -1469,6 +1473,10 @@ public class LatinIME extends InputMethodService implements
     void onFinishInputViewInternal(final boolean finishingInput) {
         if (mVoiceInputManager != null && !mVoiceInputManager.isPermissionRequestPending())
             mVoiceInputManager.stopAndDiscard();
+        final MainKeyboardView mainKeyboardView = mKeyboardSwitcher.getMainKeyboardView();
+        if (mainKeyboardView != null) {
+            mainKeyboardView.onDismissPopupKeysPanel();
+        }
         mKeyboardSwitcher.cancelSuggestionDragRemove();
         mKeyboardSwitcher.resetExpandablePanelState();
         super.onFinishInputView(finishingInput);

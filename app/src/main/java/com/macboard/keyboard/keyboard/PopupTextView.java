@@ -71,10 +71,12 @@ public class PopupTextView extends TextView implements PopupKeysPanel {
         final int y = pointY - container.getMeasuredHeight() + container.getPaddingBottom()
                 + getPaddingBottom();
 
-        parentView.getLocationInWindow(mCoordinates);
-        // Ensure the horizontal position of the panel does not extend past the parentView edges.
-        final int maxX = parentView.getMeasuredWidth() - container.getMeasuredWidth();
-        final int panelX = Math.max(0, Math.min(maxX, x)) + CoordinateUtils.x(mCoordinates);
+        parentView.getLocationOnScreen(mCoordinates);
+        final int displayWidth = getResources().getDisplayMetrics().widthPixels;
+        final int maxWidth = displayWidth > 0 ? displayWidth : parentView.getMeasuredWidth();
+        final int rawScreenX = x + CoordinateUtils.x(mCoordinates);
+        final int maxX = Math.max(0, maxWidth - container.getMeasuredWidth());
+        final int panelX = Math.max(0, Math.min(maxX, rawScreenX));
         final int panelY = y + CoordinateUtils.y(mCoordinates);
         container.setX(panelX);
         container.setY(panelY);

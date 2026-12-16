@@ -54,6 +54,13 @@ public class PopupKeysKeyboardView extends KeyboardView implements PopupKeysPane
     protected EmojiViewCallback mEmojiViewCallback;
     private int mOriginX;
     private int mOriginY;
+    private View mParentView;
+    private int mPlacedContainerScreenX;
+    private int mPlacedContainerScreenY;
+    private int mPlacedPanelScreenX;
+    private int mPlacedPanelScreenY;
+    private final int[] mParentScreenCoords = new int[2];
+    private final int[] mPopupScreenCoords = new int[2];
     private Key mCurrentKey;
 
     private int mActivePointerId;
@@ -236,47 +243,82 @@ public class PopupKeysKeyboardView extends KeyboardView implements PopupKeysPane
     private void showPopupKeysPanelInternal(final View parentView, final Controller controller,
             final int pointX, final int pointY) {
         mController = controller;
+        mParentView = parentView;
         final View container = getContainerView();
-        // The coordinates of panel's left-top corner in parentView's coordinate system.
-        // We need to consider background drawable paddings.
-        final int x = pointX - getDefaultCoordX() - container.getPaddingLeft() - getPaddingLeft();
-        final int y = pointY - container.getMeasuredHeight() + container.getPaddingBottom()
-                + getPaddingBottom();
 
-        parentView.getLocationInWindow(mCoordinates);
-        final int containerY = y + CoordinateUtils.y(mCoordinates);
-        container.setY(containerY);
+        parentView.getLocationOnScreen(mParentScreenCoords);
+        final int anchorScreenX = mParentScreenCoords[0] + pointX;
+        final int anchorScreenY = mParentScreenCoords[1] + pointY;
 
-        // This is needed for cases where there's also a text popup above this keyboard
-        final int panelMaxX = parentView.getMeasuredWidth() - getMeasuredWidth();
-        var panelFinalX = Math.max(0, Math.min(panelMaxX, x));
-        var center = panelFinalX + getMeasuredWidth() / 2;
-        var layoutGravity = center < pointX - getKeyboard().mMostCommonKeyWidth / 2?
-                        Gravity.RIGHT : center > pointX + getKeyboard().mMostCommonKeyWidth / 2? Gravity.LEFT : Gravity.CENTER_HORIZONTAL;
+        final android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        final int displayLeft = 0;
+        final int displayTop = resolveStatusBarTopInset(parentView);
+        final int displayRight = dm.widthPixels > 0 ? dm.widthPixels : parentView.getMeasuredWidth();
+        final int displayBottom = dm.heightPixels > 0 ? dm.heightPixels : parentView.getMeasuredHeight();
 
-        int containerAdjustedX = x;
-        if (getMeasuredWidth() < container.getMeasuredWidth()) {
-            containerAdjustedX = layoutGravity == Gravity.LEFT? panelFinalX : layoutGravity == Gravity.RIGHT
-                ? panelFinalX + getMeasuredWidth() - container.getMeasuredWidth()
-                : panelFinalX + (getMeasuredWidth() - container.getMeasuredWidth()) / 2;
-        }
+        final int panelTopInContainer = Math.max(0, container.getMeasuredHeight() - getMeasuredHeight()
+                - container.getPaddingTop() - container.getPaddingBottom());
+        final FloatingPopupPlacement placement = FloatingPopupGeometry.computeFloatingPopupPlacement(
+                anchorScreenX,
+                anchorScreenY,
+                getDefaultCoordX(),
+                getMeasuredWidth(),
+                getMeasuredHeight(),
+                container.getMeasuredWidth(),
+                container.getMeasuredHeight(),
+                container.getPaddingLeft(),
+                container.getPaddingTop(),
+                container.getPaddingBottom(),
+                getPaddingLeft(),
+                getPaddingBottom(),
+                panelTopInContainer,
+                getKeyboard().mMostCommonKeyWidth,
+                displayLeft,
+                displayTop,
+                displayRight,
+                displayBottom
+        );
 
-        // Ensure the horizontal position of the panel does not extend past the parentView edges.
-        int containerMaxX = parentView.getMeasuredWidth() - container.getMeasuredWidth();
-        int containerFinalX = Math.max(0, Math.min(containerMaxX, containerAdjustedX));
-        int containerX = containerFinalX + CoordinateUtils.x(mCoordinates);
-        container.setX(containerX);
-        setTranslationX(panelFinalX - containerFinalX);
-        controller.setLayoutGravity(layoutGravity);
+        mPlacedContainerScreenX = placement.getContainerScreenX();
+        mPlacedContainerScreenY = placement.getContainerScreenY();
+        mPlacedPanelScreenX = placement.getPanelScreenX();
+        mPlacedPanelScreenY = placement.getPanelScreenY();
 
-        mOriginX = panelFinalX;
-        mOriginY = y + container.getPaddingTop() + (int) getY();
+        container.setX(mPlacedContainerScreenX);
+        container.setY(mPlacedContainerScreenY);
+        setTranslationX(placement.getPanelTranslationX());
+        controller.setLayoutGravity(placement.getLayoutGravity());
+
+        mOriginX = mPlacedPanelScreenX - mParentScreenCoords[0];
+        mOriginY = mPlacedPanelScreenY - mParentScreenCoords[1];
         controller.onShowPopupKeysPanel(this);
         final PopupKeysKeyboardAccessibilityDelegate accessibilityDelegate = mAccessibilityDelegate;
         if (accessibilityDelegate != null
                 && AccessibilityUtils.Companion.getInstance().isAccessibilityEnabled()) {
             accessibilityDelegate.onShowPopupKeysKeyboard();
         }
+    }
+
+    public int getPopupScreenX() {
+        return mPlacedContainerScreenX;
+    }
+
+    public int getPopupScreenY() {
+        return mPlacedContainerScreenY;
+    }
+
+    private int resolveStatusBarTopInset(final View parentView) {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            final android.view.WindowInsets insets = parentView.getRootWindowInsets();
+            if (insets != null) {
+                final int top = insets.getInsets(android.view.WindowInsets.Type.statusBars()).top;
+                if (top > 0) {
+                    return top;
+                }
+            }
+        }
+        final int resId = getResources().getIdentifier("status_bar_height", "dimen", "android");
+        return resId > 0 ? getResources().getDimensionPixelSize(resId) : 0;
     }
 
     /**
@@ -390,11 +432,35 @@ public class PopupKeysKeyboardView extends KeyboardView implements PopupKeysPane
 
     @Override
     public int translateX(final int x) {
+        if (mParentView != null) {
+            mParentView.getLocationOnScreen(mParentScreenCoords);
+            final int popupScreenX;
+            if (isAttachedToWindow() && getWidth() > 0 && getHeight() > 0) {
+                getLocationOnScreen(mPopupScreenCoords);
+                popupScreenX = mPopupScreenCoords[0];
+            } else {
+                popupScreenX = mPlacedPanelScreenX;
+            }
+            return FloatingPopupGeometry.translateParentLocalToPopupLocal(
+                    x, mParentScreenCoords[0], popupScreenX);
+        }
         return x - mOriginX;
     }
 
     @Override
     public int translateY(final int y) {
+        if (mParentView != null) {
+            mParentView.getLocationOnScreen(mParentScreenCoords);
+            final int popupScreenY;
+            if (isAttachedToWindow() && getWidth() > 0 && getHeight() > 0) {
+                getLocationOnScreen(mPopupScreenCoords);
+                popupScreenY = mPopupScreenCoords[1];
+            } else {
+                popupScreenY = mPlacedPanelScreenY;
+            }
+            return FloatingPopupGeometry.translateParentLocalToPopupLocal(
+                    y, mParentScreenCoords[1], popupScreenY);
+        }
         return y - mOriginY;
     }
 
