@@ -135,7 +135,11 @@ public class PopupKeysKeyboardView extends KeyboardView implements PopupKeysPane
         if (keyboard != null) {
             int minY = Integer.MAX_VALUE;
             int maxY = Integer.MIN_VALUE;
+            int contentKeyCount = 0;
             for (final Key key : keyboard.getSortedKeys()) {
+                if (!key.isSpacer()) {
+                    contentKeyCount++;
+                }
                 minY = Math.min(minY, key.getY());
                 maxY = Math.max(maxY, key.getY() + key.getHeight());
             }
@@ -146,7 +150,10 @@ public class PopupKeysKeyboardView extends KeyboardView implements PopupKeysPane
                     R.dimen.config_popup_keys_keyboard_horizontal_padding);
             // Keep the original vertical geometry so the popup key content stays centered;
             // only the horizontal edge breathing room is adjusted here.
-            final int horizontalPadding = hasCustomBackground ? 0 : configuredPadding;
+            final int singleKeyCirclePadding = contentKeyCount == 1
+                    ? Math.max(0, (contentHeight - keyboard.mOccupiedWidth + 1) / 2) : 0;
+            final int horizontalPadding = hasCustomBackground ? 0
+                    : Math.max(configuredPadding, singleKeyCirclePadding);
             setPadding(horizontalPadding, getPaddingTop(), horizontalPadding, getPaddingBottom());
             final int width = keyboard.mOccupiedWidth + getPaddingLeft() + getPaddingRight();
             final int height = contentHeight + getPaddingTop() + getPaddingBottom();
