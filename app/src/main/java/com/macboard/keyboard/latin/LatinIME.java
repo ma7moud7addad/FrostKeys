@@ -1067,11 +1067,21 @@ public class LatinIME extends InputMethodService implements
         super.setInputView(view);
         mInputView = view;
         mInsetsUpdater = ViewOutlineProviderUtilsKt.setInsetsOutlineProvider(view);
+        KtxKt.updateSoftInputWindowLayoutParameters(this, view, isFullscreenMode());
 
         updateSuggestionStripView(view);
         // Ensure navigation bar insets are dispatched immediately to the new view tree,
         // preventing the first-frame race condition where the keyboard draws behind the nav bar.
         view.requestApplyInsets();
+    }
+
+    @Override
+    public void onConfigureWindow(final android.view.Window win, final boolean isFullscreen,
+            final boolean isCandidatesOnly) {
+        super.onConfigureWindow(win, isFullscreen, isCandidatesOnly);
+        if (mInputView != null) {
+            KtxKt.updateSoftInputWindowLayoutParameters(this, mInputView, isFullscreen);
+        }
     }
 
     public void updateSuggestionStripView(View view) {
@@ -1712,23 +1722,21 @@ public class LatinIME extends InputMethodService implements
         final int touchWidth = mInputView.getWidth() > 0
                 ? mInputView.getWidth()
                 : getResources().getDisplayMetrics().widthPixels;
-        if (mKeyboardSwitcher.isSuggestionDragRemoveActive()
-                && visibleKeyboardView != null && visibleKeyboardView.isShown()) {
+        final boolean isAnyPanelShown = (mainFrame != null && mainFrame.isShown())
+                || (visibleKeyboardView != null && visibleKeyboardView.isShown());
+        if (isAnyPanelShown) {
             outInsets.touchableInsets = InputMethodService.Insets.TOUCHABLE_INSETS_REGION;
-            outInsets.touchableRegion.set(0, 0, touchWidth, decorHeight);
-        } else if (mKeyboardSwitcher.isExpandablePanelActive()
-                && visibleKeyboardView != null && visibleKeyboardView.isShown()) {
-            outInsets.touchableInsets = InputMethodService.Insets.TOUCHABLE_INSETS_REGION;
-            if (mKeyboardSwitcher.isExpandablePanelInterceptingOutsideTouches()) {
-                // Expanding / Expanded: intercept touches over both the expanded sheet and the
-                // dimmed scrim so taps do not leak through to the host app.
+            final boolean interceptFullWindow = mKeyboardSwitcher.isSuggestionDragRemoveActive()
+                    || mKeyboardSwitcher.isResizeModeActive()
+                    || (mKeyboardSwitcher.isExpandablePanelActive()
+                            && mKeyboardSwitcher.isExpandablePanelInterceptingOutsideTouches());
+            if (interceptFullWindow) {
                 outInsets.touchableRegion.set(0, 0, touchWidth, decorHeight);
             } else {
-                // Collapsed: only the standard keyboard/panel area consumes touches.
+                // Collapsed: only the keyboard/panel area consumes touches; everything above
+                // passes straight through to the host app.
                 outInsets.touchableRegion.set(0, visibleTopY, touchWidth, decorHeight);
             }
-        } else if (visibleKeyboardView != null && visibleKeyboardView.isShown()) {
-            outInsets.touchableInsets = InputMethodService.Insets.TOUCHABLE_INSETS_CONTENT;
         }
 
         if (mInsetsUpdater != null) mInsetsUpdater.setInsets(outInsets);

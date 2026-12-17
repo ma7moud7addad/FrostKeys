@@ -868,22 +868,25 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
     }
 
     private void updateInputWindowFullscreenState() {
-        final boolean shouldFullscreen = mResizeOverlayWindowFullscreen
+        final boolean shouldInterceptOverlay = mResizeOverlayWindowFullscreen
                 || mExpandablePanelWindowFullscreen
                 || mSuggestionDragOverlayWindowFullscreen;
-        if (mCurrentInputWindowFullscreen == shouldFullscreen) {
-            return;
-        }
-        mCurrentInputWindowFullscreen = shouldFullscreen;
         if (mLatinIME == null || mCurrentInputView == null) {
+            mCurrentInputWindowFullscreen = shouldInterceptOverlay;
             return;
         }
+        // Keep SoftInputWindow continuously MATCH_PARENT (outside Android's landscape extract
+        // fullscreen mode) so switching between normal keyboard and Clipboard/Emoji/Klipy never
+        // reallocates the IME surface or causes a 1-frame jump-to-top flash.
         mCurrentInputView.setMinimumHeight(0);
         KtxKt.updateSoftInputWindowLayoutParameters(
                 mLatinIME,
                 mCurrentInputView,
-                !shouldFullscreen);
-        mCurrentInputView.requestLayout();
+                mLatinIME.isFullscreenMode());
+        if (mCurrentInputWindowFullscreen != shouldInterceptOverlay) {
+            mCurrentInputWindowFullscreen = shouldInterceptOverlay;
+            mCurrentInputView.requestLayout();
+        }
     }
 
     public void setSuggestionDragRemoveActive(final boolean active) {
