@@ -175,13 +175,16 @@ fun InputMethodService.updateSoftInputWindowLayoutParameters(inputView: View?, f
     if (expandToFullscreen) {
         // Expand window first (pinned to BOTTOM), then expand rootContainer -> inputArea -> inputView.
         ViewLayoutUtils.updateLayoutHeightAndGravityOf(window, windowHeight, Gravity.BOTTOM)
+        window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, windowHeight)
         applyHierarchyLayout()
     } else {
         // Shrink child hierarchy first (keeping rootContainer pinned to BOTTOM inside DecorView)
         // before shrinking the window back to WRAP_CONTENT so the keyboard never jumps to y = 0.
         applyHierarchyLayout()
         ViewLayoutUtils.updateLayoutHeightAndGravityOf(window, windowHeight, Gravity.BOTTOM)
+        window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, windowHeight)
     }
+    window.decorView.requestLayout()
 }
 
 @Composable

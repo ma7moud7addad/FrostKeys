@@ -154,8 +154,8 @@ class ExpandablePanelControllerTest {
     }
 
     @Test
-    fun verticalDragInterceptsOnHeaderEmptyClipboardAndScrollableEmojiGrid() {
-        // Header bar: upward drag when collapsed expands; downward drag when expanded collapses.
+    fun verticalDragInterceptsOnHeaderOnlyForExpandAndHeaderOrTopOverscrollForCollapse() {
+        // Header bar: upward drag when collapsed expands; downward drag when expanded collapses regardless of scroll.
         assertEquals(
             true,
             ExpandablePanelController.shouldInterceptVerticalDrag(
@@ -179,9 +179,9 @@ class ExpandablePanelControllerTest {
             )
         )
 
-        // Empty Clipboard body: upward drag expands cleanly.
+        // Empty Clipboard body: never expands while collapsed; collapses downward when expanded.
         assertEquals(
-            true,
+            false,
             ExpandablePanelController.shouldInterceptVerticalDrag(
                 startedInHeader = false,
                 startedInEmptyBody = true,
@@ -191,11 +191,22 @@ class ExpandablePanelControllerTest {
                 canScrollableScrollUp = false,
             )
         )
-
-        // Emoji / Clipboard scrollable grid: upward drag while collapsed expands first;
-        // downward drag while expanded collapses only when scrolled to top.
         assertEquals(
             true,
+            ExpandablePanelController.shouldInterceptVerticalDrag(
+                startedInHeader = false,
+                startedInEmptyBody = true,
+                startedInScrollable = false,
+                totalDy = 40f,
+                fraction = 1f,
+                canScrollableScrollUp = false,
+            )
+        )
+
+        // Emoji / Clipboard scrollable grid: upward drag while collapsed MUST NOT expand (scrolls normally);
+        // downward drag while expanded collapses ONLY when scrolled to the very top.
+        assertEquals(
+            false,
             ExpandablePanelController.shouldInterceptVerticalDrag(
                 startedInHeader = false,
                 startedInEmptyBody = false,

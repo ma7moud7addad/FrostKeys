@@ -1680,34 +1680,52 @@ public class LatinIME extends InputMethodService implements
         final int currentTotalHeight = keyboardHeight + stripHeight + persistentEmojiRowHeight;
         final int collapsedTotalHeight = Math.max(0, currentTotalHeight - expandableExtraHeight);
 
-        int visibleTopY = inputHeight - collapsedTotalHeight;
-        if (visibleTopY < 0) visibleTopY = 0;
+        final View decorView = (getWindow() != null && getWindow().getWindow() != null)
+                ? getWindow().getWindow().getDecorView()
+                : null;
+        final int decorHeight = (decorView != null && decorView.getHeight() > 0)
+                ? decorView.getHeight()
+                : inputHeight;
+        final View mainFrame = mInputView.findViewById(R.id.main_keyboard_frame);
+        final int frameHeight = (mainFrame != null && mainFrame.getHeight() > 0)
+                ? mainFrame.getHeight()
+                : 0;
+        int frameTopInWindow = -1;
+        if (mainFrame != null && frameHeight > 0) {
+            final int[] frameLoc = new int[2];
+            mainFrame.getLocationInWindow(frameLoc);
+            frameTopInWindow = frameLoc[1];
+        }
 
-        // Keep contentTopInsets and visibleTopInsets anchored to the collapsed keyboard height so
-        // the host app never resizes or jumps while Clipboard or Emoji expands/collapses.
+        final int visibleTopY = ImeInsetsHelper.computeCollapsedTopInWindow(
+                decorHeight,
+                frameTopInWindow,
+                frameHeight,
+                expandableExtraHeight,
+                collapsedTotalHeight);
+
+        // Keep contentTopInsets and visibleTopInsets anchored to the collapsed keyboard top inside
+        // decorView so the host app never resizes, jumps, or gets crushed to 0px (black screen).
         outInsets.contentTopInsets = visibleTopY;
         outInsets.visibleTopInsets = visibleTopY;
 
+        final int touchWidth = mInputView.getWidth() > 0
+                ? mInputView.getWidth()
+                : getResources().getDisplayMetrics().widthPixels;
         if (mKeyboardSwitcher.isSuggestionDragRemoveActive()
                 && visibleKeyboardView != null && visibleKeyboardView.isShown()) {
-            final int touchWidth = mInputView.getWidth() > 0
-                    ? mInputView.getWidth()
-                    : getResources().getDisplayMetrics().widthPixels;
             outInsets.touchableInsets = InputMethodService.Insets.TOUCHABLE_INSETS_REGION;
-            outInsets.touchableRegion.set(0, 0, touchWidth, inputHeight);
+            outInsets.touchableRegion.set(0, 0, touchWidth, decorHeight);
         } else if (mKeyboardSwitcher.isExpandablePanelActive()
                 && visibleKeyboardView != null && visibleKeyboardView.isShown()) {
-            final int touchWidth = mInputView.getWidth() > 0
-                    ? mInputView.getWidth()
-                    : getResources().getDisplayMetrics().widthPixels;
             outInsets.touchableInsets = InputMethodService.Insets.TOUCHABLE_INSETS_REGION;
             if (mKeyboardSwitcher.isExpandablePanelInterceptingOutsideTouches()) {
                 // Expanding / Expanded: intercept touches over both the expanded sheet and the
                 // dimmed scrim so taps do not leak through to the host app.
-                outInsets.touchableRegion.set(0, 0, touchWidth, inputHeight);
+                outInsets.touchableRegion.set(0, 0, touchWidth, decorHeight);
             } else {
                 // Collapsed: only the standard keyboard/panel area consumes touches.
-                outInsets.touchableRegion.set(0, visibleTopY, touchWidth, inputHeight);
+                outInsets.touchableRegion.set(0, visibleTopY, touchWidth, decorHeight);
             }
         } else if (visibleKeyboardView != null && visibleKeyboardView.isShown()) {
             outInsets.touchableInsets = InputMethodService.Insets.TOUCHABLE_INSETS_CONTENT;

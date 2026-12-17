@@ -92,12 +92,14 @@ class ExpandablePanelController(
         ): Boolean {
             val draggingUp = totalDy < 0f
             val draggingDown = totalDy > 0f
-            if (startedInHeader || startedInEmptyBody) {
+            if (startedInHeader) {
                 return (draggingUp && fraction < 1f) || (draggingDown && fraction > 0f)
             }
+            if (startedInEmptyBody) {
+                return draggingDown && fraction > 0f
+            }
             if (startedInScrollable) {
-                if (draggingUp && fraction < 1f) return true
-                if (draggingDown && fraction > 0f && !canScrollableScrollUp) return true
+                return draggingDown && fraction > 0f && !canScrollableScrollUp
             }
             return false
         }
@@ -355,11 +357,12 @@ class ExpandablePanelController(
                         if (stepDy > 0f && fraction > 0f && !canScrollableScrollUp(panel)) {
                             return beginSheetDrag(ev, pointerRawY, -stepDy, dispatchToSuper)
                         }
-                        if (stepDy < 0f && fraction < 1f) {
+                    } else if (startedInHeader) {
+                        if ((stepDy < 0f && fraction < 1f) || (stepDy > 0f && fraction > 0f)) {
                             return beginSheetDrag(ev, pointerRawY, -stepDy, dispatchToSuper)
                         }
-                    } else if (startedInHeader || startedInEmptyBody) {
-                        if ((stepDy < 0f && fraction < 1f) || (stepDy > 0f && fraction > 0f)) {
+                    } else if (startedInEmptyBody) {
+                        if (stepDy > 0f && fraction > 0f) {
                             return beginSheetDrag(ev, pointerRawY, -stepDy, dispatchToSuper)
                         }
                     }
