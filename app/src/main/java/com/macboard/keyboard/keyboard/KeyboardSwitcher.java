@@ -475,6 +475,11 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
         }
     }
 
+    public void forceResetToAlphabet(final int currentAutoCapsState,
+            @Nullable final RecapitalizeMode currentRecapitalizeState) {
+        mState.forceResetToAlphabet(currentAutoCapsState, currentRecapitalizeState);
+    }
+
     public void onPressKey(final int code, final boolean isSinglePointer,
             final int currentAutoCapsState, @Nullable final RecapitalizeMode currentRecapitalizeState) {
         if (isShowingKlipyPalettes() || isShowingEmojiPalettes() || isShowingClipboardHistory()
@@ -1033,6 +1038,7 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
         if (DEBUG_ACTION) {
             Log.d(TAG, "setAlphabetKeyboard");
         }
+        mState.syncToAlphabetIfInPanel();
         setKeyboard(KeyboardId.ELEMENT_ALPHABET, KeyboardSwitchState.OTHER);
     }
 
@@ -1105,8 +1111,13 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
         final boolean emojiSearchActive = mEmojiPalettesView != null && mEmojiPalettesView.isSearchMode();
         final int stripVisibility = (klipySearchActive || emojiSearchActive) ? View.GONE
                 : (mLatinIME.hasSuggestionStripView() ? View.VISIBLE : View.GONE);
+        final boolean wasShowingMainKeyboard = mKeyboardView != null
+                && mKeyboardView.getVisibility() == View.VISIBLE;
         mStripContainer.setVisibility(stripVisibility);
         PointerTracker.switchTo(mKeyboardView);
+        if (!wasShowingMainKeyboard) {
+            PointerTracker.cancelAllPointerTrackers();
+        }
         mKeyboardView.setVisibility(visibility);
         // The visibility of {@link #mKeyboardView} must be aligned with {@link
         // #MainKeyboardFrame}.

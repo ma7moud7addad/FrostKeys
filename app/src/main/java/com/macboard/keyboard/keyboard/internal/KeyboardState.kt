@@ -242,7 +242,25 @@ class KeyboardState(private val switchActions: SwitchActions) {
         modeBeforeClipboard = Mode.ALPHABET
         prevMainKeyboardWasShiftLocked = false
         prevSymbolsKeyboardWasShifted = false
+        symbolKeyState.onRelease()
+        shiftKeyState.onRelease()
         setAlphabetKeyboard(autoCapsFlags, recapitalizeMode)
+    }
+
+    /**
+     * Synchronizes internal state back to ALPHABET when KeyboardSwitcher returns to the alphabet
+     * layout directly from a non-alphabet panel without going through KeyboardState.onEvent.
+     */
+    fun syncToAlphabetIfInPanel() {
+        if (mode == Mode.EMOJI || mode == Mode.CLIPBOARD || mode == Mode.AI_TOOLS || mode == Mode.ACCESS_POINT) {
+            mode = Mode.ALPHABET
+            isSymbolShifted = false
+            prevSymbolsKeyboardWasShifted = false
+            recapitalizeMode = null
+            switchState = SwitchState.ALPHA
+            symbolKeyState.onRelease()
+            shiftKeyState.onRelease()
+        }
     }
 
     private fun toggleShiftInSymbols() {
