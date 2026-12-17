@@ -133,4 +133,99 @@ class ExpandablePanelControllerTest {
             )
         )
     }
+
+    @Test
+    fun availableHeightUsesDisplayFloorSoMaxExpandDeltaIsPositiveEvenBeforeFullscreenLayout() {
+        // Even if InputView is still measured at collapsed keyboard height (850px),
+        // display height (2400px) yields a positive maxExpandDeltaPx.
+        val available = ExpandablePanelController.resolveAvailableHeightPx(
+            inputViewHeightPx = 850,
+            displayHeightPx = 2400,
+        )
+        assertEquals(2400, available)
+        val delta = ExpandablePanelController.computeMaxExpandDeltaPx(
+            availableHeightPx = available,
+            statusBarTopInsetPx = 100,
+            collapsedTotalHeightPx = 850,
+            minTopStripPx = 72,
+            minExpandableDeltaPx = 144,
+        )
+        assertEquals(1118, delta)
+    }
+
+    @Test
+    fun verticalDragInterceptsOnHeaderEmptyClipboardAndScrollableEmojiGrid() {
+        // Header bar: upward drag when collapsed expands; downward drag when expanded collapses.
+        assertEquals(
+            true,
+            ExpandablePanelController.shouldInterceptVerticalDrag(
+                startedInHeader = true,
+                startedInEmptyBody = false,
+                startedInScrollable = false,
+                totalDy = -40f,
+                fraction = 0f,
+                canScrollableScrollUp = false,
+            )
+        )
+        assertEquals(
+            true,
+            ExpandablePanelController.shouldInterceptVerticalDrag(
+                startedInHeader = true,
+                startedInEmptyBody = false,
+                startedInScrollable = false,
+                totalDy = 40f,
+                fraction = 1f,
+                canScrollableScrollUp = true,
+            )
+        )
+
+        // Empty Clipboard body: upward drag expands cleanly.
+        assertEquals(
+            true,
+            ExpandablePanelController.shouldInterceptVerticalDrag(
+                startedInHeader = false,
+                startedInEmptyBody = true,
+                startedInScrollable = false,
+                totalDy = -40f,
+                fraction = 0f,
+                canScrollableScrollUp = false,
+            )
+        )
+
+        // Emoji / Clipboard scrollable grid: upward drag while collapsed expands first;
+        // downward drag while expanded collapses only when scrolled to top.
+        assertEquals(
+            true,
+            ExpandablePanelController.shouldInterceptVerticalDrag(
+                startedInHeader = false,
+                startedInEmptyBody = false,
+                startedInScrollable = true,
+                totalDy = -40f,
+                fraction = 0f,
+                canScrollableScrollUp = false,
+            )
+        )
+        assertEquals(
+            false,
+            ExpandablePanelController.shouldInterceptVerticalDrag(
+                startedInHeader = false,
+                startedInEmptyBody = false,
+                startedInScrollable = true,
+                totalDy = 40f,
+                fraction = 1f,
+                canScrollableScrollUp = true,
+            )
+        )
+        assertEquals(
+            true,
+            ExpandablePanelController.shouldInterceptVerticalDrag(
+                startedInHeader = false,
+                startedInEmptyBody = false,
+                startedInScrollable = true,
+                totalDy = 40f,
+                fraction = 1f,
+                canScrollableScrollUp = false,
+            )
+        )
+    }
 }

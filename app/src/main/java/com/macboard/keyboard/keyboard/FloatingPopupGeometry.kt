@@ -114,4 +114,35 @@ object FloatingPopupGeometry {
         touchScreenCoord: Int,
         popupScreenOrigin: Int,
     ): Int = touchScreenCoord - popupScreenOrigin
+
+    /**
+     * Converts desired absolute display-screen coordinates into parent-window-relative coordinates
+     * suitable for {@link android.widget.PopupWindow#showAtLocation} (which offsets relative to
+     * the parent window's origin on screen, not absolute screen (0, 0)).
+     *
+     * When the popup floats above a WRAP_CONTENT IME window, [windowY] is intentionally negative
+     * and requires `PopupWindow.setClippingEnabled(false)` so WindowManager does not clamp it
+     * down into the IME window.
+     */
+    @JvmStatic
+    fun screenToWindowCoordinates(
+        popupScreenX: Int,
+        popupScreenY: Int,
+        parentOnScreenX: Int,
+        parentOnScreenY: Int,
+        parentInWindowX: Int,
+        parentInWindowY: Int,
+    ): WindowPopupCoords {
+        val parentWindowOriginX = parentOnScreenX - parentInWindowX
+        val parentWindowOriginY = parentOnScreenY - parentInWindowY
+        return WindowPopupCoords(
+            windowX = popupScreenX - parentWindowOriginX,
+            windowY = popupScreenY - parentWindowOriginY,
+        )
+    }
 }
+
+data class WindowPopupCoords(
+    val windowX: Int,
+    val windowY: Int,
+)

@@ -123,25 +123,65 @@ fun Context.getDisplayContext(): Context {
 /** Override layout parameters to expand SoftInputWindow to the entire screen, See setInputView and SoftInputWindow.updateWidthHeight */
 fun InputMethodService.updateSoftInputWindowLayoutParameters(inputView: View?, forceWrapContent: Boolean = true) {
     val window = window.window ?: return
-    val windowHeight = if (forceWrapContent)
-        ViewGroup.LayoutParams.WRAP_CONTENT
-    else
+    val expandToFullscreen = !isFullscreenMode && !forceWrapContent
+    val windowHeight = if (expandToFullscreen)
         ViewGroup.LayoutParams.MATCH_PARENT
-    ViewLayoutUtils.updateLayoutHeightOf(window, windowHeight)
+    else
+        ViewGroup.LayoutParams.WRAP_CONTENT
+    val layoutHeight = windowHeight
 
-    if (inputView == null) return
-    // In non-fullscreen mode, InputView and its parent inputArea should expand to the entire screen
-    // and be placed at the bottom of SoftInputWindow. In fullscreen mode, these shouldn't
-    // expand to the entire screen and should be coexistent with mExtractedArea above.
-    // See setInputView and com.android.internal.R.layout.input_method.xml.
-    val layoutHeight = if (isFullscreenMode || forceWrapContent)
-        ViewGroup.LayoutParams.WRAP_CONTENT
-    else
-        ViewGroup.LayoutParams.MATCH_PARENT
     val inputArea = window.findViewById<View?>(R.id.inputArea)
-    ViewLayoutUtils.updateLayoutHeightOf(inputArea, layoutHeight)
-    ViewLayoutUtils.updateLayoutGravityOf(inputArea, Gravity.BOTTOM)
-    ViewLayoutUtils.updateLayoutHeightOf(inputView, layoutHeight)
+    val rootContainer = inputArea?.parent as? ViewGroup
+
+    fun applyBottomGravity(view: View?) {
+        if (view == null) return
+        val lp = view.layoutParams ?: return
+        when (lp) {
+            is android.widget.FrameLayout.LayoutParams -> {
+                if (lp.gravity != Gravity.BOTTOM) {
+                    lp.gravity = Gravity.BOTTOM
+                    view.layoutParams = lp
+                }
+            }
+            is android.widget.LinearLayout.LayoutParams -> {
+                if (lp.gravity != Gravity.BOTTOM) {
+                    lp.gravity = Gravity.BOTTOM
+                    view.layoutParams = lp
+                }
+            }
+        }
+    }
+
+    fun applyHierarchyLayout() {
+        if (rootContainer != null) {
+            ViewLayoutUtils.updateLayoutHeightOf(rootContainer, layoutHeight)
+            applyBottomGravity(rootContainer)
+            if (rootContainer is android.widget.LinearLayout) {
+                rootContainer.gravity = Gravity.BOTTOM
+            }
+        }
+        if (inputArea != null) {
+            ViewLayoutUtils.updateLayoutHeightOf(inputArea, layoutHeight)
+            applyBottomGravity(inputArea)
+        }
+        if (inputView != null) {
+            ViewLayoutUtils.updateLayoutHeightOf(inputView, layoutHeight)
+            applyBottomGravity(inputView)
+            val mainFrame = inputView.findViewById<View?>(com.macboard.keyboard.latin.R.id.main_keyboard_frame)
+            applyBottomGravity(mainFrame)
+        }
+    }
+
+    if (expandToFullscreen) {
+        // Expand window first (pinned to BOTTOM), then expand rootContainer -> inputArea -> inputView.
+        ViewLayoutUtils.updateLayoutHeightAndGravityOf(window, windowHeight, Gravity.BOTTOM)
+        applyHierarchyLayout()
+    } else {
+        // Shrink child hierarchy first (keeping rootContainer pinned to BOTTOM inside DecorView)
+        // before shrinking the window back to WRAP_CONTENT so the keyboard never jumps to y = 0.
+        applyHierarchyLayout()
+        ViewLayoutUtils.updateLayoutHeightAndGravityOf(window, windowHeight, Gravity.BOTTOM)
+    }
 }
 
 @Composable

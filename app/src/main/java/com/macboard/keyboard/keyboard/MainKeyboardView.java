@@ -660,10 +660,10 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
         final View container = panel.getContainerView();
         final int popupWidth = container.getMeasuredWidth();
         final int popupHeight = container.getMeasuredHeight();
-        final int popupX = (panel instanceof PopupKeysKeyboardView)
+        final int popupScreenX = (panel instanceof PopupKeysKeyboardView)
                 ? ((PopupKeysKeyboardView) panel).getPopupScreenX()
                 : Math.round(container.getX());
-        final int popupY = (panel instanceof PopupKeysKeyboardView)
+        final int popupScreenY = (panel instanceof PopupKeysKeyboardView)
                 ? ((PopupKeysKeyboardView) panel).getPopupScreenY()
                 : Math.round(container.getY());
         if (container.getParent() instanceof ViewGroup) {
@@ -671,6 +671,19 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
         }
         container.setX(0f);
         container.setY(0f);
+
+        final int[] parentOnScreen = new int[2];
+        final int[] parentInWindow = new int[2];
+        getLocationOnScreen(parentOnScreen);
+        getLocationInWindow(parentInWindow);
+        final WindowPopupCoords windowCoords = FloatingPopupGeometry.screenToWindowCoordinates(
+                popupScreenX,
+                popupScreenY,
+                parentOnScreen[0],
+                parentOnScreen[1],
+                parentInWindow[0],
+                parentInWindow[1]
+        );
 
         final PopupWindow window = new PopupWindow(
                 container,
@@ -680,7 +693,12 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
         );
         window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         window.setFocusable(false);
-        window.setClippingEnabled(true);
+        // Disable PopupWindow clipping so negative window-relative Y values float freely
+        // above the WRAP_CONTENT IME window; display bounds are enforced in FloatingPopupGeometry.
+        window.setClippingEnabled(false);
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.LOLLIPOP_MR1) {
+            window.setAttachedInDecor(false);
+        }
         window.setOutsideTouchable(false);
         window.setTouchable(AccessibilityUtils.Companion.getInstance().isTouchExplorationEnabled());
         window.setInputMethodMode(PopupWindow.INPUT_METHOD_NOT_NEEDED);
@@ -694,7 +712,7 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
         mPopupKeysWindow = window;
         mPopupKeysPanel = panel;
         mDrawingPreviewPlacerView.setPopupBackdropEnabled(true);
-        window.showAtLocation(this, Gravity.NO_GRAVITY, popupX, popupY);
+        window.showAtLocation(this, Gravity.NO_GRAVITY, windowCoords.getWindowX(), windowCoords.getWindowY());
     }
 
     public boolean isShowingPopupKeysPanel() {

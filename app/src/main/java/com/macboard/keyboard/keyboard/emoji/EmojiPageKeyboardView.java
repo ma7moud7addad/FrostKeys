@@ -213,10 +213,10 @@ public final class EmojiPageKeyboardView extends KeyboardView implements
         final View container = panel.getContainerView();
         final int popupWidth = container.getMeasuredWidth();
         final int popupHeight = container.getMeasuredHeight();
-        final int popupX = (panel instanceof PopupKeysKeyboardView)
+        final int popupScreenX = (panel instanceof PopupKeysKeyboardView)
                 ? ((PopupKeysKeyboardView) panel).getPopupScreenX()
                 : Math.round(container.getX());
-        final int popupY = (panel instanceof PopupKeysKeyboardView)
+        final int popupScreenY = (panel instanceof PopupKeysKeyboardView)
                 ? ((PopupKeysKeyboardView) panel).getPopupScreenY()
                 : Math.round(container.getY());
         if (container.getParent() instanceof ViewGroup) {
@@ -224,6 +224,20 @@ public final class EmojiPageKeyboardView extends KeyboardView implements
         }
         container.setX(0f);
         container.setY(0f);
+
+        final int[] parentOnScreen = new int[2];
+        final int[] parentInWindow = new int[2];
+        getLocationOnScreen(parentOnScreen);
+        getLocationInWindow(parentInWindow);
+        final com.macboard.keyboard.keyboard.WindowPopupCoords windowCoords =
+                com.macboard.keyboard.keyboard.FloatingPopupGeometry.screenToWindowCoordinates(
+                        popupScreenX,
+                        popupScreenY,
+                        parentOnScreen[0],
+                        parentOnScreen[1],
+                        parentInWindow[0],
+                        parentInWindow[1]
+                );
 
         if (mPopupWindow != null) {
             try {
@@ -239,7 +253,10 @@ public final class EmojiPageKeyboardView extends KeyboardView implements
         );
         window.setTouchable(true);
         window.setOutsideTouchable(false);
-        window.setClippingEnabled(true);
+        window.setClippingEnabled(false);
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.LOLLIPOP_MR1) {
+            window.setAttachedInDecor(false);
+        }
         window.setInputMethodMode(PopupWindow.INPUT_METHOD_NOT_NEEDED);
         window.setAnimationStyle(0);
         window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
@@ -250,7 +267,7 @@ public final class EmojiPageKeyboardView extends KeyboardView implements
                 mPopupWindow = null;
             }
         });
-        window.showAtLocation(this, Gravity.NO_GRAVITY, popupX, popupY);
+        window.showAtLocation(this, Gravity.NO_GRAVITY, windowCoords.getWindowX(), windowCoords.getWindowY());
     }
 
     @Override

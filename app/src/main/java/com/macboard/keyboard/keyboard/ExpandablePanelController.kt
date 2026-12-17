@@ -77,6 +77,31 @@ class ExpandablePanelController(
         internal fun computeScrimAlpha(fraction: Float): Float =
             fraction.coerceIn(0f, 1f) * MAX_SCRIM_ALPHA
 
+        internal fun resolveAvailableHeightPx(
+            inputViewHeightPx: Int,
+            displayHeightPx: Int,
+        ): Int = max(inputViewHeightPx, displayHeightPx)
+
+        internal fun shouldInterceptVerticalDrag(
+            startedInHeader: Boolean,
+            startedInEmptyBody: Boolean,
+            startedInScrollable: Boolean,
+            totalDy: Float,
+            fraction: Float,
+            canScrollableScrollUp: Boolean,
+        ): Boolean {
+            val draggingUp = totalDy < 0f
+            val draggingDown = totalDy > 0f
+            if (startedInHeader || startedInEmptyBody) {
+                return (draggingUp && fraction < 1f) || (draggingDown && fraction > 0f)
+            }
+            if (startedInScrollable) {
+                if (draggingUp && fraction < 1f) return true
+                if (draggingDown && fraction > 0f && !canScrollableScrollUp) return true
+            }
+            return false
+        }
+
         internal fun computeMaxExpandDeltaPx(
             availableHeightPx: Int,
             statusBarTopInsetPx: Int,
@@ -373,20 +398,14 @@ class ExpandablePanelController(
         panel: ExpandablePanel,
         totalDy: Float,
         fraction: Float,
-    ): Boolean {
-        val draggingUp = totalDy < 0f
-        val draggingDown = totalDy > 0f
-        if (startedInHeader || startedInEmptyBody) {
-            return (draggingUp && fraction < 1f) || (draggingDown && fraction > 0f)
-        }
-        if (startedInScrollable) {
-            // While collapsed (or partially expanded), upward drag expands panel first.
-            if (draggingUp && fraction < 1f) return true
-            // While expanded (or partially expanded), downward drag collapses once at top of list.
-            if (draggingDown && fraction > 0f && !canScrollableScrollUp(panel)) return true
-        }
-        return false
-    }
+    ): Boolean = shouldInterceptVerticalDrag(
+        startedInHeader = startedInHeader,
+        startedInEmptyBody = startedInEmptyBody,
+        startedInScrollable = startedInScrollable,
+        totalDy = totalDy,
+        fraction = fraction,
+        canScrollableScrollUp = canScrollableScrollUp(panel),
+    )
 
     private fun beginSheetDrag(
         ev: MotionEvent,
@@ -525,11 +544,10 @@ class ExpandablePanelController(
         if (currentExtraHeightPx > 0.5f && maxExpandDeltaPx > 0) return
 
         val density = inputView.resources.displayMetrics.density
-        val availableHeight = if (inputView.height > 0) {
-            inputView.height
-        } else {
-            inputView.resources.displayMetrics.heightPixels
-        }
+        val availableHeight = resolveAvailableHeightPx(
+            inputViewHeightPx = inputView.height,
+            displayHeightPx = inputView.resources.displayMetrics.heightPixels,
+        )
         val statusBarInset = resolveTopSystemInsetPx()
         val collapsedTotalHeight = max(frameView.height, frameView.measuredHeight) -
             currentExtraHeightPx.roundToInt()

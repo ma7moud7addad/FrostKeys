@@ -144,4 +144,39 @@ class FloatingPopupGeometryTest {
         assertEquals(56, localX) // hits leftmost key in top row
         assertEquals(60, localY) // hits vertical center of top row (0..140)
     }
+
+    @Test
+    fun screenToWindowCoordinatesSubtractsImeWindowOriginForTopAndMiddleRowKeys() {
+        // WRAP_CONTENT IME window starts at screen Y = 1480.
+        // MainKeyboardView sits inside the IME window at parentInWindowY = 120 (screen Y = 1600).
+        val parentOnScreenX = 0
+        val parentOnScreenY = 1600
+        val parentInWindowX = 0
+        val parentInWindowY = 120
+
+        // Top-row key ('u') 2-row popup wants to float at screen Y = 1340 (140px above IME top).
+        // windowY MUST be -140 (negative), NOT +1340 (which would push it off the bottom!).
+        val topRowWindowCoords = FloatingPopupGeometry.screenToWindowCoordinates(
+            popupScreenX = 554,
+            popupScreenY = 1340,
+            parentOnScreenX = parentOnScreenX,
+            parentOnScreenY = parentOnScreenY,
+            parentInWindowX = parentInWindowX,
+            parentInWindowY = parentInWindowY,
+        )
+        assertEquals(554, topRowWindowCoords.windowX)
+        assertEquals(-140, topRowWindowCoords.windowY)
+
+        // Middle-row key ('a') popup sits at screen Y = 1620 (inside IME window, 140px below IME top).
+        val middleRowWindowCoords = FloatingPopupGeometry.screenToWindowCoordinates(
+            popupScreenX = 24,
+            popupScreenY = 1620,
+            parentOnScreenX = parentOnScreenX,
+            parentOnScreenY = parentOnScreenY,
+            parentInWindowX = parentInWindowX,
+            parentInWindowY = parentInWindowY,
+        )
+        assertEquals(24, middleRowWindowCoords.windowX)
+        assertEquals(140, middleRowWindowCoords.windowY)
+    }
 }
