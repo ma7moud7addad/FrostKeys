@@ -263,7 +263,8 @@
             android:id="@+id/compose_klipy_tabs"
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_weight="1" />
+            android:layout_weight="1"
+            android:layoutDirection="ltr" />
     </LinearLayout>
 
     <TextView
@@ -289,7 +290,8 @@
         <androidx.viewpager2.widget.ViewPager2
             android:id="@+id/klipyViewPager"
             android:layout_width="match_parent"
-            android:layout_height="match_parent" />
+            android:layout_height="match_parent"
+            android:layoutDirection="ltr" />
 
         <TextView
             android:id="@+id/emptyState"

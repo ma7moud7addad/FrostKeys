@@ -22,8 +22,11 @@ import androidx.recyclerview.widget.RecyclerView
 import androidx.recyclerview.widget.StaggeredGridLayoutManager
 import coil.ImageLoader
 import coil.decode.GifDecoder
+import coil.decode.ImageDecoderDecoder
+import coil.disk.DiskCache
 import coil.load
 import coil.dispose
+import coil.request.CachePolicy
 import coil.size.Scale
 import coil.memory.MemoryCache
 import com.macboard.keyboard.event.HapticEvent
@@ -46,6 +49,36 @@ class KlipyAdapter(
         private const val TAP_ALPHA = 0.90f
         private const val TAP_PRESS_DURATION_MS = 70L
         private const val TAP_RELEASE_DURATION_MS = 120L
+        private const val DRAWABLE_CACHE_MAX_ENTRIES = 64
+
+        @Volatile
+        private var sharedImageLoader: ImageLoader? = null
+
+        // Keeps decoded animated GIF/sticker drawables (which Coil's bitmap-only MemoryCache skips)
+        // plus static drawables in a bounded LRU cache for synchronous zero-spinner rebinds.
+        private val drawableCache = BoundedMemoryCache<Drawable>(maxSize = DRAWABLE_CACHE_MAX_ENTRIES)
+
+        private fun getCachedDrawable(
+            url: String,
+            resources: android.content.res.Resources,
+            loader: ImageLoader,
+        ): Drawable? {
+            val cached = drawableCache.get(url)
+            if (cached != null) {
+                val cloned = cached.constantState?.newDrawable(resources)
+                if (cloned != null) return cloned
+                // For animated drawables without ConstantState, reuse directly only when unattached.
+                if (cached.callback == null) return cached
+            }
+            val bitmap = loader.memoryCache?.get(MemoryCache.Key(url))?.bitmap ?: return null
+            return android.graphics.drawable.BitmapDrawable(resources, bitmap)
+        }
+
+        private fun putCachedDrawable(url: String, drawable: Drawable) {
+            if (drawable !is SubtleCircularProgressDrawable) {
+                drawableCache.put(url, drawable)
+            }
+        }
     }
 
     init {
@@ -61,6 +94,7 @@ class KlipyAdapter(
     class ViewHolder(view: View, val parent: ViewGroup, val isStickersMode: Boolean) : RecyclerView.ViewHolder(view) {
         val imageView: ImageView = view.findViewById(R.id.klipyImage)
         var pendingLoadRunnable: Runnable? = null
+        var boundUrl: String? = null
         var releasedWhileDetached: Boolean = false
 
         init {
@@ -176,22 +210,34 @@ class KlipyAdapter(
             holder.imageView.dispose()
         }
         if (clearImage) {
+            holder.boundUrl = null
             holder.imageView.setImageDrawable(null)
         }
     }
 
     private fun getImageLoader(context: android.content.Context): ImageLoader {
-        return imageLoader ?: synchronized(this) {
-            imageLoader ?: ImageLoader.Builder(context.applicationContext)
+        return sharedImageLoader ?: synchronized(KlipyAdapter::class.java) {
+            sharedImageLoader ?: ImageLoader.Builder(context.applicationContext)
                 .components {
-                    add(GifDecoder.Factory())
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                        add(ImageDecoderDecoder.Factory())
+                    } else {
+                        add(GifDecoder.Factory())
+                    }
                 }
                 .memoryCache {
                     MemoryCache.Builder(context.applicationContext)
-                        .maxSizePercent(0.10)
+                        .maxSizePercent(0.15)
                         .build()
                 }
-                .build().also { imageLoader = it }
+                .diskCache {
+                    DiskCache.Builder()
+                        .directory(context.applicationContext.cacheDir.resolve("klipy_media_cache"))
+                        .maxSizeBytes(50L * 1024L * 1024L)
+                        .build()
+                }
+                .respectCacheHeaders(false)
+                .build().also { sharedImageLoader = it }
         }
     }
 
@@ -254,25 +300,53 @@ class KlipyAdapter(
 
         // Cancel any pending load runnable to avoid memory leaks or duplicate loads
         holder.pendingLoadRunnable?.let { holder.itemView.removeCallbacks(it) }
+        holder.pendingLoadRunnable = null
 
-        // Setup our custom SubtleCircularProgressDrawable as a premium, lightweight placeholder
-        val placeholder = SubtleCircularProgressDrawable().apply {
-            if (areAnimationsRunning) start()
+        val imageUrl = item.previewUrl ?: item.url
+        val currentDrawable = holder.imageView.drawable
+        if (holder.boundUrl == imageUrl && currentDrawable != null && currentDrawable !is SubtleCircularProgressDrawable) {
+            if (currentDrawable is Animatable) {
+                if (areAnimationsRunning && isImageLoadingEnabled) currentDrawable.start() else currentDrawable.stop()
+            }
+            setItemListeners(holder.itemView, item)
+            return
         }
-        holder.imageView.setImageDrawable(placeholder)
 
         if (!isImageLoadingEnabled) {
+            holder.boundUrl = null
+            holder.imageView.setImageDrawable(null)
             setItemListeners(holder.itemView, item)
             return
         }
 
         val loader = getImageLoader(holder.itemView.context)
-        val imageUrl = item.previewUrl ?: item.url
+        val cachedDrawable = getCachedDrawable(imageUrl, holder.itemView.resources, loader)
+        if (cachedDrawable != null) {
+            holder.imageView.dispose()
+            holder.boundUrl = imageUrl
+            holder.imageView.setImageDrawable(cachedDrawable)
+            if (cachedDrawable is Animatable) {
+                if (areAnimationsRunning) cachedDrawable.start() else cachedDrawable.stop()
+            }
+            setItemListeners(holder.itemView, item)
+            return
+        }
+
+        // Actual cache miss: show lightweight spinner placeholder until disk/network fetch completes.
+        holder.boundUrl = imageUrl
+        val placeholder = SubtleCircularProgressDrawable().apply {
+            if (areAnimationsRunning) start()
+        }
+        holder.imageView.setImageDrawable(placeholder)
 
         val runnable = Runnable {
             holder.pendingLoadRunnable = null
-            if (holder.bindingAdapterPosition == position) {
+            if (holder.bindingAdapterPosition == position && holder.boundUrl == imageUrl) {
                 holder.imageView.load(imageUrl, loader) {
+                    memoryCacheKey(imageUrl)
+                    diskCacheKey(imageUrl)
+                    memoryCachePolicy(CachePolicy.ENABLED)
+                    diskCachePolicy(CachePolicy.ENABLED)
                     scale(Scale.FIT)
                     if (hasDimensions && targetWidth > 0 && targetHeight > 0) {
                         size(targetWidth, targetHeight)
@@ -280,6 +354,7 @@ class KlipyAdapter(
                     listener(
                         onSuccess = { _, result ->
                             val drawable = result.drawable
+                            putCachedDrawable(imageUrl, drawable)
                             if (drawable is Animatable) {
                                 if (areAnimationsRunning) {
                                     drawable.start()
@@ -294,12 +369,15 @@ class KlipyAdapter(
         }
         holder.pendingLoadRunnable = runnable
 
-        // Use a longer debounce delay when flinging/settling to prevent massive CPU decode spikes
+        // Short debounce when flinging to avoid CPU decode spikes on skipped items.
         val recyclerView = parent as? RecyclerView
         val isFlinging = recyclerView?.scrollState == RecyclerView.SCROLL_STATE_SETTLING
-        val delay = if (isFlinging) 150L else 40L
-
-        holder.itemView.postDelayed(runnable, delay)
+        val delay = if (isFlinging) 120L else 0L
+        if (delay == 0L) {
+            runnable.run()
+        } else {
+            holder.itemView.postDelayed(runnable, delay)
+        }
 
         setItemListeners(holder.itemView, item)
     }
@@ -361,16 +439,6 @@ class KlipyAdapter(
     override fun onViewAttachedToWindow(holder: ViewHolder) {
         super.onViewAttachedToWindow(holder)
         activeViews.add(holder)
-        if (holder.releasedWhileDetached && isImageLoadingEnabled) {
-            holder.releasedWhileDetached = false
-            holder.itemView.post {
-                val position = holder.bindingAdapterPosition
-                if (position != RecyclerView.NO_POSITION) {
-                    notifyItemChanged(position)
-                }
-            }
-            return
-        }
         holder.releasedWhileDetached = false
         val drawable = holder.imageView.drawable
         if (areAnimationsRunning && drawable is Animatable) {
@@ -381,14 +449,18 @@ class KlipyAdapter(
     override fun onViewDetachedFromWindow(holder: ViewHolder) {
         super.onViewDetachedFromWindow(holder)
         activeViews.remove(holder)
-        holder.releasedWhileDetached = true
-        releaseHolder(holder, clearImage = true, disposeRequest = true)
+        // Only pause animation when scrolled offscreen; keep decoded drawable attached so
+        // RecyclerView's offscreen cache never flashes white or reloads when scrolling back.
+        (holder.imageView.drawable as? Animatable)?.stop()
     }
 
     override fun onViewRecycled(holder: ViewHolder) {
         super.onViewRecycled(holder)
         activeViews.remove(holder)
-        releaseHolder(holder, clearImage = true)
+        // Detach callback so shared animated drawables in drawableCache can be reused on rebind,
+        // without evicting the cached drawable or bitmap from memory/disk cache.
+        holder.boundUrl = null
+        releaseHolder(holder, clearImage = true, disposeRequest = true)
     }
 
     fun updateItems(newItems: List<KlipyHistoryDao.KlipyItem>) {

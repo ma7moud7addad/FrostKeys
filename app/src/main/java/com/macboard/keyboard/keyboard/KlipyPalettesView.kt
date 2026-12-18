@@ -436,7 +436,8 @@ class KlipyPalettesView @JvmOverloads constructor(
         gifsAdapter = gifsPage.historyAdapter
         stickersAdapter = stickersPage.historyAdapter
 
-        viewPager.adapter = KlipyViewPagerAdapter(gifsPage.root, stickersPage.root)
+        viewPager.layoutDirection = View.LAYOUT_DIRECTION_LTR
+        viewPager.adapter = KlipyViewPagerAdapter(stickersPage.root, gifsPage.root)
         viewPager.registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
             private var lastSelectedPosition = -1
 
@@ -446,8 +447,7 @@ class KlipyPalettesView @JvmOverloads constructor(
 
             override fun onPageScrollStateChanged(state: Int) {
                 if (state == ViewPager2.SCROLL_STATE_IDLE && lastSelectedPosition != -1) {
-                    val selectedTab = if (lastSelectedPosition == 0) KlipyHistoryDao.TYPE_GIF else KlipyHistoryDao.TYPE_STICKER
-                    onTabSelected(selectedTab)
+                    onTabSelected(KlipyTabOrder.tabForPageIndex(lastSelectedPosition))
                 }
             }
         })
@@ -613,7 +613,7 @@ class KlipyPalettesView @JvmOverloads constructor(
         }
         gifsRecyclerView.layoutManager = staggeredLayoutManager
         gifsRecyclerView.adapter = createHistoryConcatAdapter(gifsPage)
-        gifsRecyclerView.setItemViewCacheSize(2)
+        gifsRecyclerView.setItemViewCacheSize(24)
         gifsRecyclerView.addOnScrollListener(createPaginationScrollListener())
 
         val stickerLayoutManager = GridLayoutManager(context, KlipyHistoryDao.STICKER_HISTORY_COLUMNS)
@@ -630,7 +630,7 @@ class KlipyPalettesView @JvmOverloads constructor(
             }
         }
         stickersRecyclerView.itemAnimator = null // prevent ghosting with translucent backgrounds
-        stickersRecyclerView.setItemViewCacheSize(2)
+        stickersRecyclerView.setItemViewCacheSize(24)
         stickersRecyclerView.setHasFixedSize(true)
         stickersRecyclerView.addOnScrollListener(createPaginationScrollListener())
     }
@@ -1115,29 +1115,24 @@ class KlipyPalettesView @JvmOverloads constructor(
     }
 
     private fun selectGifsTab() {
-        if (viewPager.currentItem != 0) {
-            viewPager.setCurrentItem(0, false)
+        val target = KlipyTabOrder.PAGE_GIFS
+        if (viewPager.currentItem != target) {
+            viewPager.setCurrentItem(target, true)
         }
         onTabSelected(KlipyHistoryDao.TYPE_GIF)
     }
 
     private fun selectStickersTab() {
-        if (viewPager.currentItem != 1) {
-            viewPager.setCurrentItem(1, false)
+        val target = KlipyTabOrder.PAGE_STICKERS
+        if (viewPager.currentItem != target) {
+            viewPager.setCurrentItem(target, true)
         }
         onTabSelected(KlipyHistoryDao.TYPE_STICKER)
     }
 
-    private fun normalizeTab(tab: String): String {
-        return when (tab.trim().uppercase()) {
-            KlipyHistoryDao.TYPE_STICKER, "STICKERS" -> KlipyHistoryDao.TYPE_STICKER
-            else -> KlipyHistoryDao.TYPE_GIF
-        }
-    }
+    private fun normalizeTab(tab: String): String = KlipyTabOrder.normalizeTab(tab)
 
-    private fun tabPosition(tab: String): Int {
-        return if (tab == KlipyHistoryDao.TYPE_STICKER) 1 else 0
-    }
+    private fun tabPosition(tab: String): Int = KlipyTabOrder.pageIndexForTab(tab)
 
     private fun updateTabSelection(tab: String) {
         selectedTabState.value = tab
@@ -2267,12 +2262,12 @@ class KlipyPalettesView @JvmOverloads constructor(
     }
 
     private class KlipyViewPagerAdapter(
-        private val gifsView: View,
-        private val stickersView: View
+        private val stickersView: View,
+        private val gifsView: View
     ) : RecyclerView.Adapter<KlipyViewPagerAdapter.ViewHolder>() {
         class ViewHolder(val view: View) : RecyclerView.ViewHolder(view)
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
-            val view = if (viewType == 0) gifsView else stickersView
+            val view = if (viewType == KlipyTabOrder.PAGE_STICKERS) stickersView else gifsView
             (view.parent as? ViewGroup)?.removeView(view)
             return ViewHolder(view)
         }
@@ -2338,22 +2333,18 @@ class KlipyPalettesView @JvmOverloads constructor(
             val surfaceVal = androidx.compose.ui.graphics.Color(keyboardColors.get(ColorType.KEY_BACKGROUND))
             val onSurfaceVal = androidx.compose.ui.graphics.Color(keyboardColors.get(ColorType.KEY_TEXT))
 
-            val themeStyle = keyboardColors.themeStyle
-            val isSquareStyle = false
-
-            val leadingShape = if (isSquareStyle) {
-                RoundedCornerShape(8.dp)
-            } else {
-                RoundedCornerShape(topStart = CornerSize(50), bottomStart = CornerSize(50), topEnd = CornerSize(8.dp), bottomEnd = CornerSize(8.dp))
-            }
-
-            val middleShape = RoundedCornerShape(8.dp)
-
-            val trailingShape = if (isSquareStyle) {
-                RoundedCornerShape(8.dp)
-            } else {
-                RoundedCornerShape(topStart = CornerSize(8.dp), bottomStart = CornerSize(8.dp), topEnd = CornerSize(50), bottomEnd = CornerSize(50))
-            }
+            val leadingShape = RoundedCornerShape(
+                topStart = CornerSize(50),
+                bottomStart = CornerSize(50),
+                topEnd = CornerSize(0.dp),
+                bottomEnd = CornerSize(0.dp)
+            )
+            val trailingShape = RoundedCornerShape(
+                topStart = CornerSize(0.dp),
+                bottomStart = CornerSize(0.dp),
+                topEnd = CornerSize(50),
+                bottomEnd = CornerSize(50)
+            )
 
             val colorScheme = if (isNight) {
                 androidx.compose.material3.darkColorScheme(
@@ -2387,6 +2378,7 @@ class KlipyPalettesView @JvmOverloads constructor(
 
             MaterialTheme(colorScheme = colorScheme) {
                 CompositionLocalProvider(
+                    androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr,
                     LocalTextStyle provides LocalTextStyle.current.copy(
                         fontFamily = customFontFamily,
                         fontSize = 14.sp
@@ -2398,31 +2390,27 @@ class KlipyPalettesView @JvmOverloads constructor(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        horizontalArrangement = Arrangement.spacedBy(1.dp)
                     ) {
                         val tabs = listOf(
-                            Triple(KlipyHistoryDao.TYPE_GIF, context.getString(R.string.tab_gifs), R.drawable.ic_tab_gif),
-                            Triple(KlipyHistoryDao.TYPE_STICKER, context.getString(R.string.tab_stickers), R.drawable.ic_tab_stickers)
+                            Triple(KlipyHistoryDao.TYPE_STICKER, context.getString(R.string.tab_stickers), R.drawable.ic_tab_stickers),
+                            Triple(KlipyHistoryDao.TYPE_GIF, context.getString(R.string.tab_gifs), R.drawable.ic_tab_gif)
                         )
                         tabs.forEachIndexed { index, (tabType, displayText, iconRes) ->
                             val isSelected = selectedTab == tabType
                             customItem(
                                 buttonGroupContent = {
+                                    val fixedShape = if (index == 0) leadingShape else trailingShape
                                     val buttonShapes = when (index) {
                                         0 -> ButtonGroupDefaults.connectedLeadingButtonShapes(
-                                            shape = leadingShape,
-                                            pressedShape = RoundedCornerShape(4.dp),
-                                            checkedShape = RoundedCornerShape(percent = 50)
+                                            shape = fixedShape,
+                                            pressedShape = fixedShape,
+                                            checkedShape = fixedShape
                                         )
-                                        tabs.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes(
-                                            shape = trailingShape,
-                                            pressedShape = RoundedCornerShape(4.dp),
-                                            checkedShape = RoundedCornerShape(percent = 50)
-                                        )
-                                        else -> ButtonGroupDefaults.connectedMiddleButtonShapes(
-                                            shape = middleShape,
-                                            pressedShape = RoundedCornerShape(4.dp),
-                                            checkedShape = RoundedCornerShape(percent = 50)
+                                        else -> ButtonGroupDefaults.connectedTrailingButtonShapes(
+                                            shape = fixedShape,
+                                            pressedShape = fixedShape,
+                                            checkedShape = fixedShape
                                         )
                                     }
                                     ToggleButton(
