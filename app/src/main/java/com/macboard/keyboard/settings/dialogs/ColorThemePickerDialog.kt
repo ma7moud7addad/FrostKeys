@@ -81,19 +81,11 @@ fun ColorThemePickerDialog(
         Log.v("irrelevant", "stupid way to trigger recomposition on preference change")
 
     val defaultColors = KeyboardTheme.getAvailableDefaultColors(prefs)
+    val selectedColor = prefs.getString(setting.key, default)!!
 
     // prefs.all is null in preview only
-    val userColors = (prefs.all ?: mapOf(Settings.PREF_USER_COLORS_PREFIX + "usercolor" to "") ).keys.mapNotNull {
-        when {
-            it.startsWith(Settings.PREF_USER_COLORS_PREFIX) -> it.substringAfter(Settings.PREF_USER_COLORS_PREFIX)
-            it.startsWith(Settings.PREF_USER_ALL_COLORS_PREFIX) -> it.substringAfter(Settings.PREF_USER_ALL_COLORS_PREFIX)
-            it.startsWith(Settings.PREF_USER_MORE_COLORS_PREFIX) -> it.substringAfter(Settings.PREF_USER_MORE_COLORS_PREFIX)
-            else -> null
-        }
-    }.toSortedSet() // we don't want duplicates, and we want a consistent order
-    val selectedColor = prefs.getString(setting.key, default)!!
-    if (selectedColor !in defaultColors)
-        userColors.add(selectedColor) // there are cases where we have no settings for a user theme
+    val userColors = if (prefs.all == null) sortedSetOf("usercolor")
+        else KeyboardTheme.getUserThemeNames(prefs, selectedColor)
 
     val colors = listOf("") + userColors + defaultColors
     val state = rememberLazyListState()
@@ -189,7 +181,7 @@ private fun AddColorRow(onDismissRequest: () -> Unit, userColors: Collection<Str
             label = label,
             textStyle = contentTextDirectionStyle,
         )
-        EditButton(currentName.isNotBlank() && currentName !in userColors) {
+        EditButton(currentName.isNotBlank() && currentName !in userColors && !KeyboardTheme.isBuiltInTheme(currentName)) {
             onDismissRequest()
             ThemeSettingsManager.switchTheme(ctx, currentName)
             KeyboardTheme.writeUserMoreColors(prefs, currentName, Defaults.PREF_USER_MORE_COLORS) // write sth so theme is stored
@@ -223,11 +215,7 @@ private fun ColorItemRow(onDismissRequest: () -> Unit, item: String, isSelected:
                 KeyboardSwitcher.getInstance().setThemeNeedsReload()
             }
         )
-        val displayName = when (item) {
-            KeyboardTheme.THEME_DYNAMIC_LIGHT -> item.removeSuffix("_light").getStringResourceOrName("theme_name_", ctx) + " light"
-            KeyboardTheme.THEME_DYNAMIC_DARK -> item.removeSuffix("_dark").getStringResourceOrName("theme_name_", ctx) + " dark"
-            else -> item.getStringResourceOrName("theme_name_", ctx)
-        }
+        val displayName = KeyboardTheme.getThemeDisplayName(ctx, item)
         Text(
             text = displayName,
             style = MaterialTheme.typography.bodyLarge,
@@ -238,7 +226,7 @@ private fun ColorItemRow(onDismissRequest: () -> Unit, item: String, isSelected:
             ThemeSettingsManager.switchTheme(ctx, item)
             SettingsDestination.navigateTo(SettingsDestination.ThemeEditor + item)
         }
-        if (isUser) {
+        if (isUser && !KeyboardTheme.isBuiltInTheme(item)) {
             var showDialog by remember { mutableStateOf(false) }
             DeleteButton { showDialog = true }
             if (showDialog)
@@ -247,12 +235,7 @@ private fun ColorItemRow(onDismissRequest: () -> Unit, item: String, isSelected:
                     content = { Text(stringResource(R.string.delete_confirmation, item)) },
                     onConfirmed = {
                         showDialog = false
-                        prefs.edit {
-                            remove(Settings.PREF_USER_COLORS_PREFIX + item)
-                            remove(Settings.PREF_USER_ALL_COLORS_PREFIX + item)
-                            remove(Settings.PREF_USER_MORE_COLORS_PREFIX + item)
-                            if (isSelected) remove(prefKey)
-                        }
+                        ThemeSettingsManager.deleteTheme(ctx, item)
                         KeyboardSwitcher.getInstance().setThemeNeedsReload()
                     }
                 )

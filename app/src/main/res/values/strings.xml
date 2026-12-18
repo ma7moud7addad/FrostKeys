@@ -1322,4 +1322,6 @@ New dictionary:
     <string name="gesture_data_show_background">Show background data</string>
     <string name="gesture_data_swipe_o_scope">Tool for visualizing gesture data: &lt;a href=%s&gt;Swipe-O-Scope&lt;/a&gt;</string>
     <string name="remove_suggestion_label">Remove suggestion</string>
+    <string name="reset_to_default">Reset to default</string>
+    <string name="reset_theme_confirmation">Reset \"%1$s\" to default settings?</string>
 </resources>

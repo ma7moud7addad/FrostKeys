@@ -519,4 +519,6 @@
     <string name="voice_input_error">تعذرت الكتابة الصوتية. يُرجى المحاولة مرة أخرى.</string>
     <string name="voice_input_waveform_description">مستوى الصوت</string>
     <string name="remove_suggestion_label">إزالة الاقتراح</string>
+    <string name="reset_to_default">إعادة تعيين إلى الافتراضي</string>
+    <string name="reset_theme_confirmation">هل تريد إعادة تعيين \"%1$s\" إلى الإعدادات الافتراضية؟</string>
 </resources>

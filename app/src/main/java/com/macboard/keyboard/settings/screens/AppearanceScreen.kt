@@ -165,7 +165,7 @@ fun createAppearanceSettings(context: Context) = listOf(
         var showDialog by rememberSaveable { mutableStateOf(false) }
         Preference(
             name = setting.title,
-            description = prefs.getString(setting.key, Defaults.PREF_THEME_COLORS)!!.getStringResourceOrName("theme_name_", ctx),
+            description = KeyboardTheme.getThemeDisplayName(ctx, prefs.getString(setting.key, Defaults.PREF_THEME_COLORS)!!),
             onClick = { showDialog = true }
         )
         if (showDialog)
@@ -179,7 +179,7 @@ fun createAppearanceSettings(context: Context) = listOf(
         SwitchPreference(it, Defaults.PREF_THEME_KEY_BORDERS) { KeyboardSwitcher.getInstance().setThemeNeedsReload() }
     },
     Setting(context, Settings.PREF_NAVBAR_COLOR, R.string.theme_navbar) {
-        SwitchPreference(it, Defaults.PREF_NAVBAR_COLOR)
+        SwitchPreference(it, Defaults.PREF_NAVBAR_COLOR) { KeyboardSwitcher.getInstance().setThemeNeedsReload() }
     },
     Setting(context, SettingsWithoutKey.BACKGROUND_IMAGE, R.string.customize_background_image) {
         BackgroundImagePref(it, false)

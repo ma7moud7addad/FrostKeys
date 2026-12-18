@@ -38,6 +38,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -46,10 +47,12 @@ import com.macboard.keyboard.keyboard.ColorSetting
 import com.macboard.keyboard.keyboard.KeyboardTheme
 import com.macboard.keyboard.latin.R
 import com.macboard.keyboard.latin.common.ColorType
+import com.macboard.keyboard.latin.common.ThemeColorResolver
 import com.macboard.keyboard.latin.common.default
 import com.macboard.keyboard.latin.common.encodeBase36
 import com.macboard.keyboard.latin.settings.Defaults
 import com.macboard.keyboard.latin.settings.Settings
+import com.macboard.keyboard.latin.settings.ThemeSettingsManager
 import com.macboard.keyboard.latin.utils.Log
 import com.macboard.keyboard.latin.utils.getActivity
 import com.macboard.keyboard.latin.utils.prefs
@@ -59,6 +62,7 @@ import com.macboard.keyboard.settings.SettingsActivity
 import com.macboard.keyboard.latin.utils.Theme
 import com.macboard.keyboard.settings.contentTextDirectionStyle
 import com.macboard.keyboard.settings.dialogs.ColorPickerDialog
+import com.macboard.keyboard.settings.dialogs.ConfirmationDialog
 import com.macboard.keyboard.settings.preferences.SettingsSwitch
 import com.macboard.keyboard.latin.utils.previewDark
 import kotlinx.serialization.Serializable
@@ -76,8 +80,12 @@ fun ColorsScreen(
         Log.v("irrelevant", "stupid way to trigger recomposition on preference change")
 
     val themeName = theme ?: prefs.getString(Settings.PREF_THEME_COLORS, Defaults.PREF_THEME_COLORS)!!
-    val isNight = KeyboardTheme.isNightTheme(themeName)
+    val isBuiltIn = KeyboardTheme.isBuiltInTheme(themeName)
     var newThemeName by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(themeName)) }
+    val activeThemeId = if (isBuiltIn) themeName else newThemeName.text
+    val isNight = KeyboardTheme.isNightTheme(activeThemeId)
+    val displayName = KeyboardTheme.getThemeDisplayName(ctx, activeThemeId)
+    var showResetDialog by rememberSaveable { mutableStateOf(false) }
 
     // is there really no better way of only setting forceOpposite while the screen is shown (and not paused)?
     // lifecycle stuff is weird, there is no pause and similar when activity is paused
@@ -90,19 +98,24 @@ fun ColorsScreen(
     val lifecycleState by lifecycleOwner.lifecycle.currentStateFlow.collectAsState()
     LaunchedEffect(lifecycleState) {
         if (lifecycleState == Lifecycle.State.RESUMED) {
-            (ctx.getActivity() as? SettingsActivity)?.setForceTheme(newThemeName.text, KeyboardTheme.isNightTheme(newThemeName.text))
+            (ctx.getActivity() as? SettingsActivity)?.setForceTheme(activeThemeId, KeyboardTheme.isNightTheme(activeThemeId))
         }
     }
 
-    val moreColors = KeyboardTheme.readUserMoreColors(prefs, newThemeName.text)
-    val userColors = KeyboardTheme.readUserColors(prefs, newThemeName.text)
+    val themeStyle = prefs.getString(Settings.PREF_THEME_STYLE, Defaults.PREF_THEME_STYLE)!!
+    val hasBorders = prefs.getBoolean(Settings.PREF_THEME_KEY_BORDERS, Defaults.PREF_THEME_KEY_BORDERS)
+    val moreColors = KeyboardTheme.readUserMoreColors(prefs, activeThemeId)
+    val userColors = KeyboardTheme.readUserColors(prefs, activeThemeId)
+    val presetBaseColors = if (isBuiltIn) {
+        KeyboardTheme.getBaseThemeColors(activeThemeId, themeStyle, ctx, prefs, isNight, hasBorders, null)
+    } else null
     val shownColors = if (moreColors == 2) {
-        val fallbackColors = KeyboardTheme.readUserColorTheme(
-            prefs.getString(Settings.PREF_THEME_STYLE, Defaults.PREF_THEME_STYLE)!!,
-            prefs.getBoolean(Settings.PREF_THEME_KEY_BORDERS, Defaults.PREF_THEME_KEY_BORDERS),
-        userColors, ctx, isNight, null
-        )
-        val allColors = KeyboardTheme.readUserAllColors(prefs, newThemeName.text, fallbackColors)
+        val fallbackColors = if (presetBaseColors != null) {
+            KeyboardTheme.applyPresetOverrides(presetBaseColors, userColors)
+        } else {
+            KeyboardTheme.readUserColorTheme(themeStyle, hasBorders, userColors, ctx, isNight, null)
+        }
+        val allColors = KeyboardTheme.readUserAllColors(prefs, activeThemeId, fallbackColors)
         ColorType.entries.map {
             ColorSetting(it.name, null, allColors[it] ?: it.default())
         }
@@ -116,51 +129,68 @@ fun ColorsScreen(
         if (moreColors == 1) toDisplay
         else toDisplay.filter { it.color != null || it.name !in colorsToHide }
     }
-    fun ColorSetting.displayColor() = if (auto == true) KeyboardTheme.determineUserColor(userColors, ctx, name, isNight)
+    fun ColorSetting.displayColor(): Int {
+        if (presetBaseColors != null) {
+            if (auto == true || color == null) {
+                ThemeColorResolver.mainColorTypeForSetting(name)?.let { return presetBaseColors.get(it) }
+            } else {
+                return color
+            }
+        }
+        return if (auto == true) KeyboardTheme.determineUserColor(userColors, ctx, name, isNight)
         else color ?: KeyboardTheme.determineUserColor(userColors, ctx, name, isNight)
+    }
 
     var chosenColorString: String by rememberSaveable { mutableStateOf("") }
     val chosenColor = runCatching { Json.decodeFromString<ColorSetting?>(chosenColorString) }.getOrNull()
     val saveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode != Activity.RESULT_OK) return@rememberLauncherForActivityResult
         val uri = result.data?.data ?: return@rememberLauncherForActivityResult
-        ctx.getActivity()?.contentResolver?.openOutputStream(uri)?.writer()?.use { it.write(getColorString(prefs, newThemeName.text)) }
+        ctx.getActivity()?.contentResolver?.openOutputStream(uri)?.writer()?.use { it.write(getColorString(prefs, activeThemeId)) }
     }
     SearchScreen(
         title = {
-            var nameValid by rememberSaveable { mutableStateOf(true) }
-            var nameField by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(newThemeName) }
-            TextField(
-                value = nameField,
-                onValueChange = {
-                    nameValid = KeyboardTheme.renameUserColors(newThemeName.text, it.text, prefs)
-                    if (nameValid) {
-                        newThemeName = it
-                        SettingsActivity.forceTheme = newThemeName.text
-                    }
-                    nameField = it
-                },
-                isError = !nameValid,
-//                supportingText = { if (!nameValid) Text(stringResource(R.string.name_invalid)) } // todo: this is cutting off bottom half of the actual text...
-                trailingIcon = { if (!nameValid) CloseIcon(R.string.name_invalid) },
-                singleLine = true,
-                textStyle = contentTextDirectionStyle,
-            )
+            if (isBuiltIn) {
+                Text(
+                    text = displayName,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            } else {
+                var nameValid by rememberSaveable { mutableStateOf(true) }
+                var nameField by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(newThemeName) }
+                TextField(
+                    value = nameField,
+                    onValueChange = {
+                        nameValid = KeyboardTheme.renameUserColors(newThemeName.text, it.text, prefs, ctx)
+                        if (nameValid) {
+                            newThemeName = it
+                            SettingsActivity.forceTheme = newThemeName.text
+                        }
+                        nameField = it
+                    },
+                    isError = !nameValid,
+                    trailingIcon = { if (!nameValid) CloseIcon(R.string.name_invalid) },
+                    singleLine = true,
+                    textStyle = contentTextDirectionStyle,
+                )
+            }
         },
-        menu = listOf(
-            stringResource(R.string.main_colors) to { KeyboardTheme.writeUserMoreColors(prefs, newThemeName.text, 0) },
-            stringResource(R.string.more_colors) to { KeyboardTheme.writeUserMoreColors(prefs, newThemeName.text, 1) },
-            stringResource(R.string.all_colors) to { KeyboardTheme.writeUserMoreColors(prefs, newThemeName.text, 2) },
+        menu = listOfNotNull(
+            stringResource(R.string.main_colors) to { KeyboardTheme.writeUserMoreColors(prefs, activeThemeId, 0) },
+            stringResource(R.string.more_colors) to { KeyboardTheme.writeUserMoreColors(prefs, activeThemeId, 1) },
+            stringResource(R.string.all_colors) to { KeyboardTheme.writeUserMoreColors(prefs, activeThemeId, 2) },
+            if (isBuiltIn) stringResource(R.string.reset_to_default) to { showResetDialog = true } else null,
             stringResource(R.string.button_save_file) to {
                 val intent = Intent(Intent.ACTION_CREATE_DOCUMENT)
                     .addCategory(Intent.CATEGORY_OPENABLE)
-                    .putExtra(Intent.EXTRA_TITLE,"${newThemeName.text}.json")
+                    .putExtra(Intent.EXTRA_TITLE, "$activeThemeId.json")
                     .setType("application/json")
                 saveLauncher.launch(intent)
             },
             stringResource(R.string.copy_to_clipboard) to {
                 val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(ClipData.newPlainText("MacBoard theme", getColorString(prefs, newThemeName.text)))
+                cm.setPrimaryClip(ClipData.newPlainText("MacBoard theme", getColorString(prefs, activeThemeId)))
             },
         ),
         onClickBack = onClickBack,
@@ -204,16 +234,26 @@ fun ColorsScreen(
                     }
                     if (colorSetting.auto != null)
                         SettingsSwitch(colorSetting.auto, onCheckedChange = { checked ->
-                            val oldUserColors = KeyboardTheme.readUserColors(prefs, newThemeName.text)
+                            val oldUserColors = KeyboardTheme.readUserColors(prefs, activeThemeId)
                             val newUserColors = (oldUserColors + ColorSetting(colorSetting.name, checked, colorSetting.color))
-                                .reversed().distinctBy { it.displayName }
-                            KeyboardTheme.writeUserColors(prefs, newThemeName.text, newUserColors)
+                                .reversed().distinctBy { it.name }
+                            KeyboardTheme.writeUserColors(prefs, activeThemeId, newUserColors)
                         })
                 }
         }
     )
+    if (showResetDialog) {
+        ConfirmationDialog(
+            onDismissRequest = { showResetDialog = false },
+            content = { Text(stringResource(R.string.reset_theme_confirmation, displayName)) },
+            onConfirmed = {
+                showResetDialog = false
+                ThemeSettingsManager.resetTheme(ctx, activeThemeId)
+            }
+        )
+    }
     if (chosenColor != null) {
-        val oldAllColors = KeyboardTheme.readUserAllColors(prefs, newThemeName.text, null)
+        val oldAllColors = KeyboardTheme.readUserAllColors(prefs, activeThemeId, null)
         ColorPickerDialog(
             onDismissRequest = { chosenColorString = "" },
             initialColor = chosenColor.displayColor(),
@@ -222,17 +262,17 @@ fun ColorsScreen(
             onDefault = {
                 // clear the color
                 oldAllColors.remove(ColorType.valueOf(chosenColor.name))
-                KeyboardTheme.writeUserAllColors(prefs, newThemeName.text, oldAllColors)
+                KeyboardTheme.writeUserAllColors(prefs, activeThemeId, oldAllColors)
             }
         ) { color ->
             if (moreColors == 2) {
                 oldAllColors[ColorType.valueOf(chosenColor.name)] = color
-                KeyboardTheme.writeUserAllColors(prefs, newThemeName.text, oldAllColors)
+                KeyboardTheme.writeUserAllColors(prefs, activeThemeId, oldAllColors)
             } else {
-                val oldUserColors = KeyboardTheme.readUserColors(prefs, newThemeName.text)
+                val oldUserColors = KeyboardTheme.readUserColors(prefs, activeThemeId)
                 val newUserColors = (oldUserColors + ColorSetting(chosenColor.name, false, color))
-                    .reversed().distinctBy { it.displayName }
-                KeyboardTheme.writeUserColors(prefs, newThemeName.text, newUserColors)
+                    .reversed().distinctBy { it.name }
+                KeyboardTheme.writeUserColors(prefs, activeThemeId, newUserColors)
             }
         }
     }

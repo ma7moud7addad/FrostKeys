@@ -115,6 +115,7 @@ fun SearchSettingsScreen(
     onClickBack: () -> Unit,
     title: String,
     settings: List<Any?>,
+    menu: List<Pair<String, () -> Unit>>? = null,
     hideTopSearchBar: Boolean = false,
     showBackButton: Boolean = true,
     filteredItems: ((String) -> List<Setting>)? = null,
@@ -122,6 +123,7 @@ fun SearchSettingsScreen(
 ) {
     SearchScreen(
         onClickBack = onClickBack,
+        menu = menu,
         hideTopSearchBar = hideTopSearchBar,
         showBackButton = showBackButton,
         title = { Text(title, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },

@@ -20,12 +20,18 @@ import com.macboard.keyboard.latin.common.ColorType
 import com.macboard.keyboard.latin.common.Colors
 import com.macboard.keyboard.latin.common.DefaultColors
 import com.macboard.keyboard.latin.common.DynamicColors
+import com.macboard.keyboard.latin.common.OverlayColors
+import com.macboard.keyboard.latin.common.ThemeColorResolver
 import com.macboard.keyboard.latin.settings.Defaults
 import com.macboard.keyboard.latin.settings.Settings
 import com.macboard.keyboard.latin.settings.ThemeSettingsManager
 import com.macboard.keyboard.latin.utils.ResourceUtils
+import com.macboard.keyboard.latin.utils.brighten
 import com.macboard.keyboard.latin.utils.brightenOrDarken
+import com.macboard.keyboard.latin.utils.darken
+import com.macboard.keyboard.latin.utils.getStringResourceOrName
 import com.macboard.keyboard.latin.utils.isBrightColor
+import com.macboard.keyboard.latin.utils.isDarkColor
 import com.macboard.keyboard.latin.utils.isGoodContrast
 import com.macboard.keyboard.latin.utils.prefs
 import com.macboard.keyboard.settings.SettingsActivity
@@ -84,6 +90,36 @@ private constructor(val themeId: Int, @JvmField val mStyleId: Int) {
             THEME_SAND,
             THEME_VIOLETTE
         )
+
+        val ALL_BUILTIN_THEMES: Set<String> = setOf(
+            THEME_LIGHT,
+            THEME_DARK,
+            THEME_DARKER,
+            THEME_BLACK,
+            THEME_DYNAMIC,
+            THEME_DYNAMIC_LIGHT,
+            THEME_DYNAMIC_DARK,
+            THEME_BLUE_GRAY,
+            THEME_BROWN,
+            THEME_CHOCOLATE,
+            THEME_CLOUDY,
+            THEME_FOREST,
+            THEME_INDIGO,
+            THEME_OCEAN,
+            THEME_PINK,
+            THEME_SAND,
+            THEME_VIOLETTE,
+        )
+
+        @JvmStatic
+        fun isBuiltInTheme(themeName: String): Boolean = themeName in ALL_BUILTIN_THEMES
+
+        @JvmStatic
+        fun getThemeDisplayName(context: Context, themeName: String): String = when (themeName) {
+            THEME_DYNAMIC_LIGHT -> themeName.removeSuffix("_light").getStringResourceOrName("theme_name_", context) + " light"
+            THEME_DYNAMIC_DARK -> themeName.removeSuffix("_dark").getStringResourceOrName("theme_name_", context) + " dark"
+            else -> themeName.getStringResourceOrName("theme_name_", context)
+        }
 
         fun isNightTheme(themeName: String) = themeName == THEME_DARK ||
             themeName == THEME_DARKER || themeName == THEME_BLACK || themeName == THEME_DYNAMIC_DARK ||
@@ -157,6 +193,54 @@ private constructor(val themeId: Int, @JvmField val mStyleId: Int) {
         private fun getThemeColors(themeName: String, themeStyle: String, context: Context, prefs: SharedPreferences, isNight: Boolean): Colors {
             val hasBorders = prefs.getBoolean(Settings.PREF_THEME_KEY_BORDERS, Defaults.PREF_THEME_KEY_BORDERS)
             val backgroundImage = Settings.readUserBackgroundImage(context, isNight)
+            val baseColors = getBaseThemeColors(themeName, themeStyle, context, prefs, isNight, hasBorders, backgroundImage)
+            val allColorOverrides = readUserAllColors(prefs, themeName, null)
+            return if (isBuiltInTheme(themeName)) {
+                val userColors = readUserColors(prefs, themeName)
+                applyPresetOverrides(baseColors, userColors, allColorOverrides, backgroundImage != null)
+            } else {
+                if (allColorOverrides.isEmpty()) baseColors
+                else OverlayColors(baseColors, allColorOverrides, isUserDefinedTheme = true, hasBackgroundImage = backgroundImage != null)
+            }
+        }
+
+        fun applyPresetOverrides(
+            baseColors: Colors,
+            userColors: List<ColorSetting>,
+            allColorOverrides: Map<ColorType, Int> = emptyMap(),
+            hasBackgroundImage: Boolean = false,
+        ): Colors {
+            val explicitMainColors = buildMap {
+                for (setting in userColors) {
+                    if (setting.auto == false && setting.color != null) {
+                        put(setting.name, setting.color)
+                    }
+                }
+            }
+            if (explicitMainColors.isEmpty() && allColorOverrides.isEmpty()) return baseColors
+            val merged = ThemeColorResolver.mergeMainAndAllColorOverrides(
+                explicitMainColors = explicitMainColors,
+                allColorOverrides = allColorOverrides,
+                adjustBackground = { bg -> if (isDarkColor(bg)) brighten(bg) else darken(bg) },
+            )
+            if (merged.isEmpty()) return baseColors
+            return OverlayColors(
+                base = baseColors,
+                overrides = merged,
+                isUserDefinedTheme = baseColors.isUserDefinedTheme,
+                hasBackgroundImage = hasBackgroundImage,
+            )
+        }
+
+        fun getBaseThemeColors(
+            themeName: String,
+            themeStyle: String,
+            context: Context,
+            prefs: SharedPreferences,
+            isNight: Boolean,
+            hasBorders: Boolean = prefs.getBoolean(Settings.PREF_THEME_KEY_BORDERS, Defaults.PREF_THEME_KEY_BORDERS),
+            backgroundImage: Drawable? = null,
+        ): Colors {
             return when (themeName) {
                 THEME_DYNAMIC, THEME_DYNAMIC_LIGHT, THEME_DYNAMIC_DARK -> {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) DynamicColors(
@@ -166,7 +250,7 @@ private constructor(val themeId: Int, @JvmField val mStyleId: Int) {
                         backgroundImage,
                         isNight,
                     )
-                    else getThemeColors(THEME_LIGHT, themeStyle, context, prefs, isNight)
+                    else getBaseThemeColors(THEME_LIGHT, themeStyle, context, prefs, isNight, hasBorders, backgroundImage)
                 }
                 THEME_LIGHT -> DefaultColors(
                     themeStyle,
@@ -340,12 +424,7 @@ private constructor(val themeId: Int, @JvmField val mStyleId: Int) {
                 )
                 else -> { // user-defined theme
                     val colorSettings = readUserColors(prefs, themeName)
-                    val colors = readUserColorTheme(themeStyle, hasBorders, colorSettings, context, isNight, backgroundImage)
-                    if (readUserMoreColors(prefs, themeName) == 2)
-                        AllColors(readUserAllColors(prefs, themeName, colors), themeStyle, hasBorders, backgroundImage)
-                    else {
-                        colors
-                    }
+                    readUserColorTheme(themeStyle, hasBorders, colorSettings, context, isNight, backgroundImage)
                 }
             }
         }
@@ -420,27 +499,52 @@ private constructor(val themeId: Int, @JvmField val mStyleId: Int) {
             return colorMap
         }
 
-        fun getUnusedThemeName(initialName: String, prefs: SharedPreferences): String {
-            val existingNames = getExistingThemeNames(prefs)
-            if (initialName !in existingNames) return initialName
-            var i = 1
-            while ("$initialName$i" in existingNames)
-                i++
-            return "$initialName$i"
+        fun clearUserColors(prefs: SharedPreferences, themeName: String) {
+            prefs.edit {
+                remove(Settings.PREF_USER_COLORS_PREFIX + themeName)
+                remove(Settings.PREF_USER_ALL_COLORS_PREFIX + themeName)
+                remove(Settings.PREF_USER_MORE_COLORS_PREFIX + themeName)
+            }
+            KeyboardSwitcher.getInstance().setThemeNeedsReload()
         }
 
-        private fun getExistingThemeNames(prefs: SharedPreferences) =
-            prefs.all.keys.mapNotNull {
-                when {
-                    it.startsWith(Settings.PREF_USER_COLORS_PREFIX) -> it.substringAfter(Settings.PREF_USER_COLORS_PREFIX)
-                    it.startsWith(Settings.PREF_USER_ALL_COLORS_PREFIX) -> it.substringAfter(Settings.PREF_USER_ALL_COLORS_PREFIX)
-                    it.startsWith(Settings.PREF_USER_MORE_COLORS_PREFIX) -> it.substringAfter(Settings.PREF_USER_MORE_COLORS_PREFIX)
-                    else -> null
-                }
-            }.toSortedSet()
+        fun getUserThemeNames(
+            prefs: SharedPreferences,
+            selectedTheme: String? = null,
+        ): MutableSet<String> = ThemeColorResolver.filterCustomThemeNames(
+            prefKeys = prefs.all?.keys.orEmpty(),
+            userColorsPrefix = Settings.PREF_USER_COLORS_PREFIX,
+            userAllColorsPrefix = Settings.PREF_USER_ALL_COLORS_PREFIX,
+            userMoreColorsPrefix = Settings.PREF_USER_MORE_COLORS_PREFIX,
+            builtInThemes = ALL_BUILTIN_THEMES,
+            selectedTheme = selectedTheme,
+        )
 
-        // returns false if not renamed due to invalid name or collision
-        fun renameUserColors(from: String, to: String, prefs: SharedPreferences): Boolean {
+        fun getUnusedThemeName(initialName: String, prefs: SharedPreferences): String {
+            val existingNames = getExistingThemeNames(prefs)
+            if (initialName.isNotBlank() && initialName !in existingNames) return initialName
+            val base = initialName.ifBlank { "theme" }
+            var i = 1
+            while ("$base$i" in existingNames)
+                i++
+            return "$base$i"
+        }
+
+        private fun getExistingThemeNames(prefs: SharedPreferences): Set<String> {
+            val names = ThemeColorResolver.filterCustomThemeNames(
+                prefKeys = prefs.all?.keys.orEmpty(),
+                userColorsPrefix = Settings.PREF_USER_COLORS_PREFIX,
+                userAllColorsPrefix = Settings.PREF_USER_ALL_COLORS_PREFIX,
+                userMoreColorsPrefix = Settings.PREF_USER_MORE_COLORS_PREFIX,
+                builtInThemes = emptySet(),
+            )
+            names.addAll(ALL_BUILTIN_THEMES)
+            return names
+        }
+
+        // returns false if not renamed due to invalid name, built-in preset, or collision
+        fun renameUserColors(from: String, to: String, prefs: SharedPreferences, context: Context? = null): Boolean {
+            if (isBuiltInTheme(from) || isBuiltInTheme(to)) return false
             if (to.isBlank()) return false // don't want that
             if (to == from) return true // nothing to do
             val existingNames = getExistingThemeNames(prefs)
@@ -461,6 +565,12 @@ private constructor(val themeId: Int, @JvmField val mStyleId: Int) {
                 }
                 if (prefs.getString(Settings.PREF_THEME_COLORS, Defaults.PREF_THEME_COLORS) == from)
                     putString(Settings.PREF_THEME_COLORS, to)
+            }
+            val ctx = context ?: Settings.getCurrentContext()
+            if (ctx != null) {
+                ThemeSettingsManager.renameTheme(ctx, from, to)
+            } else {
+                ThemeSettingsManager.renameThemePrefs(prefs, from, to)
             }
             return true
         }

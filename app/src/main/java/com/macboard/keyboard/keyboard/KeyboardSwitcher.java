@@ -176,6 +176,8 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
             Settings settings = Settings.getInstance();
             settings.loadSettings(displayContext, settings.getCurrent().mLocale,
                     settings.getCurrent().mInputAttributes);
+            com.macboard.keyboard.keyboard.internal.KeyboardIconsSet.Companion.getInstance()
+                    .loadIcons(displayContext);
             if (mKeyboardView != null)
                 mLatinIME.setInputView(onCreateInputView(displayContext, mIsHardwareAcceleratedDrawingEnabled));
         } else if (mCurrentInputView != null
@@ -2196,15 +2198,24 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
         if (mLatinIME == null || !mLatinIME.isInputViewShown())
             return; // will be reloaded right before showing IME
 
-        // Hide and show IME, showing will trigger the reload.
-        // Reloading while IME is shown is glitchy, and hiding / showing is so fast the
-        // user shouldn't notice.
-        mLatinIME.hideWindow();
-        try {
-            mLatinIME.showWindow(true);
-        } catch (IllegalStateException e) {
-            // in tests isInputViewShown returns true, but showWindow throws
-            // "IllegalStateException: Window token is not set yet."
+        final Runnable reload = () -> {
+            if (mLatinIME == null || !mLatinIME.isInputViewShown())
+                return;
+            // Hide and show IME, showing will trigger the reload.
+            // Reloading while IME is shown is glitchy, and hiding / showing is so fast the
+            // user shouldn't notice.
+            mLatinIME.hideWindow();
+            try {
+                mLatinIME.showWindow(true);
+            } catch (IllegalStateException e) {
+                // in tests isInputViewShown returns true, but showWindow throws
+                // "IllegalStateException: Window token is not set yet."
+            }
+        };
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            reload.run();
+        } else {
+            new android.os.Handler(android.os.Looper.getMainLooper()).post(reload);
         }
     }
 

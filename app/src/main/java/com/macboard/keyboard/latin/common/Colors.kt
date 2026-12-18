@@ -619,6 +619,88 @@ class AllColors(private val colorMap: EnumMap<ColorType, Int>, override val them
     private fun getColorFilter(color: ColorType) = colorFilters.getOrPut(color) { colorFilter(get(color)) }
 }
 
+/**
+ * Layers explicit per-token [overrides] on top of a [base] [Colors] implementation (such as
+ * [DynamicColors] or a preset [DefaultColors]), preserving all untouched tokens, state lists,
+ * background images, and [haveColorsChanged] behavior from [base].
+ */
+class OverlayColors(
+    private val base: Colors,
+    private val overrides: EnumMap<ColorType, Int>,
+    override val isUserDefinedTheme: Boolean = base.isUserDefinedTheme,
+    private val hasBackgroundImage: Boolean = false,
+) : Colors {
+    override val themeStyle: String get() = base.themeStyle
+    override val hasKeyBorders: Boolean get() = base.hasKeyBorders
+    override val accentShiftedIcon: Boolean get() = base.accentShiftedIcon
+
+    private val stateListMap = EnumMap<ColorType, ColorStateList>(ColorType::class.java)
+    private val colorFilters = EnumMap<ColorType, ColorFilter>(ColorType::class.java)
+
+    override fun haveColorsChanged(context: Context): Boolean = base.haveColorsChanged(context)
+
+    override fun get(color: ColorType): Int = overrides[color] ?: base.get(color)
+
+    override fun getPressed(color: ColorType): Int {
+        val overrideColor = overrides[color] ?: return base.getPressed(color)
+        return brightenOrDarken(overrideColor, true)
+    }
+
+    override fun setColor(drawable: Drawable, color: ColorType) {
+        val overrideColor = overrides[color]
+        if (overrideColor == null) {
+            base.setColor(drawable, color)
+            return
+        }
+        val colorStateList = stateListMap.getOrPut(color) {
+            if (!hasKeyBorders && (color == KEY_BACKGROUND || color == FUNCTIONAL_KEY_BACKGROUND || color == SPECIAL_KEY_BACKGROUND)) {
+                pressedStateList(overrideColor, Color.TRANSPARENT)
+            } else if (color == TOOL_BAR_KEY) {
+                activatedStateList(
+                    overrideColor,
+                    if (isBrightColor(overrideColor)) darken(darken(overrideColor))
+                    else brighten(brighten(overrideColor))
+                )
+            } else {
+                pressedStateList(brightenOrDarken(overrideColor, true), overrideColor)
+            }
+        }
+        DrawableCompat.setTintMode(drawable, PorterDuff.Mode.MULTIPLY)
+        DrawableCompat.setTintList(drawable, colorStateList)
+    }
+
+    override fun setColor(view: ImageView, color: ColorType) {
+        val overrideColor = overrides[color]
+        if (overrideColor == null) {
+            base.setColor(view, color)
+            return
+        }
+        if (color == TOOL_BAR_KEY) {
+            setColor(view.drawable, color)
+            return
+        }
+        view.colorFilter = colorFilters.getOrPut(color) { colorFilter(overrideColor) }
+    }
+
+    override fun setBackground(view: View, color: ColorType) {
+        if (color == MAIN_BACKGROUND && hasBackgroundImage) {
+            base.setBackground(view, color)
+            return
+        }
+        if (color !in overrides) {
+            base.setBackground(view, color)
+            return
+        }
+        if (view.background == null) {
+            view.setBackgroundColor(Color.WHITE)
+        }
+        when (color) {
+            ONE_HANDED_MODE_BUTTON -> setBackground(view, MAIN_BACKGROUND)
+            else -> setColor(view.background, color)
+        }
+    }
+}
+
 object KeyBackgroundUtils {
     @JvmStatic
     @JvmOverloads
