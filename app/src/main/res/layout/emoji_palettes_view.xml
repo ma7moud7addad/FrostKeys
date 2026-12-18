@@ -104,19 +104,30 @@
             android:layout_height="wrap_content" />
     </HorizontalScrollView>
 
-    <androidx.recyclerview.widget.RecyclerView
-        android:id="@+id/emoji_pager"
+    <FrameLayout
+        android:id="@+id/emoji_content_container"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="1" />
+        android:layout_weight="1"
+        android:clipChildren="true"
+        android:clipToPadding="true">
+
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/emoji_pager"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:clipToPadding="false" />
+
+        <com.macboard.keyboard.keyboard.MainKeyboardView
+            android:id="@+id/bottom_row_keyboard"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom" />
+    </FrameLayout>
     <com.macboard.keyboard.keyboard.emoji.EmojiCategoryPageIndicatorView
         android:id="@+id/emoji_category_page_id_view"
         android:layout_width="match_parent"
         android:layout_height="2dip" />
-    <com.macboard.keyboard.keyboard.MainKeyboardView
-        android:id="@+id/bottom_row_keyboard"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content" />
 
     <View
         android:id="@+id/emoji_search_keyboard_placeholder"

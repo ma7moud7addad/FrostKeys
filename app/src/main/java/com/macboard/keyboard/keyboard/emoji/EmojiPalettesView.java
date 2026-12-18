@@ -111,8 +111,14 @@ public final class EmojiPalettesView extends LinearLayout
     private KeyboardActionListener mKeyboardActionListener = KeyboardActionListener.EMPTY_LISTENER;
     private KeyboardActionListener mMainKeyboardActionListener = KeyboardActionListener.EMPTY_LISTENER;
     private final EmojiCategory mEmojiCategory;
+    private static final float BOTTOM_BAR_SCROLL_THRESHOLD_DP = 14f;
+    private static final long BOTTOM_BAR_ANIM_DURATION_MS = 190L;
+
+    private View mContentContainer;
     private RecyclerView mPager;
     private MainKeyboardView mBottomRowKeyboard;
+    private EmojiBottomBarScrollTracker mBottomBarScrollTracker;
+    private boolean mBottomBarHiding = false;
     private View mSearchBarContainer;
     private ImageButton mSearchBackButton;
     private EditText mSearchEditText;
@@ -208,7 +214,7 @@ public final class EmojiPalettesView extends LinearLayout
 
     @Override
     public View getExpandableExcludedView() {
-        return mBottomRowKeyboard;
+        return mBottomBarHiding ? null : mBottomRowKeyboard;
     }
 
     @Override
@@ -272,17 +278,37 @@ public final class EmojiPalettesView extends LinearLayout
             }
         }
 
+        mContentContainer = findViewById(R.id.emoji_content_container);
         mPager = findViewById(R.id.emoji_pager);
         mPager.setHasFixedSize(true);
         mPager.setItemAnimator(null);
+        mPager.setClipToPadding(false);
         final LinearLayoutManager layoutManager = new LinearLayoutManager(getContext(), LinearLayoutManager.VERTICAL, false);
         mPager.setLayoutManager(layoutManager);
         final EmojiPalettesAdapter adapter = new EmojiPalettesAdapter(mEmojiCategory, this);
         mPager.setAdapter(adapter);
 
+        final float thresholdPx = BOTTOM_BAR_SCROLL_THRESHOLD_DP * getResources().getDisplayMetrics().density;
+        mBottomBarScrollTracker = new EmojiBottomBarScrollTracker(thresholdPx);
+
         mPager.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override
+            public void onScrollStateChanged(@NonNull RecyclerView recyclerView, int newState) {
+                if (!mSearchMode && mBottomBarScrollTracker != null) {
+                    applyBottomBarScrollAction(mBottomBarScrollTracker.onScrollStateChanged(
+                            newState == RecyclerView.SCROLL_STATE_DRAGGING,
+                            newState == RecyclerView.SCROLL_STATE_SETTLING,
+                            newState == RecyclerView.SCROLL_STATE_IDLE,
+                            recyclerView.canScrollVertically(-1)));
+                }
+            }
+
+            @Override
             public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
+                if (!mSearchMode && mBottomBarScrollTracker != null) {
+                    applyBottomBarScrollAction(mBottomBarScrollTracker.onScrolled(
+                            dy, recyclerView.canScrollVertically(-1)));
+                }
                 if (recyclerView.getScrollState() == RecyclerView.SCROLL_STATE_IDLE) {
                     return;
                 }
@@ -296,14 +322,126 @@ public final class EmojiPalettesView extends LinearLayout
             }
         });
 
-        mEmojiLayoutParams.setEmojiListProperties(mPager);
+        mEmojiLayoutParams.setEmojiListProperties(mContentContainer != null ? mContentContainer : mPager);
+        updatePagerBottomPadding(mEmojiLayoutParams.getBottomRowKeyboardHeight());
         mEmojiCategoryPageIndicatorView = findViewById(R.id.emoji_category_page_id_view);
         mEmojiCategoryPageIndicatorView.setVisibility(View.GONE);
         mEmojiLayoutParams.setCategoryPageIdViewProperties(mEmojiCategoryPageIndicatorView);
         mBottomRowKeyboard = findViewById(R.id.bottom_row_keyboard);
+        if (mBottomRowKeyboard != null) {
+            if (mBottomRowKeyboard.getBackground() == null) {
+                mColors.setBackground(mBottomRowKeyboard, ColorType.MAIN_BACKGROUND);
+            }
+            mBottomRowKeyboard.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+                final int height = bottom - top;
+                if (height > 0) {
+                    updatePagerBottomPadding(height);
+                }
+            });
+        }
         setupInlineSearchViews();
         setCurrentCategoryId(mEmojiCategory.getCurrentCategoryId(), true);
         initialized = true;
+    }
+
+    private void updatePagerBottomPadding(final int bottomPaddingPx) {
+        if (mPager != null && mPager.getPaddingBottom() != bottomPaddingPx) {
+            mPager.setPadding(
+                    mPager.getPaddingLeft(),
+                    mPager.getPaddingTop(),
+                    mPager.getPaddingRight(),
+                    bottomPaddingPx);
+        }
+    }
+
+    private void applyBottomBarScrollAction(final EmojiBottomBarScrollTracker.Action action) {
+        if (action == EmojiBottomBarScrollTracker.Action.HIDE) {
+            setBottomRowVisible(false, true);
+        } else if (action == EmojiBottomBarScrollTracker.Action.SHOW) {
+            setBottomRowVisible(true, true);
+        }
+    }
+
+    private void setBottomRowVisible(final boolean visible, final boolean animate) {
+        if (mBottomRowKeyboard == null || mSearchMode) {
+            return;
+        }
+        mBottomRowKeyboard.animate().cancel();
+        if (visible) {
+            mBottomBarHiding = false;
+            mBottomRowKeyboard.setEnabled(true);
+            if (mBottomRowKeyboard.getVisibility() != View.VISIBLE) {
+                mBottomRowKeyboard.setVisibility(View.VISIBLE);
+            }
+            if (animate && mBottomRowKeyboard.getHeight() > 0) {
+                mBottomRowKeyboard.animate()
+                        .translationY(0f)
+                        .setDuration(BOTTOM_BAR_ANIM_DURATION_MS)
+                        .setInterpolator(new android.view.animation.PathInterpolator(0.4f, 0f, 0.2f, 1f))
+                        .start();
+            } else {
+                mBottomRowKeyboard.setTranslationY(0f);
+            }
+        } else {
+            final int height = mBottomRowKeyboard.getHeight() > 0
+                    ? mBottomRowKeyboard.getHeight()
+                    : mEmojiLayoutParams.getBottomRowKeyboardHeight();
+            if (height <= 0) {
+                return;
+            }
+            mBottomBarHiding = true;
+            mBottomRowKeyboard.setEnabled(false);
+            if (animate) {
+                mBottomRowKeyboard.animate()
+                        .translationY(height)
+                        .setDuration(BOTTOM_BAR_ANIM_DURATION_MS)
+                        .setInterpolator(new android.view.animation.PathInterpolator(0.4f, 0f, 0.2f, 1f))
+                        .withEndAction(() -> {
+                            if (mBottomBarHiding && mBottomRowKeyboard != null && !mSearchMode) {
+                                mBottomRowKeyboard.setVisibility(View.INVISIBLE);
+                            }
+                        })
+                        .start();
+            } else {
+                mBottomRowKeyboard.setTranslationY(height);
+                mBottomRowKeyboard.setVisibility(View.INVISIBLE);
+            }
+        }
+    }
+
+    private void resetBottomRowVisibility() {
+        if (mBottomBarScrollTracker != null) {
+            mBottomBarScrollTracker.reset();
+        }
+        mBottomBarHiding = false;
+        if (mBottomRowKeyboard != null) {
+            mBottomRowKeyboard.animate().cancel();
+            mBottomRowKeyboard.setTranslationY(0f);
+            mBottomRowKeyboard.setAlpha(1f);
+            mBottomRowKeyboard.setEnabled(true);
+            if (!mSearchMode) {
+                mBottomRowKeyboard.setVisibility(View.VISIBLE);
+            }
+        }
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(final MotionEvent ev) {
+        if (ev.getActionMasked() == MotionEvent.ACTION_DOWN
+                && mBottomBarHiding
+                && mBottomRowKeyboard != null
+                && mBottomRowKeyboard.getVisibility() == View.VISIBLE) {
+            mBottomRowKeyboard.setVisibility(View.INVISIBLE);
+        }
+        return super.dispatchTouchEvent(ev);
+    }
+
+    @Override
+    protected void onWindowVisibilityChanged(final int visibility) {
+        super.onWindowVisibilityChanged(visibility);
+        if (visibility != View.VISIBLE) {
+            resetBottomRowVisibility();
+        }
     }
 
     private void setupInlineSearchViews() {
@@ -543,6 +681,9 @@ public final class EmojiPalettesView extends LinearLayout
         setSearchText("", 0);
 
         // Reset scroll position to the top every time the emoji panel is opened
+        if (mBottomBarScrollTracker != null) {
+            mBottomBarScrollTracker.onProgrammaticScrollStarted();
+        }
         if (mPager != null) {
             mPager.scrollToPosition(0);
         }
@@ -550,6 +691,7 @@ public final class EmojiPalettesView extends LinearLayout
         setCurrentCategoryId(EmojiCategory.ID_RECENTS, true);
 
         setupBottomRowKeyboard(editorInfo, keyboardActionListener);
+        resetBottomRowVisibility();
         final KeyDrawParams params = new KeyDrawParams();
         params.updateParams(mEmojiLayoutParams.getBottomRowKeyboardHeight(), keyVisualAttr);
         setupSidePadding();
@@ -581,6 +723,10 @@ public final class EmojiPalettesView extends LinearLayout
         mSearchMode = true;
         mCurrentSearchKeyboardElementId = KeyboardId.ELEMENT_ALPHABET;
 
+        resetBottomRowVisibility();
+        if (mContentContainer != null) {
+            mContentContainer.setVisibility(View.GONE);
+        }
         mPager.setVisibility(View.GONE);
         mEmojiCategoryPageIndicatorView.setVisibility(View.GONE);
         if (mBottomRowKeyboard != null) {
@@ -636,6 +782,9 @@ public final class EmojiPalettesView extends LinearLayout
         if (mSearchResultsView != null) {
             mSearchResultsView.setVisibility(View.GONE);
         }
+        if (mContentContainer != null) {
+            mContentContainer.setVisibility(View.VISIBLE);
+        }
         if (mPager != null) {
             mPager.setAlpha(0f);
             mPager.setVisibility(View.VISIBLE);
@@ -644,6 +793,7 @@ public final class EmojiPalettesView extends LinearLayout
         if (mEmojiCategoryPageIndicatorView != null) {
             mEmojiCategoryPageIndicatorView.setVisibility(View.GONE);
         }
+        resetBottomRowVisibility();
         if (mBottomRowKeyboard != null) {
             mBottomRowKeyboard.setAlpha(0f);
             mBottomRowKeyboard.setVisibility(View.VISIBLE);
@@ -1616,6 +1766,7 @@ public final class EmojiPalettesView extends LinearLayout
         if (mSearchMode) {
             exitSearchMode(false, false);
         }
+        resetBottomRowVisibility();
         getRecentsKeyboard().flushPendingRecentKeys();
     }
 
@@ -1646,6 +1797,14 @@ public final class EmojiPalettesView extends LinearLayout
             mEmojiCategory.setCurrentCategoryId(categoryId);
 
             if (!fromScroll && mPager.getAdapter() instanceof EmojiPalettesAdapter) {
+                if (mBottomBarScrollTracker != null) {
+                    final boolean wasHidden = mBottomBarScrollTracker.isHidden();
+                    mBottomBarScrollTracker.reset();
+                    mBottomBarScrollTracker.onProgrammaticScrollStarted();
+                    if (wasHidden) {
+                        setBottomRowVisible(true, true);
+                    }
+                }
                 final int headerPos = ((EmojiPalettesAdapter) mPager.getAdapter()).getHeaderPositionOfCategory(categoryId);
                 if (headerPos != -1 && mPager.getLayoutManager() instanceof LinearLayoutManager) {
                     ((LinearLayoutManager) mPager.getLayoutManager()).scrollToPositionWithOffset(headerPos, 0);
