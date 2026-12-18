@@ -92,28 +92,7 @@ class AccessPointMenuView @JvmOverloads constructor(
                 tile.setBackgroundResource(android.R.color.transparent)
                 val iconView = tile.findViewById<ImageButton>(R.id.menu_tile_icon)
                 val colors = Settings.getValues().mColors
-                if (colors.themeStyle == com.macboard.keyboard.keyboard.KeyboardTheme.STYLE_ROUNDED || colors.themeStyle == com.macboard.keyboard.keyboard.KeyboardTheme.STYLE_ROUNDED) {
-                    val drawable = android.graphics.drawable.GradientDrawable()
-                    if (colors.themeStyle == com.macboard.keyboard.keyboard.KeyboardTheme.STYLE_ROUNDED) {
-                        drawable.shape = android.graphics.drawable.GradientDrawable.OVAL
-                        val lp = iconView.layoutParams
-                        lp.width = lp.height
-                        iconView.layoutParams = lp
-                    } else {
-                        drawable.shape = android.graphics.drawable.GradientDrawable.RECTANGLE
-                        drawable.cornerRadius = 1000f
-                        val lp = iconView.layoutParams
-                        lp.width = android.view.ViewGroup.LayoutParams.MATCH_PARENT
-                        iconView.layoutParams = lp
-                    }
-                    drawable.setColor(android.graphics.Color.WHITE)
-                    colors.setColor(drawable, ColorType.KEY_BACKGROUND)
-                    iconView.background = drawable
-                } else {
-                    val keyboardViewAttr = context.obtainStyledAttributes(null, R.styleable.KeyboardView, R.attr.keyboardViewStyle, R.style.KeyboardView)
-                    iconView.background = colors.selectAndColorDrawable(keyboardViewAttr, ColorType.KEY_BACKGROUND)
-                    keyboardViewAttr.recycle()
-                }
+                val iconTint = styleTileButton(iconView, key, colors)
                 val labelView = tile.findViewById<TextView>(R.id.menu_tile_label)
 
                 var drawable: android.graphics.drawable.Drawable? = null
@@ -126,8 +105,8 @@ class AccessPointMenuView @JvmOverloads constructor(
                     drawable = androidx.core.content.ContextCompat.getDrawable(context, R.drawable.ic_settings_default)
                 }
 
-                val keyboardTextColor = Settings.getValues().mColors.get(com.macboard.keyboard.latin.common.ColorType.KEY_TEXT)
-                applyKeyTextIcon(iconView, drawable, keyboardTextColor)
+                val keyboardTextColor = colors.get(ColorType.KEY_TEXT)
+                applyKeyTextIcon(iconView, drawable, iconTint)
 
                 labelView.text = key.name.lowercase().getStringResourceOrName("", context)
                 labelView.setTextColor(keyboardTextColor)
@@ -336,8 +315,10 @@ class AccessPointMenuView @JvmOverloads constructor(
         tile.isFocusable = false
         val iconView = tile.findViewById<ImageButton>(R.id.menu_tile_icon)
         val labelView = tile.findViewById<TextView>(R.id.menu_tile_label)
-        val keyboardTextColor = Settings.getValues().mColors.get(com.macboard.keyboard.latin.common.ColorType.KEY_TEXT)
-        applyKeyTextIcon(iconView, KeyboardIconsSet.instance.getNewDrawable(key.name, context), keyboardTextColor)
+        val colors = Settings.getValues().mColors
+        val iconTint = styleTileButton(iconView, key, colors)
+        val keyboardTextColor = colors.get(ColorType.KEY_TEXT)
+        applyKeyTextIcon(iconView, KeyboardIconsSet.instance.getNewDrawable(key.name, context), iconTint)
         labelView.text = key.name.lowercase().getStringResourceOrName("", context)
         labelView.setTextColor(keyboardTextColor)
         KeyboardTypeface.applyToTextView(labelView)
@@ -373,45 +354,89 @@ class AccessPointMenuView @JvmOverloads constructor(
     }
 
     fun updateThemeColors(colors: com.macboard.keyboard.latin.common.Colors) {
-        val keyboardViewAttr = context.obtainStyledAttributes(null, R.styleable.KeyboardView, R.attr.keyboardViewStyle, R.style.KeyboardView)
+        val labelColor = colors.get(ColorType.KEY_TEXT)
         for (i in 0 until grid.childCount) {
             val tile = grid.getChildAt(i)
+            val key = tile.tag as? ToolbarKey
             val iconView = tile.findViewById<ImageButton>(R.id.menu_tile_icon)
-            if (colors.themeStyle == com.macboard.keyboard.keyboard.KeyboardTheme.STYLE_ROUNDED || colors.themeStyle == com.macboard.keyboard.keyboard.KeyboardTheme.STYLE_ROUNDED) {
-                val drawable = android.graphics.drawable.GradientDrawable()
-                if (colors.themeStyle == com.macboard.keyboard.keyboard.KeyboardTheme.STYLE_ROUNDED) {
-                    drawable.shape = android.graphics.drawable.GradientDrawable.OVAL
-                    val lp = iconView.layoutParams
-                    lp.width = lp.height
-                    iconView.layoutParams = lp
-                } else {
-                    drawable.shape = android.graphics.drawable.GradientDrawable.RECTANGLE
-                    drawable.cornerRadius = 1000f
-                    val lp = iconView.layoutParams
-                    lp.width = android.view.ViewGroup.LayoutParams.MATCH_PARENT
-                    iconView.layoutParams = lp
-            }
-            drawable.setColor(android.graphics.Color.WHITE)
-            colors.setColor(drawable, ColorType.KEY_BACKGROUND)
-            iconView.background = drawable
-        } else {
-                val lp = iconView.layoutParams
-                lp.width = android.view.ViewGroup.LayoutParams.MATCH_PARENT
-                iconView.layoutParams = lp
-                iconView.background = colors.selectAndColorDrawable(keyboardViewAttr, ColorType.KEY_BACKGROUND)
-            }
+            val iconTint = styleTileButton(iconView, key, colors)
 
             val labelView = tile.findViewById<TextView>(R.id.menu_tile_label)
-            val keyboardTextColor = colors.get(com.macboard.keyboard.latin.common.ColorType.KEY_TEXT)
-            labelView.setTextColor(keyboardTextColor)
+            labelView.setTextColor(labelColor)
             KeyboardTypeface.applyToTextView(labelView)
 
             val drawable = iconView.drawable
             if (drawable != null) {
-                applyKeyTextIcon(iconView, drawable, keyboardTextColor)
+                applyKeyTextIcon(iconView, drawable, iconTint)
             }
         }
-        keyboardViewAttr.recycle()
+    }
+
+    private fun isKeyToggled(key: ToolbarKey?): Boolean = when (key) {
+        ToolbarKey.INCOGNITO -> context.prefs().getBoolean(
+            Settings.PREF_ALWAYS_INCOGNITO_MODE,
+            com.macboard.keyboard.latin.settings.Defaults.PREF_ALWAYS_INCOGNITO_MODE
+        )
+        ToolbarKey.ONE_HANDED -> Settings.getValues().mOneHandedModeEnabled
+        ToolbarKey.SPLIT -> Settings.getValues().mIsSplitKeyboardEnabled
+        ToolbarKey.AUTOCORRECT -> Settings.getValues().mAutoCorrectionEnabledPerUserSettings
+        else -> false
+    }
+
+    private fun styleTileButton(
+        iconView: ImageButton,
+        key: ToolbarKey?,
+        colors: com.macboard.keyboard.latin.common.Colors,
+    ): Int {
+        val density = resources.displayMetrics.density
+        val cornerRadius = 9f * density
+        val lp = iconView.layoutParams
+        lp.width = android.view.ViewGroup.LayoutParams.MATCH_PARENT
+        lp.height = (50f * density).toInt()
+        iconView.layoutParams = lp
+
+        val toggled = isKeyToggled(key)
+        val rawFill = if (toggled) {
+            colors.get(ColorType.TOOL_BAR_KEY_ENABLED_BACKGROUND)
+        } else {
+            val keyBg = colors.get(ColorType.KEY_BACKGROUND)
+            if (keyBg == colors.get(ColorType.MAIN_BACKGROUND)) {
+                colors.get(ColorType.FUNCTIONAL_KEY_BACKGROUND)
+            } else {
+                keyBg
+            }
+        }
+        val fillColor = rawFill or 0xFF000000.toInt()
+        val iconTint = if (toggled) {
+            if (com.macboard.keyboard.latin.utils.isBrightColor(fillColor)) {
+                android.graphics.Color.BLACK
+            } else {
+                android.graphics.Color.WHITE
+            }
+        } else {
+            colors.get(ColorType.KEY_ICON)
+        }
+
+        val content = android.graphics.drawable.GradientDrawable().apply {
+            shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+            this.cornerRadius = cornerRadius
+            setColor(fillColor)
+        }
+        val mask = android.graphics.drawable.GradientDrawable().apply {
+            shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+            this.cornerRadius = cornerRadius
+            setColor(android.graphics.Color.BLACK)
+        }
+        val rippleColor = ColorStateList.valueOf(
+            androidx.core.graphics.ColorUtils.setAlphaComponent(iconTint, 0x2E)
+        )
+        iconView.background = android.graphics.drawable.RippleDrawable(rippleColor, content, mask)
+        iconView.outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
+        iconView.clipToOutline = true
+        iconView.elevation = (if (colors.hasKeyBorders) 2f else 1f) * density
+        iconView.isActivated = toggled
+        iconView.isDuplicateParentStateEnabled = true
+        return iconTint
     }
 
     private fun applyKeyTextIcon(iconView: ImageButton, icon: Drawable?, keyboardTextColor: Int) {

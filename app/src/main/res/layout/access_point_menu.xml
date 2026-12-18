@@ -15,11 +15,13 @@
     <ScrollView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:clipChildren="false"
+        android:clipToPadding="false"
         android:overScrollMode="never"
         android:orientation="horizontal"
         android:gravity="center_vertical"
         android:layout_marginTop="0dp"
-        android:paddingTop="0dp"
+        android:paddingTop="4dp"
         android:layout_marginBottom="4dp">
 
 
@@ -29,6 +31,8 @@
             android:layout_height="wrap_content"
             android:clipChildren="false"
             android:clipToPadding="false"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
             android:columnCount="4">
         </GridLayout>
     </ScrollView>
