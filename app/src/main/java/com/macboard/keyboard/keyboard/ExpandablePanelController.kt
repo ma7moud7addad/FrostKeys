@@ -44,11 +44,14 @@ class ExpandablePanelController(
     private val scrimView: View,
     private val frameView: RoundedKeyboardFrameView,
     private val onTouchRegionInvalidated: () -> Unit,
+    private val isSwipeDownToHideEnabled: () -> Boolean = { false },
+    private val onSwipeDownToHide: () -> Unit = {},
 ) {
     companion object {
         const val MAX_SCRIM_ALPHA = 0.45f
         const val EXPANDED_HEIGHT_SCREEN_RATIO = 0.82f
         const val SETTLE_DRAG_THRESHOLD = 0.32f
+        const val SWIPE_DOWN_TO_HIDE_THRESHOLD_DP = 50f
         private const val MIN_TOP_VISIBLE_APP_STRIP_DP = 24f
         private const val MIN_EXPANDABLE_DELTA_DP = 48f
         private const val FLING_VELOCITY_MULTIPLIER = 3.5f
@@ -81,6 +84,23 @@ class ExpandablePanelController(
             inputViewHeightPx: Int,
             displayHeightPx: Int,
         ): Int = max(inputViewHeightPx, displayHeightPx)
+
+        internal fun shouldTriggerSwipeDownToHide(
+            settingEnabled: Boolean,
+            startedInHeader: Boolean,
+            startedCollapsed: Boolean,
+            didEnterExpansionDuringGesture: Boolean,
+            didTriggerHideDuringGesture: Boolean,
+            totalDx: Float,
+            totalDy: Float,
+            thresholdPx: Float,
+        ): Boolean = settingEnabled &&
+            startedInHeader &&
+            startedCollapsed &&
+            !didEnterExpansionDuringGesture &&
+            !didTriggerHideDuringGesture &&
+            totalDy > thresholdPx &&
+            abs(totalDy) > abs(totalDx)
 
         internal fun shouldInterceptVerticalDrag(
             startedInHeader: Boolean,
@@ -127,6 +147,8 @@ class ExpandablePanelController(
         400f * inputView.resources.displayMetrics.density
     )
     private val maxFlingVelocity = viewConfig.scaledMaximumFlingVelocity.toFloat()
+    private val swipeDownToHideThresholdPx =
+        SWIPE_DOWN_TO_HIDE_THRESHOLD_DP * inputView.resources.displayMetrics.density
 
     private val tmpLocation = IntArray(2)
 
@@ -145,6 +167,9 @@ class ExpandablePanelController(
     private var startedInScrollable = false
     private var startedInExcluded = false
     private var startedInEmptyBody = false
+    private var startedCollapsed = false
+    private var didEnterExpansionDuringGesture = false
+    private var didTriggerHideDuringGesture = false
     private var hasExceededSlop = false
     private var gestureLockedToChild = false
     private var activePointerId = MotionEvent.INVALID_POINTER_ID
@@ -254,8 +279,10 @@ class ExpandablePanelController(
         val action = ev.actionMasked
         when (action) {
             MotionEvent.ACTION_DOWN -> {
+                val wasCollapsed = currentExtraHeightPx <= 0.5f && !isAnimating
                 cancelAnimation()
                 resetGestureState()
+                startedCollapsed = wasCollapsed
                 activePointerId = ev.getPointerId(0)
                 downRawX = ev.rawX
                 downRawY = ev.rawY
@@ -282,11 +309,12 @@ class ExpandablePanelController(
             }
 
             MotionEvent.ACTION_POINTER_DOWN -> {
-                if (isDragging) return true
+                if (didTriggerHideDuringGesture || isDragging) return true
                 return dispatchToSuper(ev)
             }
 
             MotionEvent.ACTION_POINTER_UP -> {
+                if (didTriggerHideDuringGesture) return true
                 if (isDragging) {
                     val pointerIndex = ev.actionIndex
                     if (ev.getPointerId(pointerIndex) == activePointerId) {
@@ -302,6 +330,7 @@ class ExpandablePanelController(
             }
 
             MotionEvent.ACTION_MOVE -> {
+                if (didTriggerHideDuringGesture) return true
                 val pointerIndex = ev.findPointerIndex(activePointerId)
                 if (pointerIndex < 0) {
                     return if (isDragging) true else dispatchToSuper(ev)
@@ -322,6 +351,26 @@ class ExpandablePanelController(
                     return dispatchToSuper(ev)
                 }
 
+                val totalDx = pointerRawX - downRawX
+                val totalDy = pointerRawY - downRawY
+                if (shouldTriggerSwipeDownToHide(
+                        settingEnabled = isSwipeDownToHideEnabled(),
+                        startedInHeader = startedInHeader,
+                        startedCollapsed = startedCollapsed,
+                        didEnterExpansionDuringGesture = didEnterExpansionDuringGesture,
+                        didTriggerHideDuringGesture = didTriggerHideDuringGesture,
+                        totalDx = totalDx,
+                        totalDy = totalDy,
+                        thresholdPx = swipeDownToHideThresholdPx,
+                    )
+                ) {
+                    dispatchCancelToChildren(ev, dispatchToSuper)
+                    resetToCollapsedImmediate()
+                    didTriggerHideDuringGesture = true
+                    onSwipeDownToHide()
+                    return true
+                }
+
                 if (maxExpandDeltaPx <= 0) {
                     refreshMaxExpandDeltaIfCollapsed()
                     if (maxExpandDeltaPx <= 0) {
@@ -330,8 +379,6 @@ class ExpandablePanelController(
                     }
                 }
 
-                val totalDx = pointerRawX - downRawX
-                val totalDy = pointerRawY - downRawY
                 val stepDy = pointerRawY - lastRawY
                 val fraction = getExpansionFraction()
 
@@ -373,6 +420,11 @@ class ExpandablePanelController(
             }
 
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (didTriggerHideDuringGesture) {
+                    resetGestureState()
+                    clearVelocityTracker()
+                    return true
+                }
                 val velocityY = if (action == MotionEvent.ACTION_UP) computeScreenVelocityY() else 0f
                 val wasDragging = isDragging
                 isDragging = false
@@ -417,6 +469,9 @@ class ExpandablePanelController(
         dispatchToSuper: (MotionEvent) -> Boolean,
     ): Boolean {
         isDragging = true
+        if (currentExtraHeightPx > 0.5f || initialExtraDelta > 0f) {
+            didEnterExpansionDuringGesture = true
+        }
         lastRawY = pointerRawY
         dispatchCancelToChildren(ev, dispatchToSuper)
         applyExpansion(currentExtraHeightPx + initialExtraDelta)
@@ -510,6 +565,9 @@ class ExpandablePanelController(
         val panel = activePanel ?: return
         val maxDelta = max(0, maxExpandDeltaPx).toFloat()
         val clamped = rawExtraHeightPx.coerceIn(0f, maxDelta)
+        if (clamped > 0.5f) {
+            didEnterExpansionDuringGesture = true
+        }
         currentExtraHeightPx = clamped
 
         val roundedExtra = clamped.roundToInt()
@@ -639,6 +697,9 @@ class ExpandablePanelController(
         startedInScrollable = false
         startedInExcluded = false
         startedInEmptyBody = false
+        startedCollapsed = false
+        didEnterExpansionDuringGesture = false
+        didTriggerHideDuringGesture = false
         hasExceededSlop = false
         gestureLockedToChild = false
         activePointerId = MotionEvent.INVALID_POINTER_ID

@@ -1932,6 +1932,13 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
                             mCurrentInputView.requestLayout();
                         }
                         return kotlin.Unit.INSTANCE;
+                    },
+                    () -> Settings.getValues().mToolbarSwipeDownToHide,
+                    () -> {
+                        if (mLatinIME != null) {
+                            mLatinIME.onSwipeDownOnToolbar();
+                        }
+                        return kotlin.Unit.INSTANCE;
                     }
             );
             roundedFrame.setExpandablePanelController(mExpandablePanelController);

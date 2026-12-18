@@ -239,4 +239,124 @@ class ExpandablePanelControllerTest {
             )
         )
     }
+
+    @Test
+    fun swipeDownToHideTriggersOnlyFromCollapsedHeaderWhenEnabled() {
+        val threshold = 150f
+
+        // 1. Collapsed + header swipe down + setting ON -> triggers hide keyboard.
+        assertEquals(
+            true,
+            ExpandablePanelController.shouldTriggerSwipeDownToHide(
+                settingEnabled = true,
+                startedInHeader = true,
+                startedCollapsed = true,
+                didEnterExpansionDuringGesture = false,
+                didTriggerHideDuringGesture = false,
+                totalDx = 12f,
+                totalDy = 151f,
+                thresholdPx = threshold,
+            )
+        )
+        // Below threshold, mostly horizontal, or already triggered -> does NOT hide.
+        assertEquals(
+            false,
+            ExpandablePanelController.shouldTriggerSwipeDownToHide(
+                settingEnabled = true,
+                startedInHeader = true,
+                startedCollapsed = true,
+                didEnterExpansionDuringGesture = false,
+                didTriggerHideDuringGesture = false,
+                totalDx = 0f,
+                totalDy = 150f,
+                thresholdPx = threshold,
+            )
+        )
+        assertEquals(
+            false,
+            ExpandablePanelController.shouldTriggerSwipeDownToHide(
+                settingEnabled = true,
+                startedInHeader = true,
+                startedCollapsed = true,
+                didEnterExpansionDuringGesture = false,
+                didTriggerHideDuringGesture = false,
+                totalDx = 200f,
+                totalDy = 160f,
+                thresholdPx = threshold,
+            )
+        )
+        assertEquals(
+            false,
+            ExpandablePanelController.shouldTriggerSwipeDownToHide(
+                settingEnabled = true,
+                startedInHeader = true,
+                startedCollapsed = true,
+                didEnterExpansionDuringGesture = false,
+                didTriggerHideDuringGesture = true,
+                totalDx = 0f,
+                totalDy = 200f,
+                thresholdPx = threshold,
+            )
+        )
+
+        // 2. Collapsed + header swipe down + setting OFF -> does NOT hide keyboard.
+        assertEquals(
+            false,
+            ExpandablePanelController.shouldTriggerSwipeDownToHide(
+                settingEnabled = false,
+                startedInHeader = true,
+                startedCollapsed = true,
+                didEnterExpansionDuringGesture = false,
+                didTriggerHideDuringGesture = false,
+                totalDx = 0f,
+                totalDy = 200f,
+                thresholdPx = threshold,
+            )
+        )
+
+        // 3. Expanded + header swipe down -> collapses ONLY, does NOT hide keyboard.
+        assertEquals(
+            false,
+            ExpandablePanelController.shouldTriggerSwipeDownToHide(
+                settingEnabled = true,
+                startedInHeader = true,
+                startedCollapsed = false,
+                didEnterExpansionDuringGesture = false,
+                didTriggerHideDuringGesture = false,
+                totalDx = 0f,
+                totalDy = 200f,
+                thresholdPx = threshold,
+            )
+        )
+
+        // 4. Collapsed + drag up then back down in same gesture -> stays collapsed, does NOT hide.
+        assertEquals(
+            false,
+            ExpandablePanelController.shouldTriggerSwipeDownToHide(
+                settingEnabled = true,
+                startedInHeader = true,
+                startedCollapsed = true,
+                didEnterExpansionDuringGesture = true,
+                didTriggerHideDuringGesture = false,
+                totalDx = 0f,
+                totalDy = 200f,
+                thresholdPx = threshold,
+            )
+        )
+
+        // 5. Collapsed + content area swipe down -> does NOT hide keyboard.
+        assertEquals(
+            false,
+            ExpandablePanelController.shouldTriggerSwipeDownToHide(
+                settingEnabled = true,
+                startedInHeader = false,
+                startedCollapsed = true,
+                didEnterExpansionDuringGesture = false,
+                didTriggerHideDuringGesture = false,
+                totalDx = 0f,
+                totalDy = 200f,
+                thresholdPx = threshold,
+            )
+        )
+    }
 }
