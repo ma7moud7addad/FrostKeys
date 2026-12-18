@@ -1221,7 +1221,8 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
 
                 // Start clipboard
                 mClipboardHistoryView.startClipboardHistory(mLatinIME.getClipboardHistoryManager(),
-                        mKeyboardView.getKeyVisualAttribute(), mLatinIME.mKeyboardActionListener);
+                        mKeyboardView.getKeyVisualAttribute(),
+                        mLatinIME.getCurrentInputEditorInfo(), mLatinIME.mKeyboardActionListener);
                 mClipboardHistoryView.setVisibility(View.VISIBLE);
                 mStripContainer.setVisibility(View.GONE);
                 setKeyboardPanelOffsets(true);

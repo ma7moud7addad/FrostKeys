@@ -13,19 +13,28 @@ import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.RippleDrawable
 import android.util.AttributeSet
 import android.util.TypedValue
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewOutlineProvider
+import android.view.animation.PathInterpolator
+import android.view.inputmethod.EditorInfo
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.graphics.ColorUtils
+import androidx.recyclerview.widget.RecyclerView
 import androidx.recyclerview.widget.StaggeredGridLayoutManager
 import com.macboard.keyboard.event.HapticEvent
 import com.macboard.keyboard.keyboard.ExpandablePanel
 import com.macboard.keyboard.keyboard.KeyboardActionListener
+import com.macboard.keyboard.keyboard.KeyboardId
+import com.macboard.keyboard.keyboard.KeyboardLayoutSet
 import com.macboard.keyboard.keyboard.KeyboardTheme
 import com.macboard.keyboard.keyboard.KeyboardTypeface
+import com.macboard.keyboard.keyboard.MainKeyboardView
+import com.macboard.keyboard.keyboard.PointerTracker
+import com.macboard.keyboard.keyboard.emoji.EmojiBottomBarScrollTracker
 import com.macboard.keyboard.keyboard.internal.KeyDrawParams
 import com.macboard.keyboard.keyboard.internal.KeyVisualAttributes
 import com.macboard.keyboard.keyboard.internal.KeyboardIconsSet
@@ -67,6 +76,9 @@ class ClipboardHistoryView @JvmOverloads constructor(
     private lateinit var titleView: TextView
     private lateinit var clipboardAdapter: ClipboardAdapter
     private var toolbarView: View? = null
+    private var bottomRowKeyboard: MainKeyboardView? = null
+    private var bottomBarScrollTracker: EmojiBottomBarScrollTracker? = null
+    private var bottomBarHiding: Boolean = false
     private var undoBar: View? = null
     private var undoText: TextView? = null
     private var undoButton: TextView? = null
@@ -130,7 +142,9 @@ class ClipboardHistoryView @JvmOverloads constructor(
             null
         }
 
-    override fun getExpandableExcludedView(): View? = undoBar?.takeIf { it.visibility == View.VISIBLE }
+    override fun getExpandableExcludedView(): View? =
+        bottomRowKeyboard?.takeIf { !bottomBarHiding && it.visibility == View.VISIBLE }
+            ?: undoBar?.takeIf { it.visibility == View.VISIBLE }
 
     override fun canExpandSheet(): Boolean = visibility == View.VISIBLE
 
@@ -143,15 +157,49 @@ class ClipboardHistoryView @JvmOverloads constructor(
             pinnedIconResId = pinIconId
         }
         placeholderView = findViewById(R.id.clipboard_empty_view)
+        val thresholdPx = EmojiBottomBarScrollTracker.DEFAULT_SCROLL_THRESHOLD_DP * resources.displayMetrics.density
+        bottomBarScrollTracker = EmojiBottomBarScrollTracker(thresholdPx)
         clipboardRecyclerView = findViewById<ClipboardHistoryRecyclerView>(R.id.clipboard_list).apply {
             val colCount = resources.getInteger(R.integer.config_clipboard_keyboard_col_count)
             layoutManager = StaggeredGridLayoutManager(colCount, StaggeredGridLayoutManager.VERTICAL)
             @Suppress("deprecation") // "no cache" should be fine according to warning in https://developer.android.com/reference/android/view/ViewGroup#setPersistentDrawingCache(int)
             persistentDrawingCache = PERSISTENT_NO_CACHE
+            clipToPadding = false
             clipboardLayoutParams.setListProperties(this)
             placeholderView = this@ClipboardHistoryView.placeholderView
             clipDismissListener = this@ClipboardHistoryView
+            addOnScrollListener(object : RecyclerView.OnScrollListener() {
+                override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
+                    val tracker = bottomBarScrollTracker ?: return
+                    applyBottomBarScrollAction(
+                        tracker.onScrollStateChanged(
+                            isDragging = newState == RecyclerView.SCROLL_STATE_DRAGGING,
+                            isSettling = newState == RecyclerView.SCROLL_STATE_SETTLING,
+                            isIdle = newState == RecyclerView.SCROLL_STATE_IDLE,
+                            canScrollUp = recyclerView.canScrollVertically(-1),
+                        )
+                    )
+                }
+
+                override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+                    val tracker = bottomBarScrollTracker ?: return
+                    applyBottomBarScrollAction(
+                        tracker.onScrolled(dy, recyclerView.canScrollVertically(-1))
+                    )
+                }
+            })
         }
+        bottomRowKeyboard = findViewById<MainKeyboardView>(R.id.bottom_row_keyboard)?.apply {
+            applyBottomRowBackground()
+            addOnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ ->
+                val height = bottom - top
+                if (height > 0) {
+                    updateListBottomPadding(height)
+                    updateUndoBarOffset(animate = false)
+                }
+            }
+        }
+        updateListBottomPadding(clipboardLayoutParams.bottomRowKeyboardHeight)
         toolbarView = findViewById(R.id.clipboard_toolbar)
         backButton = findViewById(R.id.clipboard_back_button)
         clearButton = findViewById(R.id.clipboard_clear_button)
@@ -288,6 +336,136 @@ class ClipboardHistoryView @JvmOverloads constructor(
 
 
 
+    private fun setupBottomRowKeyboard(editorInfo: EditorInfo, listener: KeyboardActionListener) {
+        val keyboardView = bottomRowKeyboard ?: findViewById<MainKeyboardView>(R.id.bottom_row_keyboard)?.also {
+            bottomRowKeyboard = it
+        } ?: return
+        keyboardView.setKeyboardActionListener(listener)
+        PointerTracker.switchTo(keyboardView)
+        val kls = KeyboardLayoutSet.Builder.buildEmojiClipBottomRow(context, editorInfo)
+        val keyboard = kls.getKeyboard(KeyboardId.ELEMENT_CLIPBOARD_BOTTOM_ROW)
+        keyboardView.setKeyboard(keyboard)
+        applyBottomRowBackground()
+    }
+
+    private fun applyBottomRowBackground() {
+        val bar = bottomRowKeyboard ?: return
+        val bg = EmojiBottomBarScrollTracker.opaqueBackgroundColor(
+            Settings.getValues().mColors.get(ColorType.MAIN_BACKGROUND)
+        )
+        bar.setBackgroundColor(bg)
+    }
+
+    private fun effectiveBottomRowHeight(): Int {
+        val bar = bottomRowKeyboard
+        val measured = bar?.height ?: 0
+        return if (measured > 0) measured else clipboardLayoutParams.bottomRowKeyboardHeight
+    }
+
+    private fun updateListBottomPadding(bottomPaddingPx: Int) {
+        if (this::clipboardRecyclerView.isInitialized && clipboardRecyclerView.paddingBottom != bottomPaddingPx) {
+            clipboardRecyclerView.setPadding(
+                clipboardRecyclerView.paddingLeft,
+                clipboardRecyclerView.paddingTop,
+                clipboardRecyclerView.paddingRight,
+                bottomPaddingPx
+            )
+        }
+    }
+
+    private fun updateUndoBarOffset(animate: Boolean) {
+        val bar = undoBar ?: return
+        val targetY = if (bottomBarHiding) 0f else -effectiveBottomRowHeight().toFloat()
+        if (animate && bar.visibility == View.VISIBLE) {
+            bar.animate()
+                .translationY(targetY)
+                .setDuration(EmojiBottomBarScrollTracker.DEFAULT_ANIM_DURATION_MS)
+                .setInterpolator(PathInterpolator(0.4f, 0f, 0.2f, 1f))
+                .start()
+        } else {
+            bar.translationY = targetY
+        }
+    }
+
+    private fun applyBottomBarScrollAction(action: EmojiBottomBarScrollTracker.Action) {
+        when (action) {
+            EmojiBottomBarScrollTracker.Action.HIDE -> setBottomRowVisible(visible = false, animate = true)
+            EmojiBottomBarScrollTracker.Action.SHOW -> setBottomRowVisible(visible = true, animate = true)
+            EmojiBottomBarScrollTracker.Action.NONE -> Unit
+        }
+    }
+
+    private fun setBottomRowVisible(visible: Boolean, animate: Boolean) {
+        val bar = bottomRowKeyboard ?: return
+        bar.animate().cancel()
+        if (visible) {
+            bottomBarHiding = false
+            bar.isEnabled = true
+            if (bar.visibility != View.VISIBLE) {
+                bar.visibility = View.VISIBLE
+            }
+            if (animate && bar.height > 0) {
+                bar.animate()
+                    .translationY(0f)
+                    .setDuration(EmojiBottomBarScrollTracker.DEFAULT_ANIM_DURATION_MS)
+                    .setInterpolator(PathInterpolator(0.4f, 0f, 0.2f, 1f))
+                    .start()
+            } else {
+                bar.translationY = 0f
+            }
+            updateUndoBarOffset(animate)
+        } else {
+            val height = effectiveBottomRowHeight()
+            if (height <= 0) return
+            bottomBarHiding = true
+            bar.isEnabled = false
+            if (animate) {
+                bar.animate()
+                    .translationY(height.toFloat())
+                    .setDuration(EmojiBottomBarScrollTracker.DEFAULT_ANIM_DURATION_MS)
+                    .setInterpolator(PathInterpolator(0.4f, 0f, 0.2f, 1f))
+                    .withEndAction {
+                        if (bottomBarHiding) {
+                            bar.visibility = View.INVISIBLE
+                        }
+                    }
+                    .start()
+            } else {
+                bar.translationY = height.toFloat()
+                bar.visibility = View.INVISIBLE
+            }
+            updateUndoBarOffset(animate)
+        }
+    }
+
+    private fun resetBottomRowVisibility() {
+        bottomBarScrollTracker?.reset()
+        bottomBarHiding = false
+        bottomRowKeyboard?.let { bar ->
+            bar.animate().cancel()
+            bar.translationY = 0f
+            bar.alpha = 1f
+            bar.isEnabled = true
+            bar.visibility = View.VISIBLE
+        }
+        updateUndoBarOffset(animate = false)
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        val bar = bottomRowKeyboard
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN && bottomBarHiding && bar != null && bar.visibility == View.VISIBLE) {
+            bar.visibility = View.INVISIBLE
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        if (visibility != View.VISIBLE) {
+            resetBottomRowVisibility()
+        }
+    }
+
     fun setHardwareAcceleratedDrawingEnabled(enabled: Boolean) {
         if (!enabled) return
         // TODO: Should use LAYER_TYPE_SOFTWARE when hardware acceleration is off?
@@ -297,6 +475,7 @@ class ClipboardHistoryView @JvmOverloads constructor(
     fun startClipboardHistory(
             historyManager: ClipboardHistoryManager,
             keyVisualAttr: KeyVisualAttributes?,
+            editorInfo: EditorInfo,
             keyboardActionListener: KeyboardActionListener
     ) {
         clipboardHistoryManager = historyManager
@@ -312,6 +491,8 @@ class ClipboardHistoryView @JvmOverloads constructor(
         params.updateParams(clipboardLayoutParams.clipboardItemHeight, keyVisualAttr)
         KeyboardTypeface.customTypeface()?.let { params.mTypeface = it }
         setupClipKey(params)
+        setupBottomRowKeyboard(editorInfo, keyboardActionListener)
+        resetBottomRowVisibility()
 
         placeholderView.apply {
             KeyboardTypeface.applyToTextView(this)
@@ -333,10 +514,8 @@ class ClipboardHistoryView @JvmOverloads constructor(
                 keyboardWidth, keyboardWidth, 0f)
                     * settings.current.mSidePaddingScale).toInt()
             keyboardAttr.recycle()
-            setPadding(leftPadding, paddingTop, rightPadding, paddingBottom)
+            setPadding(leftPadding, paddingTop, rightPadding, effectiveBottomRowHeight())
         }
-
-
     }
 
     fun stopClipboardHistory() {
@@ -347,6 +526,7 @@ class ClipboardHistoryView @JvmOverloads constructor(
         lastDismissedEntry = null
         lastDismissedPosition = -1
         hideUndoBar()
+        resetBottomRowVisibility()
         if (!this::clipboardAdapter.isInitialized) return
         clipboardRecyclerView.adapter = null
         clipboardHistoryManager.setHistoryChangeListener(null)
@@ -390,10 +570,12 @@ class ClipboardHistoryView @JvmOverloads constructor(
                 pendingBulkClearUndo = null
                 clipboardAdapter.notifyDataSetChanged()
                 if (stateToRestore.removedEntries.isNotEmpty()) {
+                    bottomBarScrollTracker?.onProgrammaticScrollStarted()
                     clipboardRecyclerView.smoothScrollToPosition(0)
                 }
             }
         }
+        resetBottomRowVisibility()
     }
 
     private fun displayUndoBar(messageResId: Int, onUndo: () -> Unit) {
@@ -411,6 +593,7 @@ class ClipboardHistoryView @JvmOverloads constructor(
             hideUndoBar()
         }
 
+        updateUndoBarOffset(animate = false)
         if (bar.visibility != View.VISIBLE) {
             bar.alpha = 0f
             bar.visibility = View.VISIBLE
@@ -470,6 +653,9 @@ class ClipboardHistoryView @JvmOverloads constructor(
 
     override fun onClipsRemoved(position: Int, count: Int) {
         clipboardAdapter.notifyItemRangeRemoved(position, count)
+        if (clipboardAdapter.itemCount == 0) {
+            resetBottomRowVisibility()
+        }
     }
 
     override fun onClipMoved(oldPosition: Int, newPosition: Int) {

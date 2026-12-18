@@ -105,4 +105,26 @@ class EmojiBottomBarScrollTrackerTest {
         assertEquals(Action.SHOW, setIdle(tracker, canScrollUp = false))
         assertFalse(tracker.isHidden)
     }
+
+    @Test
+    fun opaqueBackgroundColorForcesFullAlphaForBottomBarOcclusion() {
+        assertEquals(0xFF000000.toInt(), EmojiBottomBarScrollTracker.opaqueBackgroundColor(0x00000000))
+        assertEquals(0xFF191C1E.toInt(), EmojiBottomBarScrollTracker.opaqueBackgroundColor(0x80191C1E.toInt()))
+        assertEquals(0xFF263238.toInt(), EmojiBottomBarScrollTracker.opaqueBackgroundColor(0xFF263238.toInt()))
+        assertEquals(0xFFECEFF1.toInt(), EmojiBottomBarScrollTracker.opaqueBackgroundColor(0x00ECEFF1))
+    }
+
+    @Test
+    fun resetRestoresVisibleStateForEmptyOrReopenedPanel() {
+        val tracker = EmojiBottomBarScrollTracker(thresholdPx = 40f)
+        startDrag(tracker)
+        assertEquals(Action.HIDE, tracker.onScrolled(dy = 60, canScrollUp = true))
+        assertTrue(tracker.isHidden)
+
+        tracker.reset()
+        assertFalse(tracker.isHidden)
+        // After reset without a new drag, stale scrolled callbacks do not immediately re-hide.
+        assertEquals(Action.NONE, tracker.onScrolled(dy = 60, canScrollUp = true))
+        assertFalse(tracker.isHidden)
+    }
 }

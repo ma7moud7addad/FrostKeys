@@ -16,6 +16,7 @@ class ClipboardLayoutParams(ctx: Context) {
     private val keyVerticalGap: Int
     private val keyHorizontalGap: Int
     val clipboardItemHeight: Int
+    val bottomRowKeyboardHeight: Int
 
     init {
         val res = ctx.resources
@@ -34,6 +35,8 @@ class ClipboardLayoutParams(ctx: Context) {
 
         val rowCount = KeyboardParams.DEFAULT_KEYBOARD_ROWS + if (sv.mShowsNumberRow) 1 else 0
         clipboardItemHeight = (defaultKeyboardHeight - bottomPadding - topPadding) / rowCount - keyVerticalGap / 2
+        // Match EmojiLayoutParams.bottomRowKeyboardHeight (20% shorter than a normal row).
+        bottomRowKeyboardHeight = (clipboardItemHeight * 0.8f).toInt()
     }
 
     fun setListProperties(recycler: RecyclerView) {

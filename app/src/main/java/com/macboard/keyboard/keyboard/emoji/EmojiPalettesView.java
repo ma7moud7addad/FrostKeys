@@ -329,9 +329,7 @@ public final class EmojiPalettesView extends LinearLayout
         mEmojiLayoutParams.setCategoryPageIdViewProperties(mEmojiCategoryPageIndicatorView);
         mBottomRowKeyboard = findViewById(R.id.bottom_row_keyboard);
         if (mBottomRowKeyboard != null) {
-            if (mBottomRowKeyboard.getBackground() == null) {
-                mColors.setBackground(mBottomRowKeyboard, ColorType.MAIN_BACKGROUND);
-            }
+            applyBottomRowBackground();
             mBottomRowKeyboard.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
                 final int height = bottom - top;
                 if (height > 0) {
@@ -342,6 +340,14 @@ public final class EmojiPalettesView extends LinearLayout
         setupInlineSearchViews();
         setCurrentCategoryId(mEmojiCategory.getCurrentCategoryId(), true);
         initialized = true;
+    }
+
+    private void applyBottomRowBackground() {
+        if (mBottomRowKeyboard != null) {
+            final int bg = EmojiBottomBarScrollTracker.opaqueBackgroundColor(
+                    Settings.getValues().mColors.get(ColorType.MAIN_BACKGROUND));
+            mBottomRowKeyboard.setBackgroundColor(bg);
+        }
     }
 
     private void updatePagerBottomPadding(final int bottomPaddingPx) {
@@ -1732,6 +1738,7 @@ public final class EmojiPalettesView extends LinearLayout
         final KeyboardLayoutSet kls = KeyboardLayoutSet.Builder.buildEmojiClipBottomRow(getContext(), editorInfo);
         final Keyboard keyboard = kls.getKeyboard(KeyboardId.ELEMENT_EMOJI_BOTTOM_ROW);
         keyboardView.setKeyboard(keyboard);
+        applyBottomRowBackground();
     }
 
     private void setupSidePadding() {

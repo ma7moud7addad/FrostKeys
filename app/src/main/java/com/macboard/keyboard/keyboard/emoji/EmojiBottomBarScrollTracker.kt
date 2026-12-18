@@ -8,6 +8,14 @@ package com.macboard.keyboard.keyboard.emoji
 class EmojiBottomBarScrollTracker(
     private val thresholdPx: Float,
 ) {
+    companion object {
+        const val DEFAULT_SCROLL_THRESHOLD_DP = 14f
+        const val DEFAULT_ANIM_DURATION_MS = 190L
+
+        @JvmStatic
+        fun opaqueBackgroundColor(color: Int): Int = color or 0xFF000000.toInt()
+    }
+
     enum class Action {
         NONE,
         HIDE,
