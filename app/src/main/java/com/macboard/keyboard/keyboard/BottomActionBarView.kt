@@ -46,10 +46,10 @@ class BottomActionBarView @JvmOverloads constructor(
     }
 
     companion object {
-        const val BAR_HEIGHT_DP = 42f
+        const val BAR_HEIGHT_DP = 40f
         private const val BUTTON_WIDTH_DP = 48f
         private const val EDGE_MARGIN_DP = 16f
-        private const val ICON_SIZE_DP = 23f
+        private const val ICON_SIZE_DP = 21f
 
         @JvmStatic
         fun shouldShow(
@@ -108,15 +108,14 @@ class BottomActionBarView @JvmOverloads constructor(
 
     fun applyTheme(colors: Colors) {
         val iconTint = colors.get(ColorType.KEY_ICON)
-        val rippleColor = ColorStateList.valueOf(ColorUtils.setAlphaComponent(iconTint, 0x33))
 
         val switchIcon = KeyboardIconsSet.instance.getNewDrawable(KeyboardIconsSet.NAME_LANGUAGE_SWITCH_KEY, context)
             ?: ContextCompat.getDrawable(context, R.drawable.sym_keyboard_language_switch_lxx)
         val voiceIcon = KeyboardIconsSet.instance.getNewDrawable(ToolbarKey.VOICE.name, context)
             ?: ContextCompat.getDrawable(context, R.drawable.sym_keyboard_voice_rounded)
 
-        applyButtonStyle(leftButton, switchIcon, iconTint, rippleColor)
-        applyButtonStyle(rightButton, voiceIcon, iconTint, rippleColor)
+        applyButtonStyle(leftButton, switchIcon, iconTint)
+        applyButtonStyle(rightButton, voiceIcon, iconTint)
     }
 
     private fun createActionButton(
@@ -125,6 +124,8 @@ class BottomActionBarView @JvmOverloads constructor(
         horizontalPad: Int,
         verticalPad: Int,
     ): ImageButton = ImageButton(context).apply {
+        background = null
+        foreground = null
         setPadding(horizontalPad, verticalPad, horizontalPad, verticalPad)
         scaleType = ImageView.ScaleType.FIT_CENTER
         contentDescription = context.getString(contentDescriptionRes)
@@ -142,9 +143,9 @@ class BottomActionBarView @JvmOverloads constructor(
         button: ImageButton,
         icon: Drawable?,
         iconTint: Int,
-        rippleColor: ColorStateList,
     ) {
-        button.background = RippleDrawable(rippleColor, null, null)
+        button.background = null
+        button.foreground = null
         if (icon == null) {
             button.setImageDrawable(null)
             return

@@ -782,71 +782,125 @@ class ClipboardHistoryManager(
 
         // create the view
         val binding = ClipboardSuggestionBinding.inflate(LayoutInflater.from(latinIME), parent, false)
+        val chipRoot = binding.root
         val textView = binding.clipboardSuggestionText
         val preview = binding.clipboardSuggestionPreview
         KeyboardTypeface.applyToTextView(textView)
-        val clipIcon = keyboard.mIconsSet.getIconDrawable(ToolbarKey.PASTE.name.lowercase())
+        val density = latinIME.resources.displayMetrics.density
 
-        when (clip) {
+        val pasteClick: View.OnClickListener = when (clip) {
             is RecentClip.Text -> {
                 preview.isGone = true
                 val rawText = if (isClipSensitive(inputType)) "•".repeat(clip.content.length) else clip.content
                 textView.text = rawText.take(40) // Limit display characters for clean pill sizing
-                textView.setCompoundDrawablesRelativeWithIntrinsicBounds(clipIcon, null, null, null)
-                textView.setOnClickListener {
+                textView.setCompoundDrawablesRelativeWithIntrinsicBounds(null, null, null, null)
+                val horizontalPad = (14f * density).toInt()
+                textView.setPaddingRelative(horizontalPad, 0, horizontalPad, 0)
+                View.OnClickListener {
                     markClipDismissed(clip)
                     latinIME.onTextInput(clip.content.toString())
                     AudioAndHapticFeedbackManager.getInstance().performHapticAndAudioFeedback(KeyCode.NOT_SPECIFIED, it, HapticEvent.KEY_PRESS)
-                    binding.root.isGone = true
+                    chipRoot.isGone = true
                 }
             }
             is RecentClip.Image -> {
                 textView.text = localizedImageLabel(clip.label).take(40)
                 textView.setCompoundDrawablesRelativeWithIntrinsicBounds(null, null, null, null)
+                textView.setPaddingRelative((8f * density).toInt(), 0, (14f * density).toInt(), 0)
                 preview.isGone = false
-                preview.configureCircularPreview()
+                preview.configureRoundedPreview(6f * density)
                 preview.load(clip.uri)
-                val pasteClick = View.OnClickListener {
+                View.OnClickListener {
                     markClipDismissed(clip)
-                    pasteImageClip(clip, binding.root, it)
+                    pasteImageClip(clip, chipRoot, it)
                 }
-                binding.root.setOnClickListener(pasteClick)
-                textView.setOnClickListener(pasteClick)
-                preview.setOnClickListener(pasteClick)
             }
         }
-        val closeButton = binding.clipboardSuggestionClose
-        val colors = latinIME.mSettings.current.mColors
 
-        // Circular background with accent color matching keyboard special keys
-        val circleBg = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(colors.get(ColorType.SPECIAL_KEY_BACKGROUND))
-        }
-        closeButton.background = circleBg
-        val closeIcon = KeyboardIconsSet.instance.getNewDrawable("ic_close", latinIME)
-            ?: keyboard.mIconsSet.getIconDrawable(ToolbarKey.CLOSE_HISTORY.name.lowercase())
-        closeButton.setImageDrawable(closeIcon)
-        colors.setColor(closeButton, ColorType.KEY_TEXT)
-        closeButton.setOnClickListener {
-            AudioAndHapticFeedbackManager.getInstance().performHapticAndAudioFeedback(KeyCode.NOT_SPECIFIED, it, HapticEvent.KEY_PRESS)
+        val dismissChip: (View) -> Unit = { feedbackView ->
+            AudioAndHapticFeedbackManager.getInstance().performHapticAndAudioFeedback(
+                KeyCode.NOT_SPECIFIED,
+                feedbackView,
+                HapticEvent.KEY_PRESS
+            )
             markClipDismissed(clip)
             removeClipboardSuggestion()
         }
 
-        textView.setTextColor(colors.get(ColorType.KEY_TEXT))
-        if (clip is RecentClip.Text) clipIcon?.let { colors.setColor(it, ColorType.KEY_ICON) }
-        colors.setBackground(binding.root, ColorType.CLIPBOARD_SUGGESTION_BACKGROUND)
+        chipRoot.setOnClickListener(pasteClick)
+        chipRoot.setOnLongClickListener { view ->
+            dismissChip(view)
+            true
+        }
+        installClipboardChipSwipeDismiss(chipRoot, dismissChip)
 
-        clipboardSuggestionView = binding.root
+        val colors = latinIME.mSettings.current.mColors
+        textView.setTextColor(colors.get(ColorType.KEY_TEXT))
+        colors.setBackground(chipRoot, ColorType.CLIPBOARD_SUGGESTION_BACKGROUND)
+
+        clipboardSuggestionView = chipRoot
         return clipboardSuggestionView
     }
 
-    private fun ImageView.configureCircularPreview() {
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    private fun installClipboardChipSwipeDismiss(chipView: View, onDismiss: (View) -> Unit) {
+        val density = chipView.resources.displayMetrics.density
+        val thresholdPx = ClipboardSuggestionGestureHelper.SWIPE_DISMISS_THRESHOLD_DP * density
+        val touchSlopPx = android.view.ViewConfiguration.get(chipView.context).scaledTouchSlop.toFloat()
+        var downRawX = 0f
+        var downRawY = 0f
+        var dismissedBySwipe = false
+        var swipedDown = false
+
+        chipView.setOnTouchListener { v, ev ->
+            when (ev.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    downRawX = ev.rawX
+                    downRawY = ev.rawY
+                    dismissedBySwipe = false
+                    swipedDown = false
+                    false
+                }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    if (dismissedBySwipe) return@setOnTouchListener true
+                    val dx = ev.rawX - downRawX
+                    val dy = ev.rawY - downRawY
+                    if (ClipboardSuggestionGestureHelper.shouldDismissOnSwipe(dx, dy, thresholdPx)) {
+                        dismissedBySwipe = true
+                        v.cancelLongPress()
+                        v.isPressed = false
+                        onDismiss(v)
+                        return@setOnTouchListener true
+                    }
+                    if (ClipboardSuggestionGestureHelper.isDownwardSwipePastSlop(dx, dy, touchSlopPx)) {
+                        // Let downward swipes flow cleanly to SuggestionStripView's Hide-keyboard-by-swipe.
+                        swipedDown = true
+                        v.cancelLongPress()
+                        v.isPressed = false
+                    }
+                    false
+                }
+                android.view.MotionEvent.ACTION_UP -> {
+                    val suppressClick = dismissedBySwipe || swipedDown
+                    dismissedBySwipe = false
+                    swipedDown = false
+                    suppressClick
+                }
+                android.view.MotionEvent.ACTION_CANCEL -> {
+                    dismissedBySwipe = false
+                    swipedDown = false
+                    false
+                }
+                else -> false
+            }
+        }
+    }
+
+    private fun ImageView.configureRoundedPreview(cornerRadiusPx: Float) {
         scaleType = ImageView.ScaleType.CENTER_CROP
         outlineProvider = object : ViewOutlineProvider() {
             override fun getOutline(view: View, outline: Outline) {
-                outline.setOval(0, 0, view.width, view.height)
+                outline.setRoundRect(0, 0, view.width, view.height, cornerRadiusPx)
             }
         }
         clipToOutline = true
