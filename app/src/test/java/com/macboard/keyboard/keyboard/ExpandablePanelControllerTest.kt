@@ -359,4 +359,80 @@ class ExpandablePanelControllerTest {
             )
         )
     }
+
+    @Test
+    fun alreadyCollapsedAtRestSkipsRelayoutBeforeHide() {
+        assertEquals(
+            true,
+            ExpandablePanelController.isAlreadyCollapsedAtRest(
+                currentExtraHeightPx = 0f,
+                isDragging = false,
+                isAnimating = false,
+                scrimVisible = false,
+                lastInterceptingOutsideTouches = false,
+            )
+        )
+        assertEquals(
+            false,
+            ExpandablePanelController.isAlreadyCollapsedAtRest(
+                currentExtraHeightPx = 12f,
+                isDragging = false,
+                isAnimating = false,
+                scrimVisible = false,
+                lastInterceptingOutsideTouches = false,
+            )
+        )
+        assertEquals(
+            false,
+            ExpandablePanelController.isAlreadyCollapsedAtRest(
+                currentExtraHeightPx = 0f,
+                isDragging = true,
+                isAnimating = false,
+                scrimVisible = false,
+                lastInterceptingOutsideTouches = false,
+            )
+        )
+        assertEquals(
+            false,
+            ExpandablePanelController.isAlreadyCollapsedAtRest(
+                currentExtraHeightPx = 0f,
+                isDragging = false,
+                isAnimating = false,
+                scrimVisible = true,
+                lastInterceptingOutsideTouches = false,
+            )
+        )
+    }
+
+    @Test
+    fun headerDownwardSwipeWithUpwardJitterNeverEntersExpansion() {
+        val slop = 24f
+        assertEquals(
+            false,
+            ExpandablePanelController.shouldBeginHeaderContinuationDrag(
+                totalDy = 35f,
+                stepDy = -2f,
+                fraction = 0f,
+                touchSlopPx = slop,
+            )
+        )
+        assertEquals(
+            true,
+            ExpandablePanelController.shouldBeginHeaderContinuationDrag(
+                totalDy = -40f,
+                stepDy = -8f,
+                fraction = 0f,
+                touchSlopPx = slop,
+            )
+        )
+        assertEquals(
+            true,
+            ExpandablePanelController.shouldBeginHeaderContinuationDrag(
+                totalDy = 20f,
+                stepDy = 6f,
+                fraction = 0.8f,
+                touchSlopPx = slop,
+            )
+        )
+    }
 }

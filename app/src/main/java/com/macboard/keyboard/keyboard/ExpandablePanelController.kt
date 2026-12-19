@@ -102,6 +102,26 @@ class ExpandablePanelController(
             totalDy > thresholdPx &&
             abs(totalDy) > abs(totalDx)
 
+        internal fun isAlreadyCollapsedAtRest(
+            currentExtraHeightPx: Float,
+            isDragging: Boolean,
+            isAnimating: Boolean,
+            scrimVisible: Boolean,
+            lastInterceptingOutsideTouches: Boolean,
+        ): Boolean = currentExtraHeightPx <= 0.5f &&
+            !isDragging &&
+            !isAnimating &&
+            !scrimVisible &&
+            !lastInterceptingOutsideTouches
+
+        internal fun shouldBeginHeaderContinuationDrag(
+            totalDy: Float,
+            stepDy: Float,
+            fraction: Float,
+            touchSlopPx: Float,
+        ): Boolean = (totalDy < -touchSlopPx && stepDy < 0f && fraction < 1f) ||
+            (stepDy > 0f && fraction > 0f)
+
         internal fun shouldInterceptVerticalDrag(
             startedInHeader: Boolean,
             startedInEmptyBody: Boolean,
@@ -231,11 +251,21 @@ class ExpandablePanelController(
     }
 
     fun resetToCollapsedImmediate() {
+        val alreadyCollapsed = isAlreadyCollapsedAtRest(
+            currentExtraHeightPx = currentExtraHeightPx,
+            isDragging = isDragging,
+            isAnimating = isAnimating,
+            scrimVisible = scrimView.visibility != View.GONE,
+            lastInterceptingOutsideTouches = lastInterceptingOutsideTouches,
+        )
+        resetGestureState()
+        clearVelocityTracker()
+        if (alreadyCollapsed) {
+            return
+        }
         cancelAnimation()
         isDragging = false
         isAnimating = false
-        resetGestureState()
-        clearVelocityTracker()
         activePanel?.setExpandedExtraHeight(0)
         currentExtraHeightPx = 0f
         maxExpandDeltaPx = 0
@@ -405,7 +435,7 @@ class ExpandablePanelController(
                             return beginSheetDrag(ev, pointerRawY, -stepDy, dispatchToSuper)
                         }
                     } else if (startedInHeader) {
-                        if ((stepDy < 0f && fraction < 1f) || (stepDy > 0f && fraction > 0f)) {
+                        if (shouldBeginHeaderContinuationDrag(totalDy, stepDy, fraction, touchSlop)) {
                             return beginSheetDrag(ev, pointerRawY, -stepDy, dispatchToSuper)
                         }
                     } else if (startedInEmptyBody) {

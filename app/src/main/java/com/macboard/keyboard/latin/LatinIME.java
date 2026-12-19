@@ -209,6 +209,7 @@ public class LatinIME extends InputMethodService implements
             com.macboard.keyboard.latin.voice.VoiceGestureStateMachine.State.IDLE;
     private String mAiVoiceElapsedText = "";
     private float mAiVoiceLevel;
+    private boolean mPendingResetToAlphabetOnShow = false;
 
     private RichInputMethodManager mRichImm;
     final KeyboardSwitcher mKeyboardSwitcher;
@@ -1496,6 +1497,15 @@ public class LatinIME extends InputMethodService implements
             needToCallLoadKeyboardLater = false;
         }
 
+        if (mPendingResetToAlphabetOnShow) {
+            mPendingResetToAlphabetOnShow = false;
+            if (switcher.isShowingEmojiPalettes() || switcher.isShowingClipboardHistory()
+                    || switcher.isShowingKlipyPalettes() || switcher.isShowingAiWritingTools()
+                    || switcher.isShowingAccessPointMenu()) {
+                switcher.forceResetToAlphabet(getCurrentAutoCapsState(), getCurrentRecapitalizeState());
+            }
+        }
+
         if (isDifferentTextField) {
             mainKeyboardView.closing();
             suggest.setAutoCorrectionThreshold(currentSettingsValues.mAutoCorrectionThreshold);
@@ -1576,9 +1586,10 @@ public class LatinIME extends InputMethodService implements
         // Release keyboard buffers and stop active panels without forcing a process-wide GC.
         deallocateMemory();
 
-        // Reset to the main alphabet keyboard so that reopening always shows the ABC view
-        // instead of whatever panel (emoji, clipboard, AI tools, klipy) was active.
-        mKeyboardSwitcher.setAlphabetKeyboard();
+        // Defer resetting back to the alphabet keyboard until the next onStartInputView()
+        // so swapping from a shorter panel (Clipboard/Emoji) to the taller main keyboard
+        // does not cause a visible upward height jump while the IME hide animation runs.
+        mPendingResetToAlphabetOnShow = true;
     }
 
     void onFinishInputInternal() {
