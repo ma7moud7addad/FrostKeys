@@ -13,53 +13,118 @@ import kotlinx.serialization.json.put
 import kotlin.math.ln
 
 /**
- * Pure-Kotlin protocol, prompt builder, JSON serializer/parser, and dual-mode gesture
- * state machine for Gemini AI Voice dictation.
+ * Pure-Kotlin protocol, model-aware config serializer, response/error parser, and
+ * dual-mode gesture state machine for Gemini AI Voice dictation.
  */
 object GeminiVoiceProtocol {
+    const val DEFAULT_MODEL = "gemini-3.1-flash-lite"
+    const val CUSTOM_MODEL_SENTINEL = "__custom__"
+    const val DEFAULT_PROMPT = "Strict verbatim transcription"
     const val AUDIO_MIME_TYPE = "audio/mp4"
+
     const val THINKING_LEVEL_MINIMAL = "MINIMAL"
+    const val THINKING_LEVEL_LOW = "LOW"
+    const val THINKING_LEVEL_MEDIUM = "MEDIUM"
+    const val THINKING_LEVEL_HIGH = "HIGH"
+    const val DEFAULT_THINKING_BUDGET = 0
+    const val DEFAULT_MAX_OUTPUT_TOKENS = 2048
+    const val DEFAULT_TIMEOUT_SECONDS = 15
+
     const val HOLD_THRESHOLD_MS = 400L
     const val MIN_RECORDING_DURATION_MS = 300L
     const val MAX_RECORDING_DURATION_MS = 3L * 60L * 1000L
 
-    data class ModelSpec(
-        val name: String,
-        val timeoutSeconds: Long,
+    val PRESET_MODELS: List<String> = listOf(
+        "gemini-3.1-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-2.5-flash-lite",
+        "gemini-helium",
+        "gemini-3-flash-preview",
+        "gemini-3.6-flash",
+        "gemini-4-neon",
     )
 
-    /** Verified Gemini model fallback chain (both available on Free & Paid tiers). */
-    val MODEL_FALLBACK_CHAIN: List<ModelSpec> = listOf(
-        ModelSpec(name = "gemini-helium", timeoutSeconds = 15L),
-        ModelSpec(name = "gemini-3.5-flash-lite", timeoutSeconds = 20L),
+    val THINKING_LEVELS: List<String> = listOf(
+        THINKING_LEVEL_MINIMAL,
+        THINKING_LEVEL_LOW,
+        THINKING_LEVEL_MEDIUM,
+        THINKING_LEVEL_HIGH,
     )
 
-    fun endpointUrl(modelName: String): String =
-        "https://generativelanguage.googleapis.com/v1beta/models/$modelName:generateContent"
+    val TIMEOUT_OPTIONS_SECONDS: List<Int> = listOf(10, 15, 20, 30, 60)
 
-    fun buildSystemPrompt(): String =
-        """أنت محرر نصوص صوتية ذكي (مثل Wispr Flow). استمع للصوت واكتب النسخة النهائية المنظفة مباشرة.
-القواعد الصارمة:
-1. حافظ على اللهجة المصرية العامية كما نطقها المتحدث تماماً بدون تحويل للفصحى.
-2. اكتب أي مصطلحات إنجليزية أو تقنية أو طبية بالحروف الإنجليزية الصحيحة (ولو قبلها أداة تعريف اكتبها هكذا: الـ default، الـ prompt).
-3. احذف تماماً أي تلعثم أو حشو (آآآ، إممم)، واحذف أي تكرار غير مقصود للكلمات أو تصحيح ذاتي واكتب المعنى المقصود الصحيح فقط.
-4. ضع علامات الترقيم المناسبة (، ؟ : .) والتنوين الصحيح (أصلًا، جدًا).
-5. قسّم الكلام الطويل لفقرات منطقية، ولو المتحدث بيسرد عناصر أو أسئلة أو اختيارات ورا بعض حولها تلقائياً لقائمة نقطية تبدأ بـ (- ).
-6. أرجِع النص النهائي المنظف فقط بدون أي مقدمات أو شروحات أو علامات تنصيص."""
+    data class GeminiVoiceConfig(
+        val model: String = DEFAULT_MODEL,
+        val thinkingLevel: String = THINKING_LEVEL_MINIMAL,
+        val thinkingBudget: Int = DEFAULT_THINKING_BUDGET,
+        val prompt: String = DEFAULT_PROMPT,
+        val temperature: Double? = null,
+        val maxOutputTokens: Int = DEFAULT_MAX_OUTPUT_TOKENS,
+        val timeoutSeconds: Int = DEFAULT_TIMEOUT_SECONDS,
+    )
+
+    fun endpointUrl(modelName: String): String {
+        val cleanModel = modelName.trim().removePrefix("models/").ifEmpty { DEFAULT_MODEL }
+        return "https://generativelanguage.googleapis.com/v1beta/models/$cleanModel:generateContent"
+    }
+
+    /** Gemini 2.5 models use numeric thinkingBudget; Gemini 3.x / Helium / 4 use thinkingLevel. */
+    fun usesNumericThinkingBudget(modelId: String): Boolean =
+        modelId.trim().removePrefix("models/").lowercase().startsWith("gemini-2.5")
+
+    /** Models like gemini-4-neon do not support MINIMAL thinking level and require at least LOW. */
+    fun supportsMinimalThinkingLevel(modelId: String): Boolean {
+        val id = modelId.trim().removePrefix("models/").lowercase()
+        return !id.startsWith("gemini-4")
+    }
+
+    fun resolveThinkingLevel(modelId: String, requestedLevel: String): String {
+        val normalized = when (requestedLevel.trim().uppercase()) {
+            THINKING_LEVEL_MINIMAL -> THINKING_LEVEL_MINIMAL
+            THINKING_LEVEL_LOW -> THINKING_LEVEL_LOW
+            THINKING_LEVEL_MEDIUM -> THINKING_LEVEL_MEDIUM
+            THINKING_LEVEL_HIGH -> THINKING_LEVEL_HIGH
+            else -> THINKING_LEVEL_MINIMAL
+        }
+        return if (normalized == THINKING_LEVEL_MINIMAL && !supportsMinimalThinkingLevel(modelId)) {
+            THINKING_LEVEL_LOW
+        } else {
+            normalized
+        }
+    }
+
+    /** Newer models (gemini-3.5-flash-lite, gemini-3.6-flash, gemini-4*) reject or deprecate custom temperature. */
+    fun supportsCustomTemperature(modelId: String): Boolean {
+        val id = modelId.trim().removePrefix("models/").lowercase()
+        return id != "gemini-3.5-flash-lite" &&
+            id != "gemini-3.6-flash" &&
+            !id.startsWith("gemini-4")
+    }
+
+    fun parseOptionalTemperature(raw: String?): Double? {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty()) return null
+        val value = trimmed.toDoubleOrNull() ?: return null
+        if (!value.isFinite() || value < 0.0 || value > 2.0) return null
+        return value
+    }
 
     /**
-     * Builds the Gemini generateContent JSON request payload with inline audio data and
-     * thinkingConfig.thinkingLevel = "MINIMAL" (never deprecated thinkingBudget).
+     * Builds the Gemini generateContent JSON request payload honoring the user's model,
+     * model-aware thinkingConfig, prompt, maxOutputTokens, and optional temperature.
      */
     fun buildGenerateContentRequestJson(
         audioBase64: String,
+        config: GeminiVoiceConfig = GeminiVoiceConfig(),
         mimeType: String = AUDIO_MIME_TYPE,
     ): String {
+        val effectivePrompt = config.prompt.trim().ifEmpty { DEFAULT_PROMPT }
+        val effectiveModel = config.model.trim().removePrefix("models/").ifEmpty { DEFAULT_MODEL }
         val payload = buildJsonObject {
             put("system_instruction", buildJsonObject {
                 put("parts", buildJsonArray {
                     add(buildJsonObject {
-                        put("text", buildSystemPrompt())
+                        put("text", effectivePrompt)
                     })
                 })
             })
@@ -78,8 +143,17 @@ object GeminiVoiceProtocol {
             })
             put("generationConfig", buildJsonObject {
                 put("thinkingConfig", buildJsonObject {
-                    put("thinkingLevel", THINKING_LEVEL_MINIMAL)
+                    if (usesNumericThinkingBudget(effectiveModel)) {
+                        put("thinkingBudget", config.thinkingBudget)
+                    } else {
+                        put("thinkingLevel", resolveThinkingLevel(effectiveModel, config.thinkingLevel))
+                    }
                 })
+                put("maxOutputTokens", config.maxOutputTokens.coerceAtLeast(1))
+                val temp = config.temperature
+                if (temp != null && temp.isFinite() && supportsCustomTemperature(effectiveModel)) {
+                    put("temperature", temp.coerceIn(0.0, 2.0))
+                }
             })
         }
         return payload.toString()
@@ -106,6 +180,24 @@ object GeminiVoiceProtocol {
             sb.toString().trim().takeIf { it.isNotEmpty() }
         } catch (_: Exception) {
             null
+        }
+    }
+
+    /** Extracts a concise HTTP + Gemini API error string so users see exact model/tier errors. */
+    fun extractApiErrorMessage(httpCode: Int, responseBody: String): String {
+        val apiMessage = try {
+            Json.parseToJsonElement(responseBody)
+                .jsonObject["error"]?.jsonObject
+                ?.get("message")?.jsonPrimitive?.contentOrNull
+                ?.trim()
+        } catch (_: Exception) {
+            null
+        }
+        return if (!apiMessage.isNullOrEmpty()) {
+            val shortMsg = if (apiMessage.length > 140) apiMessage.take(137) + "..." else apiMessage
+            "HTTP $httpCode: $shortMsg"
+        } else {
+            "HTTP $httpCode"
         }
     }
 

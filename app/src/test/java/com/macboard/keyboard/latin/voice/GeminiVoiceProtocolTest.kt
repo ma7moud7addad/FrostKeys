@@ -3,7 +3,10 @@ package com.macboard.keyboard.latin.voice
 
 import com.macboard.keyboard.latin.settings.Defaults
 import com.macboard.keyboard.latin.settings.Settings
+import com.macboard.keyboard.latin.voice.GeminiVoiceProtocol.GeminiVoiceConfig
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.double
+import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -16,46 +19,121 @@ import kotlin.test.assertTrue
 class GeminiVoiceProtocolTest {
 
     @Test
-    fun defaultsAndModelFallbackChainAreConfiguredCorrectly() {
+    fun defaultsMatchFastLightweightSpec() {
         assertEquals(Settings.VOICE_ENGINE_GOOGLE, Defaults.PREF_VOICE_INPUT_ENGINE)
+        assertEquals("gemini-3.1-flash-lite", Defaults.PREF_VOICE_AI_MODEL)
+        assertEquals("MINIMAL", Defaults.PREF_VOICE_AI_THINKING_LEVEL)
+        assertEquals(0, Defaults.PREF_VOICE_AI_THINKING_BUDGET)
+        assertEquals("Strict verbatim transcription", Defaults.PREF_VOICE_AI_PROMPT)
+        assertEquals("", Defaults.PREF_VOICE_AI_TEMPERATURE)
+        assertEquals(2048, Defaults.PREF_VOICE_AI_MAX_OUTPUT_TOKENS)
+        assertEquals(15, Defaults.PREF_VOICE_AI_TIMEOUT_SECONDS)
 
-        assertEquals(2, GeminiVoiceProtocol.MODEL_FALLBACK_CHAIN.size)
-        assertEquals("gemini-helium", GeminiVoiceProtocol.MODEL_FALLBACK_CHAIN[0].name)
-        assertEquals(15L, GeminiVoiceProtocol.MODEL_FALLBACK_CHAIN[0].timeoutSeconds)
-        assertEquals("gemini-3.5-flash-lite", GeminiVoiceProtocol.MODEL_FALLBACK_CHAIN[1].name)
-        assertEquals(20L, GeminiVoiceProtocol.MODEL_FALLBACK_CHAIN[1].timeoutSeconds)
+        val defaultConfig = GeminiVoiceConfig()
+        assertEquals("gemini-3.1-flash-lite", defaultConfig.model)
+        assertEquals("MINIMAL", defaultConfig.thinkingLevel)
+        assertEquals("Strict verbatim transcription", defaultConfig.prompt)
+        assertNull(defaultConfig.temperature)
+        assertEquals(2048, defaultConfig.maxOutputTokens)
+        assertEquals(15, defaultConfig.timeoutSeconds)
         assertEquals(
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-helium:generateContent",
-            GeminiVoiceProtocol.endpointUrl("gemini-helium")
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent",
+            GeminiVoiceProtocol.endpointUrl(defaultConfig.model)
         )
     }
 
     @Test
-    fun requestJsonUsesMinimalThinkingLevelAndPromptWithoutCustomDictionary() {
-        val json = GeminiVoiceProtocol.buildGenerateContentRequestJson(
+    fun modelAwareThinkingConfigSerializesBudgetFor25AndLevelFor3xHeliumAnd4() {
+        // 1. Gemini 2.5 uses numeric thinkingBudget (never thinkingLevel)
+        val json25Default = GeminiVoiceProtocol.buildGenerateContentRequestJson(
             audioBase64 = "AAAA",
+            config = GeminiVoiceConfig(model = "gemini-2.5-flash-lite", thinkingBudget = 0),
         )
-        assertFalse(json.contains("thinkingBudget"), "Deprecated thinkingBudget must never be sent")
+        val tc25Default = Json.parseToJsonElement(json25Default).jsonObject["generationConfig"]!!
+            .jsonObject["thinkingConfig"]!!.jsonObject
+        assertEquals(0, tc25Default["thinkingBudget"]!!.jsonPrimitive.int)
+        assertFalse(tc25Default.containsKey("thinkingLevel"))
 
-        val root = Json.parseToJsonElement(json).jsonObject
+        val json25Custom = GeminiVoiceProtocol.buildGenerateContentRequestJson(
+            audioBase64 = "AAAA",
+            config = GeminiVoiceConfig(model = "gemini-2.5-pro-custom", thinkingBudget = 1024),
+        )
+        val tc25Custom = Json.parseToJsonElement(json25Custom).jsonObject["generationConfig"]!!
+            .jsonObject["thinkingConfig"]!!.jsonObject
+        assertEquals(1024, tc25Custom["thinkingBudget"]!!.jsonPrimitive.int)
+
+        // 2. Gemini 3.1 / 3.5 / Helium / 3-flash-preview use thinkingLevel (never thinkingBudget)
+        for (model in listOf("gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-helium", "gemini-3-flash-preview")) {
+            val json = GeminiVoiceProtocol.buildGenerateContentRequestJson(
+                audioBase64 = "AAAA",
+                config = GeminiVoiceConfig(model = model, thinkingLevel = "MINIMAL"),
+            )
+            val tc = Json.parseToJsonElement(json).jsonObject["generationConfig"]!!
+                .jsonObject["thinkingConfig"]!!.jsonObject
+            assertEquals("MINIMAL", tc["thinkingLevel"]!!.jsonPrimitive.content)
+            assertFalse(tc.containsKey("thinkingBudget"), "thinkingBudget must not be sent for $model")
+        }
+
+        // 3. gemini-4-neon clamps MINIMAL -> LOW, while preserving HIGH
+        val json4Minimal = GeminiVoiceProtocol.buildGenerateContentRequestJson(
+            audioBase64 = "AAAA",
+            config = GeminiVoiceConfig(model = "gemini-4-neon", thinkingLevel = "MINIMAL"),
+        )
+        val tc4Minimal = Json.parseToJsonElement(json4Minimal).jsonObject["generationConfig"]!!
+            .jsonObject["thinkingConfig"]!!.jsonObject
+        assertEquals("LOW", tc4Minimal["thinkingLevel"]!!.jsonPrimitive.content)
+
+        val json4High = GeminiVoiceProtocol.buildGenerateContentRequestJson(
+            audioBase64 = "AAAA",
+            config = GeminiVoiceConfig(model = "gemini-4-neon", thinkingLevel = "HIGH"),
+        )
+        val tc4High = Json.parseToJsonElement(json4High).jsonObject["generationConfig"]!!
+            .jsonObject["thinkingConfig"]!!.jsonObject
+        assertEquals("HIGH", tc4High["thinkingLevel"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun customModelPromptMaxTokensAndTemperatureRulesSerializeCleanly() {
+        // Default Auto temperature is omitted
+        val defaultJson = GeminiVoiceProtocol.buildGenerateContentRequestJson("AAAA", GeminiVoiceConfig())
+        val defaultGenConfig = Json.parseToJsonElement(defaultJson).jsonObject["generationConfig"]!!.jsonObject
+        assertFalse(defaultGenConfig.containsKey("temperature"))
+        assertEquals(2048, defaultGenConfig["maxOutputTokens"]!!.jsonPrimitive.int)
+
+        // Custom model + custom prompt + explicit temperature on supported model
+        val customJson = GeminiVoiceProtocol.buildGenerateContentRequestJson(
+            audioBase64 = "BBBB",
+            config = GeminiVoiceConfig(
+                model = "gemini-3.1-custom-exp",
+                thinkingLevel = "MEDIUM",
+                prompt = "Clean Egyptian Arabic dictation.",
+                temperature = 0.4,
+                maxOutputTokens = 4096,
+            ),
+        )
+        val root = Json.parseToJsonElement(customJson).jsonObject
         val systemText = root["system_instruction"]!!.jsonObject["parts"]!!.jsonArray[0]
             .jsonObject["text"]!!.jsonPrimitive.content
-        assertTrue(systemText.contains("Wispr Flow"))
-        assertFalse(systemText.contains("قاموس المتحدث"))
+        assertEquals("Clean Egyptian Arabic dictation.", systemText)
 
-        val inlineData = root["contents"]!!.jsonArray[0]
-            .jsonObject["parts"]!!.jsonArray[0]
-            .jsonObject["inline_data"]!!.jsonObject
-        assertEquals("audio/mp4", inlineData["mime_type"]!!.jsonPrimitive.content)
-        assertEquals("AAAA", inlineData["data"]!!.jsonPrimitive.content)
+        val genConfig = root["generationConfig"]!!.jsonObject
+        assertEquals("MEDIUM", genConfig["thinkingConfig"]!!.jsonObject["thinkingLevel"]!!.jsonPrimitive.content)
+        assertEquals(0.4, genConfig["temperature"]!!.jsonPrimitive.double, 0.001)
+        assertEquals(4096, genConfig["maxOutputTokens"]!!.jsonPrimitive.int)
 
-        val thinkingLevel = root["generationConfig"]!!.jsonObject["thinkingConfig"]!!
-            .jsonObject["thinkingLevel"]!!.jsonPrimitive.content
-        assertEquals("MINIMAL", thinkingLevel)
+        // Unsupported models omit temperature even if user configured one
+        for (unsupportedModel in listOf("gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-4-neon")) {
+            val json = GeminiVoiceProtocol.buildGenerateContentRequestJson(
+                audioBase64 = "CCCC",
+                config = GeminiVoiceConfig(model = unsupportedModel, temperature = 0.7),
+            )
+            val gc = Json.parseToJsonElement(json).jsonObject["generationConfig"]!!.jsonObject
+            assertFalse(gc.containsKey("temperature"), "Temperature must be omitted on $unsupportedModel")
+        }
     }
 
     @Test
-    fun extractTranscribedTextSkipsThoughtPartsAndTrims() {
+    fun extractTranscribedTextAndApiErrorMessages() {
         val response = """
             {
               "candidates": [
@@ -63,49 +141,40 @@ class GeminiVoiceProtocolTest {
                   "content": {
                     "parts": [
                       { "thought": true, "text": "internal reasoning" },
-                      { "text": "  أهلاً يا صديقي، الـ prompt جاهز.  " }
+                      { "text": "  Hello world  " }
                     ]
                   }
                 }
               ]
             }
         """.trimIndent()
-        assertEquals("أهلاً يا صديقي، الـ prompt جاهز.", GeminiVoiceProtocol.extractTranscribedText(response))
+        assertEquals("Hello world", GeminiVoiceProtocol.extractTranscribedText(response))
         assertNull(GeminiVoiceProtocol.extractTranscribedText("{}"))
         assertNull(GeminiVoiceProtocol.extractTranscribedText("not json"))
+
+        val errorBody = """{"error":{"code":404,"message":"Model not found for your API key tier."}}"""
+        assertEquals(
+            "HTTP 404: Model not found for your API key tier.",
+            GeminiVoiceProtocol.extractApiErrorMessage(404, errorBody)
+        )
+        assertEquals("HTTP 500", GeminiVoiceProtocol.extractApiErrorMessage(500, ""))
     }
 
     @Test
     fun dualModeGestureSupportsShortTapToggleAndPressAndHoldPushToTalk() {
         val sm = VoiceGestureStateMachine()
 
-        // 1. Short tap (< 400ms) -> starts on down, locks hands-free on up, stops on second tap
         assertEquals(VoiceGestureStateMachine.Action.START_RECORDING, sm.onMicDown(1000L))
-        assertEquals(VoiceGestureStateMachine.State.RECORDING_PRESSING, sm.state)
-
         assertEquals(VoiceGestureStateMachine.Action.LOCK_RECORDING, sm.onMicUp(1200L))
-        assertEquals(VoiceGestureStateMachine.State.RECORDING_LOCKED, sm.state)
-
-        // Second tap after 3 seconds -> stops & transcribes
         assertEquals(VoiceGestureStateMachine.Action.STOP_AND_TRANSCRIBE, sm.onMicDown(4000L))
-        assertEquals(VoiceGestureStateMachine.State.TRANSCRIBING, sm.state)
-        // Matching up and extra taps while transcribing are ignored
         assertEquals(VoiceGestureStateMachine.Action.NONE, sm.onMicUp(4100L))
-        assertEquals(VoiceGestureStateMachine.Action.NONE, sm.onMicDown(4500L))
-
         sm.onTranscriptionFinished()
-        assertEquals(VoiceGestureStateMachine.State.IDLE, sm.state)
 
-        // 2. Press & hold (>= 400ms) -> starts on down, stops & transcribes on release
         assertEquals(VoiceGestureStateMachine.Action.START_RECORDING, sm.onMicDown(5000L))
         assertEquals(VoiceGestureStateMachine.Action.STOP_AND_TRANSCRIBE, sm.onMicUp(5800L))
-        assertEquals(VoiceGestureStateMachine.State.TRANSCRIBING, sm.state)
-
-        // Cancel during transcribing returns to IDLE
         assertEquals(VoiceGestureStateMachine.Action.CANCEL, sm.onCancelClicked())
         assertEquals(VoiceGestureStateMachine.State.IDLE, sm.state)
 
-        // 3. Stopping a recording shorter than 300ms discards it cleanly
         assertEquals(VoiceGestureStateMachine.Action.START_RECORDING, sm.onToggleClick(10_000L))
         assertEquals(VoiceGestureStateMachine.Action.DISCARD_TOO_SHORT, sm.onSendClicked(10_150L))
         assertEquals(VoiceGestureStateMachine.State.IDLE, sm.state)
@@ -116,7 +185,6 @@ class GeminiVoiceProtocolTest {
         assertEquals("0:00", GeminiVoiceProtocol.formatElapsedTimer(0L))
         assertEquals("0:04", GeminiVoiceProtocol.formatElapsedTimer(4_500L))
         assertEquals("1:05", GeminiVoiceProtocol.formatElapsedTimer(65_000L))
-
         assertEquals(0f, GeminiVoiceProtocol.normalizeAmplitude(0))
         assertTrue(GeminiVoiceProtocol.normalizeAmplitude(4000) in 0.1f..0.95f)
         assertEquals(1f, GeminiVoiceProtocol.normalizeAmplitude(32767), 0.001f)

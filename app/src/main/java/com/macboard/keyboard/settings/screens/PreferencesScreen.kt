@@ -104,6 +104,24 @@ fun PreferencesScreen(
             Settings.PREF_KEYPRESS_SOUND_VOLUME else null,
         Settings.PREF_SOUND_ON_VOICE_INPUT,
         Settings.PREF_VOICE_INPUT_ENGINE,
+        if (prefs.getString(Settings.PREF_VOICE_INPUT_ENGINE, Defaults.PREF_VOICE_INPUT_ENGINE) == Settings.VOICE_ENGINE_GEMINI)
+            Settings.PREF_VOICE_AI_MODEL else null,
+        if (prefs.getString(Settings.PREF_VOICE_INPUT_ENGINE, Defaults.PREF_VOICE_INPUT_ENGINE) == Settings.VOICE_ENGINE_GEMINI) {
+            val activeVoiceModel = prefs.getString(Settings.PREF_VOICE_AI_MODEL, Defaults.PREF_VOICE_AI_MODEL)
+                .orEmpty().ifEmpty { Defaults.PREF_VOICE_AI_MODEL }
+            if (com.macboard.keyboard.latin.voice.GeminiVoiceProtocol.usesNumericThinkingBudget(activeVoiceModel))
+                Settings.PREF_VOICE_AI_THINKING_BUDGET
+            else
+                Settings.PREF_VOICE_AI_THINKING_LEVEL
+        } else null,
+        if (prefs.getString(Settings.PREF_VOICE_INPUT_ENGINE, Defaults.PREF_VOICE_INPUT_ENGINE) == Settings.VOICE_ENGINE_GEMINI)
+            Settings.PREF_VOICE_AI_PROMPT else null,
+        if (prefs.getString(Settings.PREF_VOICE_INPUT_ENGINE, Defaults.PREF_VOICE_INPUT_ENGINE) == Settings.VOICE_ENGINE_GEMINI)
+            Settings.PREF_VOICE_AI_TEMPERATURE else null,
+        if (prefs.getString(Settings.PREF_VOICE_INPUT_ENGINE, Defaults.PREF_VOICE_INPUT_ENGINE) == Settings.VOICE_ENGINE_GEMINI)
+            Settings.PREF_VOICE_AI_MAX_OUTPUT_TOKENS else null,
+        if (prefs.getString(Settings.PREF_VOICE_INPUT_ENGINE, Defaults.PREF_VOICE_INPUT_ENGINE) == Settings.VOICE_ENGINE_GEMINI)
+            Settings.PREF_VOICE_AI_TIMEOUT_SECONDS else null,
         Settings.PREF_SAVE_SUBTYPE_PER_APP,
         Settings.PREF_SHOW_EMOJI_DESCRIPTIONS,
         R.string.settings_category_additional_keys,
@@ -193,6 +211,232 @@ fun createPreferencesSettings(context: Context) = listOf(
                     permissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
                 }
             }
+        )
+    },
+    Setting(context, Settings.PREF_VOICE_AI_MODEL, R.string.voice_ai_model_title) { setting ->
+        val ctx = LocalContext.current
+        val prefs = ctx.prefs()
+        val currentModel = prefs.getString(setting.key, Defaults.PREF_VOICE_AI_MODEL)
+            .orEmpty().ifEmpty { Defaults.PREF_VOICE_AI_MODEL }
+        var showModelList by remember { mutableStateOf(false) }
+        var showCustomInput by remember { mutableStateOf(false) }
+        val presetItems = listOf(
+            "gemini-3.1-flash-lite" to stringResource(R.string.voice_ai_model_desc_31_lite),
+            "gemini-3.5-flash-lite" to stringResource(R.string.voice_ai_model_desc_35_lite),
+            "gemini-2.5-flash-lite" to stringResource(R.string.voice_ai_model_desc_25_lite),
+            "gemini-helium" to stringResource(R.string.voice_ai_model_desc_helium),
+            "gemini-3-flash-preview" to stringResource(R.string.voice_ai_model_desc_3_flash),
+            "gemini-3.6-flash" to stringResource(R.string.voice_ai_model_desc_36_flash),
+            "gemini-4-neon" to stringResource(R.string.voice_ai_model_desc_4_neon),
+            com.macboard.keyboard.latin.voice.GeminiVoiceProtocol.CUSTOM_MODEL_SENTINEL to
+                stringResource(R.string.voice_ai_model_custom),
+        )
+        Preference(
+            name = setting.title,
+            description = currentModel,
+            onClick = { showModelList = true }
+        )
+        if (showModelList) {
+            val isPreset = com.macboard.keyboard.latin.voice.GeminiVoiceProtocol.PRESET_MODELS.contains(currentModel)
+            val selectedEntry = if (isPreset) {
+                presetItems.firstOrNull { it.first == currentModel }
+            } else {
+                presetItems.last()
+            }
+            com.macboard.keyboard.settings.dialogs.ListPickerDialog(
+                onDismissRequest = { showModelList = false },
+                items = presetItems,
+                selectedItem = selectedEntry,
+                onItemSelected = { picked ->
+                    if (picked.first == com.macboard.keyboard.latin.voice.GeminiVoiceProtocol.CUSTOM_MODEL_SENTINEL) {
+                        showCustomInput = true
+                    } else {
+                        prefs.edit { putString(setting.key, picked.first) }
+                    }
+                },
+                title = { Text(setting.title) },
+                getItemName = {
+                    if (it.first == com.macboard.keyboard.latin.voice.GeminiVoiceProtocol.CUSTOM_MODEL_SENTINEL) {
+                        it.second
+                    } else {
+                        it.first
+                    }
+                },
+                getItemDescription = {
+                    if (it.first == com.macboard.keyboard.latin.voice.GeminiVoiceProtocol.CUSTOM_MODEL_SENTINEL) {
+                        if (!isPreset) currentModel else null
+                    } else {
+                        it.second
+                    }
+                },
+            )
+        }
+        if (showCustomInput) {
+            val isPreset = com.macboard.keyboard.latin.voice.GeminiVoiceProtocol.PRESET_MODELS.contains(currentModel)
+            com.macboard.keyboard.settings.dialogs.TextInputDialog(
+                onDismissRequest = { showCustomInput = false },
+                onConfirmed = { text ->
+                    val cleaned = text.trim()
+                    if (cleaned.isNotEmpty()) {
+                        prefs.edit { putString(setting.key, cleaned) }
+                    }
+                },
+                title = { Text(stringResource(R.string.voice_ai_model_custom)) },
+                description = { Text(stringResource(R.string.voice_ai_model_custom_hint)) },
+                initialText = if (isPreset) "" else currentModel,
+                singleLine = true,
+                checkTextValid = { it.trim().isNotEmpty() },
+                neutralButtonText = stringResource(R.string.reset_to_default),
+                onNeutral = { prefs.edit { putString(setting.key, Defaults.PREF_VOICE_AI_MODEL) } },
+            )
+        }
+    },
+    Setting(context, Settings.PREF_VOICE_AI_THINKING_LEVEL, R.string.voice_ai_thinking_level_title) { setting ->
+        val prefs = LocalContext.current.prefs()
+        val activeModel = prefs.getString(Settings.PREF_VOICE_AI_MODEL, Defaults.PREF_VOICE_AI_MODEL)
+            .orEmpty().ifEmpty { Defaults.PREF_VOICE_AI_MODEL }
+        val supportsMinimal = com.macboard.keyboard.latin.voice.GeminiVoiceProtocol.supportsMinimalThinkingLevel(activeModel)
+        val levelItems = buildList {
+            if (supportsMinimal) {
+                add(stringResource(R.string.voice_ai_thinking_minimal) to com.macboard.keyboard.latin.voice.GeminiVoiceProtocol.THINKING_LEVEL_MINIMAL)
+            }
+            add(stringResource(R.string.voice_ai_thinking_low) to com.macboard.keyboard.latin.voice.GeminiVoiceProtocol.THINKING_LEVEL_LOW)
+            add(stringResource(R.string.voice_ai_thinking_medium) to com.macboard.keyboard.latin.voice.GeminiVoiceProtocol.THINKING_LEVEL_MEDIUM)
+            add(stringResource(R.string.voice_ai_thinking_high) to com.macboard.keyboard.latin.voice.GeminiVoiceProtocol.THINKING_LEVEL_HIGH)
+        }
+        val effectiveDefault = if (supportsMinimal) Defaults.PREF_VOICE_AI_THINKING_LEVEL else com.macboard.keyboard.latin.voice.GeminiVoiceProtocol.THINKING_LEVEL_LOW
+        if (!supportsMinimal && prefs.getString(setting.key, Defaults.PREF_VOICE_AI_THINKING_LEVEL) == com.macboard.keyboard.latin.voice.GeminiVoiceProtocol.THINKING_LEVEL_MINIMAL) {
+            prefs.edit { putString(setting.key, com.macboard.keyboard.latin.voice.GeminiVoiceProtocol.THINKING_LEVEL_LOW) }
+        }
+        ListPreference(
+            setting = setting,
+            items = levelItems,
+            default = effectiveDefault,
+        )
+    },
+    Setting(context, Settings.PREF_VOICE_AI_THINKING_BUDGET, R.string.voice_ai_thinking_budget_title) { setting ->
+        val prefs = LocalContext.current.prefs()
+        val currentBudget = prefs.getInt(setting.key, Defaults.PREF_VOICE_AI_THINKING_BUDGET)
+        var showDialog by remember { mutableStateOf(false) }
+        Preference(
+            name = setting.title,
+            description = currentBudget.toString(),
+            onClick = { showDialog = true }
+        )
+        if (showDialog) {
+            com.macboard.keyboard.settings.dialogs.TextInputDialog(
+                onDismissRequest = { showDialog = false },
+                onConfirmed = { text ->
+                    text.trim().toIntOrNull()?.takeIf { it >= -1 }?.let { budget ->
+                        prefs.edit { putInt(setting.key, budget) }
+                    }
+                },
+                title = { Text(setting.title) },
+                description = { Text(stringResource(R.string.voice_ai_thinking_budget_info)) },
+                initialText = currentBudget.toString(),
+                singleLine = true,
+                keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
+                checkTextValid = { s -> s.trim().toIntOrNull()?.let { it >= -1 } == true },
+                neutralButtonText = stringResource(R.string.reset_to_default),
+                onNeutral = { prefs.edit { putInt(setting.key, Defaults.PREF_VOICE_AI_THINKING_BUDGET) } },
+            )
+        }
+    },
+    Setting(context, Settings.PREF_VOICE_AI_PROMPT, R.string.voice_ai_prompt_title) { setting ->
+        val prefs = LocalContext.current.prefs()
+        val currentPrompt = prefs.getString(setting.key, Defaults.PREF_VOICE_AI_PROMPT)
+            .orEmpty().ifEmpty { Defaults.PREF_VOICE_AI_PROMPT }
+        var showDialog by remember { mutableStateOf(false) }
+        Preference(
+            name = setting.title,
+            description = currentPrompt.lineSequence().firstOrNull()?.take(80) ?: Defaults.PREF_VOICE_AI_PROMPT,
+            onClick = { showDialog = true }
+        )
+        if (showDialog) {
+            com.macboard.keyboard.settings.dialogs.TextInputDialog(
+                onDismissRequest = { showDialog = false },
+                onConfirmed = { text ->
+                    val cleaned = text.trim().ifEmpty { Defaults.PREF_VOICE_AI_PROMPT }
+                    prefs.edit { putString(setting.key, cleaned) }
+                },
+                title = { Text(setting.title) },
+                initialText = currentPrompt,
+                singleLine = false,
+                checkTextValid = { it.trim().isNotEmpty() },
+                neutralButtonText = stringResource(R.string.reset_to_default),
+                onNeutral = { prefs.edit { putString(setting.key, Defaults.PREF_VOICE_AI_PROMPT) } },
+            )
+        }
+    },
+    Setting(context, Settings.PREF_VOICE_AI_TEMPERATURE, R.string.voice_ai_temperature_title) { setting ->
+        val prefs = LocalContext.current.prefs()
+        val rawTemp = prefs.getString(setting.key, Defaults.PREF_VOICE_AI_TEMPERATURE).orEmpty().trim()
+        var showDialog by remember { mutableStateOf(false) }
+        Preference(
+            name = setting.title,
+            description = rawTemp.ifEmpty { stringResource(R.string.voice_ai_temperature_auto) },
+            onClick = { showDialog = true }
+        )
+        if (showDialog) {
+            com.macboard.keyboard.settings.dialogs.TextInputDialog(
+                onDismissRequest = { showDialog = false },
+                onConfirmed = { text ->
+                    val cleaned = text.trim()
+                    if (cleaned.isEmpty()) {
+                        prefs.edit { putString(setting.key, "") }
+                    } else {
+                        com.macboard.keyboard.latin.voice.GeminiVoiceProtocol.parseOptionalTemperature(cleaned)?.let {
+                            prefs.edit { putString(setting.key, cleaned) }
+                        }
+                    }
+                },
+                title = { Text(setting.title) },
+                description = { Text(stringResource(R.string.voice_ai_temperature_info)) },
+                initialText = rawTemp,
+                singleLine = true,
+                keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal,
+                checkTextValid = { s ->
+                    val t = s.trim()
+                    t.isEmpty() || com.macboard.keyboard.latin.voice.GeminiVoiceProtocol.parseOptionalTemperature(t) != null
+                },
+                neutralButtonText = stringResource(R.string.reset_to_default),
+                onNeutral = { prefs.edit { putString(setting.key, Defaults.PREF_VOICE_AI_TEMPERATURE) } },
+            )
+        }
+    },
+    Setting(context, Settings.PREF_VOICE_AI_MAX_OUTPUT_TOKENS, R.string.voice_ai_max_tokens_title) { setting ->
+        val prefs = LocalContext.current.prefs()
+        val currentTokens = prefs.getInt(setting.key, Defaults.PREF_VOICE_AI_MAX_OUTPUT_TOKENS)
+        var showDialog by remember { mutableStateOf(false) }
+        Preference(
+            name = setting.title,
+            description = currentTokens.toString(),
+            onClick = { showDialog = true }
+        )
+        if (showDialog) {
+            com.macboard.keyboard.settings.dialogs.TextInputDialog(
+                onDismissRequest = { showDialog = false },
+                onConfirmed = { text ->
+                    text.trim().toIntOrNull()?.takeIf { it in 1..65536 }?.let { tokens ->
+                        prefs.edit { putInt(setting.key, tokens) }
+                    }
+                },
+                title = { Text(setting.title) },
+                description = { Text(stringResource(R.string.voice_ai_max_tokens_info)) },
+                initialText = currentTokens.toString(),
+                singleLine = true,
+                keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
+                checkTextValid = { s -> s.trim().toIntOrNull()?.let { it in 1..65536 } == true },
+                neutralButtonText = stringResource(R.string.reset_to_default),
+                onNeutral = { prefs.edit { putInt(setting.key, Defaults.PREF_VOICE_AI_MAX_OUTPUT_TOKENS) } },
+            )
+        }
+    },
+    Setting(context, Settings.PREF_VOICE_AI_TIMEOUT_SECONDS, R.string.voice_ai_timeout_title) { setting ->
+        ListPreference(
+            setting = setting,
+            items = com.macboard.keyboard.latin.voice.GeminiVoiceProtocol.TIMEOUT_OPTIONS_SECONDS.map { "${it}s" to it },
+            default = Defaults.PREF_VOICE_AI_TIMEOUT_SECONDS,
         )
     },
     Setting(context, Settings.PREF_SHOW_EMOJI_DESCRIPTIONS, R.string.show_emoji_descriptions) {

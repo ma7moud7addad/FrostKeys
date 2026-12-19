@@ -76,6 +76,13 @@ public final class Settings implements SharedPreferences.OnSharedPreferenceChang
     public static final String PREF_VOICE_INPUT_ENGINE = "voice_input_engine";
     public static final String VOICE_ENGINE_GOOGLE = "google";
     public static final String VOICE_ENGINE_GEMINI = "gemini";
+    public static final String PREF_VOICE_AI_MODEL = "voice_ai_model";
+    public static final String PREF_VOICE_AI_THINKING_LEVEL = "voice_ai_thinking_level";
+    public static final String PREF_VOICE_AI_THINKING_BUDGET = "voice_ai_thinking_budget";
+    public static final String PREF_VOICE_AI_PROMPT = "voice_ai_prompt";
+    public static final String PREF_VOICE_AI_TEMPERATURE = "voice_ai_temperature";
+    public static final String PREF_VOICE_AI_MAX_OUTPUT_TOKENS = "voice_ai_max_output_tokens";
+    public static final String PREF_VOICE_AI_TIMEOUT_SECONDS = "voice_ai_timeout_seconds";
     public static final String PREF_SUGGEST_EMOJIS = "suggest_emojis";
     public static final String PREF_INLINE_EMOJI_SEARCH = "inline_emoji_search";
     public static final String PREF_SHOW_EMOJI_DESCRIPTIONS = "show_emoji_descriptions";

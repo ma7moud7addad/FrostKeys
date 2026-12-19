@@ -315,6 +315,21 @@ class AiVoiceInputManager(
 
         val prefs = context.prefs()
         val apiKey = prefs.getString(CloudManager.PREF_GEMINI_API_KEY, "").orEmpty().trim()
+        val config = GeminiVoiceProtocol.GeminiVoiceConfig(
+            model = prefs.getString(Settings.PREF_VOICE_AI_MODEL, Defaults.PREF_VOICE_AI_MODEL)
+                .orEmpty().trim().ifEmpty { Defaults.PREF_VOICE_AI_MODEL },
+            thinkingLevel = prefs.getString(Settings.PREF_VOICE_AI_THINKING_LEVEL, Defaults.PREF_VOICE_AI_THINKING_LEVEL)
+                .orEmpty().ifEmpty { Defaults.PREF_VOICE_AI_THINKING_LEVEL },
+            thinkingBudget = prefs.getInt(Settings.PREF_VOICE_AI_THINKING_BUDGET, Defaults.PREF_VOICE_AI_THINKING_BUDGET),
+            prompt = prefs.getString(Settings.PREF_VOICE_AI_PROMPT, Defaults.PREF_VOICE_AI_PROMPT)
+                .orEmpty().ifEmpty { Defaults.PREF_VOICE_AI_PROMPT },
+            temperature = GeminiVoiceProtocol.parseOptionalTemperature(
+                prefs.getString(Settings.PREF_VOICE_AI_TEMPERATURE, Defaults.PREF_VOICE_AI_TEMPERATURE)
+            ),
+            maxOutputTokens = prefs.getInt(Settings.PREF_VOICE_AI_MAX_OUTPUT_TOKENS, Defaults.PREF_VOICE_AI_MAX_OUTPUT_TOKENS),
+            timeoutSeconds = prefs.getInt(Settings.PREF_VOICE_AI_TIMEOUT_SECONDS, Defaults.PREF_VOICE_AI_TIMEOUT_SECONDS)
+                .coerceIn(5, 120),
+        )
 
         ioExecutor.execute {
             var transcribedText: String? = null
@@ -330,15 +345,16 @@ class AiVoiceInputManager(
                         val audioBase64 = Base64.encodeToString(audioBytes, Base64.NO_WRAP)
                         val requestJson = GeminiVoiceProtocol.buildGenerateContentRequestJson(
                             audioBase64 = audioBase64,
+                            config = config,
                         )
-                        val result = executeWithFallback(apiKey, requestJson, token)
+                        val result = executeModelRequest(apiKey, config, requestJson, token)
                         transcribedText = result.first
                         errorMessage = result.second
                     }
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "AI voice transcription failed", e)
-                errorMessage = context.getString(R.string.voice_ai_failed)
+                errorMessage = e.message?.takeIf { it.isNotBlank() } ?: context.getString(R.string.voice_ai_failed)
             } finally {
                 deleteFileSafely(audioFile)
                 activeCall = null
@@ -358,60 +374,60 @@ class AiVoiceInputManager(
         }
     }
 
-    private fun executeWithFallback(
+    private fun executeModelRequest(
         apiKey: String,
+        config: GeminiVoiceProtocol.GeminiVoiceConfig,
         requestJson: String,
         token: Int,
     ): Pair<String?, String?> {
+        if (isDestroyed || token != sessionToken) {
+            return Pair(null, null)
+        }
         val jsonMediaType = "application/json; charset=utf-8".toMediaType()
-        var lastError: String? = null
+        val url = GeminiVoiceProtocol.endpointUrl(config.model)
+        val request = Request.Builder()
+            .url(url)
+            .header("Content-Type", "application/json")
+            .header("x-goog-api-key", apiKey)
+            .post(requestJson.toRequestBody(jsonMediaType))
+            .build()
 
-        for (model in GeminiVoiceProtocol.MODEL_FALLBACK_CHAIN) {
-            if (isDestroyed || token != sessionToken) {
-                return Pair(null, null)
-            }
-            val url = GeminiVoiceProtocol.endpointUrl(model.name)
-            val request = Request.Builder()
-                .url(url)
-                .header("Content-Type", "application/json")
-                .header("x-goog-api-key", apiKey)
-                .post(requestJson.toRequestBody(jsonMediaType))
-                .build()
+        val timeoutSec = config.timeoutSeconds.toLong()
+        val client = CloudManager.client.newBuilder()
+            .connectTimeout(CONNECT_TIMEOUT_SECONDS.coerceAtMost(timeoutSec), TimeUnit.SECONDS)
+            .readTimeout(timeoutSec, TimeUnit.SECONDS)
+            .writeTimeout(timeoutSec, TimeUnit.SECONDS)
+            .callTimeout(timeoutSec, TimeUnit.SECONDS)
+            .build()
 
-            val perModelClient = CloudManager.client.newBuilder()
-                .connectTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-                .readTimeout(model.timeoutSeconds, TimeUnit.SECONDS)
-                .writeTimeout(model.timeoutSeconds, TimeUnit.SECONDS)
-                .callTimeout(model.timeoutSeconds, TimeUnit.SECONDS)
-                .build()
-
-            val call = perModelClient.newCall(request)
-            activeCall = call
-            try {
-                call.execute().use { response ->
-                    val body = response.body?.string().orEmpty()
-                    if (response.isSuccessful) {
-                        val extracted = GeminiVoiceProtocol.extractTranscribedText(body)
-                        if (!extracted.isNullOrEmpty()) {
-                            return Pair(extracted, null)
-                        }
-                        Log.w(TAG, "Model ${model.name} returned empty transcription body")
-                        lastError = context.getString(R.string.voice_ai_failed)
+        val call = client.newCall(request)
+        activeCall = call
+        return try {
+            call.execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (response.isSuccessful) {
+                    val extracted = GeminiVoiceProtocol.extractTranscribedText(body)
+                    if (!extracted.isNullOrEmpty()) {
+                        Pair(extracted, null)
                     } else {
-                        Log.w(TAG, "Model ${model.name} HTTP ${response.code}: ${body.take(200)}")
-                        lastError = context.getString(R.string.voice_ai_failed)
+                        Log.w(TAG, "Model ${config.model} returned empty transcription body")
+                        Pair(null, context.getString(R.string.voice_ai_failed))
                     }
+                } else {
+                    val conciseError = GeminiVoiceProtocol.extractApiErrorMessage(response.code, body)
+                    Log.w(TAG, "Model ${config.model} failed: $conciseError")
+                    Pair(null, conciseError)
                 }
-            } catch (e: Exception) {
-                if (call.isCanceled() || token != sessionToken) {
-                    return Pair(null, null)
-                }
-                Log.w(TAG, "Model ${model.name} request failed: ${e.message}")
-                lastError = context.getString(R.string.voice_ai_failed)
+            }
+        } catch (e: Exception) {
+            if (call.isCanceled() || token != sessionToken) {
+                Pair(null, null)
+            } else {
+                Log.w(TAG, "Model ${config.model} request error: ${e.message}")
+                val msg = e.message?.takeIf { it.isNotBlank() } ?: context.getString(R.string.voice_ai_failed)
+                Pair(null, msg)
             }
         }
-
-        return Pair(null, lastError ?: context.getString(R.string.voice_ai_failed))
     }
 
     private fun stopRecorderSafely(): Boolean {
