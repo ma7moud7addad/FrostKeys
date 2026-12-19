@@ -1,7 +1,7 @@
 [
   [
-    { "label": "space", "width": -1 },
-    { "label": "delete", "width": 0.15 },
-    { "label": "action", "width": 0.15 }
+    { "$": "text_key", "label": "space", "width": -1 },
+    { "$": "text_key", "label": "delete", "type": "character", "width": 0.15 },
+    { "$": "text_key", "label": "action", "width": 0.15 }
   ]
 ]
