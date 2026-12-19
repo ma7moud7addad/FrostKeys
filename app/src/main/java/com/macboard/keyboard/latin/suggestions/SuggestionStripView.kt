@@ -630,7 +630,8 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
         setToolbarButtonsActivatedStateOnPrefChange(toolbar, key)
         if (key == Settings.PREF_ALWAYS_INCOGNITO_MODE
             || key == Settings.PREF_PINNED_TOOLBAR_KEYS
-            || key == Settings.PREF_PERSISTENT_TOOLBAR_KEY)
+            || key == Settings.PREF_PERSISTENT_TOOLBAR_KEY
+            || key == Settings.PREF_BOTTOM_ACTION_BAR)
             GlobalScope.launch {
                 delay(10)
                 withContext(Dispatchers.Main) {
@@ -722,10 +723,26 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
         if (dragRemoveOverlay?.isDragActive() == true) return
         AudioAndHapticFeedbackManager.getInstance().performHapticAndAudioFeedback(KeyCode.NOT_SPECIFIED, this, HapticEvent.KEY_PRESS)
         if (view.id == R.id.access_point_trigger_btn) {
-            KeyboardSwitcher.getInstance().onToggleKeyboard(KeyboardSwitcher.KeyboardSwitchState.ACCESS_POINT)
-            // Update icon based on resulting state (back arrow when menu is open, grid when closed)
-            val isMenuOpen = KeyboardSwitcher.getInstance().isShowingAccessPointMenu
-            setAccessPointIcon(isMenuOpen = isMenuOpen)
+            val switcher = KeyboardSwitcher.getInstance()
+            val role = com.macboard.keyboard.keyboard.BottomActionBarView.resolveTopLeftStripRole(
+                bottomActionBarEnabled = Settings.getValues().mShowBottomActionBar,
+                isAccessPointMenuOpen = switcher.isShowingAccessPointMenu,
+            )
+            when (role) {
+                com.macboard.keyboard.keyboard.BottomActionBarView.TopLeftStripRole.EMOJI -> {
+                    listener.onCodeInput(
+                        KeyCode.EMOJI,
+                        Constants.SUGGESTION_STRIP_COORDINATE,
+                        Constants.SUGGESTION_STRIP_COORDINATE,
+                        false
+                    )
+                }
+                com.macboard.keyboard.keyboard.BottomActionBarView.TopLeftStripRole.BACK_FROM_ACCESS_POINT,
+                com.macboard.keyboard.keyboard.BottomActionBarView.TopLeftStripRole.ACCESS_POINT_MENU -> {
+                    switcher.onToggleKeyboard(KeyboardSwitcher.KeyboardSwitchState.ACCESS_POINT)
+                    setAccessPointIcon(isMenuOpen = switcher.isShowingAccessPointMenu)
+                }
+            }
             return
         }
         val tag = view.tag
@@ -1254,14 +1271,32 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
 
     private fun setAccessPointIcon(isMenuOpen: Boolean) {
         isAccessPointMenuOpen = isMenuOpen
-        val colors = Settings.getValues().mColors
-        val drawable = if (isMenuOpen) {
-            androidx.core.content.ContextCompat.getDrawable(context, R.drawable.ic_arrow_back)?.mutate()
-        } else {
-            androidx.core.content.ContextCompat.getDrawable(context, R.drawable.ic_access_point_grid)?.mutate()
+        val values = Settings.getValues()
+        val colors = values.mColors
+        val role = com.macboard.keyboard.keyboard.BottomActionBarView.resolveTopLeftStripRole(
+            bottomActionBarEnabled = values.mShowBottomActionBar,
+            isAccessPointMenuOpen = isMenuOpen,
+        )
+        val drawable = when (role) {
+            com.macboard.keyboard.keyboard.BottomActionBarView.TopLeftStripRole.BACK_FROM_ACCESS_POINT -> {
+                accessPointTriggerBtn.contentDescription = "Back"
+                androidx.core.content.ContextCompat.getDrawable(context, R.drawable.ic_arrow_back)?.mutate()
+            }
+            com.macboard.keyboard.keyboard.BottomActionBarView.TopLeftStripRole.EMOJI -> {
+                accessPointTriggerBtn.contentDescription =
+                    ToolbarKey.EMOJI.name.lowercase().getStringResourceOrName("", context)
+                (KeyboardIconsSet.instance.getNewDrawable(ToolbarKey.EMOJI.name, context)
+                    ?: androidx.core.content.ContextCompat.getDrawable(context, R.drawable.sym_keyboard_smiley_rounded))
+                    ?.mutate()
+            }
+            com.macboard.keyboard.keyboard.BottomActionBarView.TopLeftStripRole.ACCESS_POINT_MENU -> {
+                accessPointTriggerBtn.contentDescription = "Access Point Menu"
+                androidx.core.content.ContextCompat.getDrawable(context, R.drawable.ic_access_point_grid)?.mutate()
+            }
         } ?: return
         accessPointTriggerBtn.setImageDrawable(drawable)
         applyAlphabetIconTint(accessPointTriggerBtn, colors)
+        applySpecialKeyCircleBackground(accessPointTriggerBtn, colors)
         applySuggestionStripButtonIconSizing(accessPointTriggerBtn)
         updateSuggestionContainersVisibility(true)
     }

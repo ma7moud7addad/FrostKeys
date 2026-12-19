@@ -1990,8 +1990,11 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
         if (mBottomActionBarView != null) {
             mBottomActionBarView.setActionListener(slot -> {
                 if (mLatinIME == null) return;
-                if (slot == BottomActionBarView.ActionSlot.SWITCH_KEYBOARD) {
-                    mLatinIME.showInputPickerDialog();
+                if (slot == BottomActionBarView.ActionSlot.ACCESS_POINT_MENU) {
+                    onToggleKeyboard(KeyboardSwitchState.ACCESS_POINT);
+                    if (mSuggestionStripView != null) {
+                        mSuggestionStripView.setAccessPointMenuOpen(isShowingAccessPointMenu());
+                    }
                 } else if (slot == BottomActionBarView.ActionSlot.VOICE_INPUT) {
                     mLatinIME.mKeyboardActionListener.onCodeInput(
                             com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode.VOICE_INPUT,
@@ -2075,6 +2078,9 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
         mBottomActionBarView.setVisibility(show ? View.VISIBLE : View.GONE);
         if (show) {
             mBottomActionBarView.applyTheme(values.mColors);
+        }
+        if (mSuggestionStripView != null) {
+            mSuggestionStripView.setAccessPointMenuOpen(isShowingAccessPointMenu());
         }
     }
 

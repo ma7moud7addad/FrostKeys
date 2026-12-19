@@ -6,7 +6,6 @@ import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.PorterDuff
 import android.graphics.drawable.Drawable
-import android.graphics.drawable.RippleDrawable
 import android.util.AttributeSet
 import android.view.Gravity
 import android.view.ViewGroup
@@ -14,7 +13,6 @@ import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
 import androidx.core.content.ContextCompat
-import androidx.core.graphics.ColorUtils
 import androidx.core.graphics.drawable.DrawableCompat
 import com.macboard.keyboard.event.HapticEvent
 import com.macboard.keyboard.keyboard.internal.KeyboardIconsSet
@@ -26,7 +24,7 @@ import com.macboard.keyboard.latin.common.Colors
 import com.macboard.keyboard.latin.utils.ToolbarKey
 
 /**
- * Optional utility action bar displayed below the main keyboard (Switch Keyboard on physical left,
+ * Optional utility action bar displayed below the main keyboard (Access Point Menu on physical left,
  * Microphone / Voice Input on physical right). Always LTR so left/right positions stay fixed across
  * English and Arabic subtypes.
  */
@@ -37,8 +35,14 @@ class BottomActionBarView @JvmOverloads constructor(
 ) : FrameLayout(context, attrs, defStyleAttr) {
 
     enum class ActionSlot {
-        SWITCH_KEYBOARD,
+        ACCESS_POINT_MENU,
         VOICE_INPUT,
+    }
+
+    enum class TopLeftStripRole {
+        BACK_FROM_ACCESS_POINT,
+        EMOJI,
+        ACCESS_POINT_MENU,
     }
 
     interface ActionListener {
@@ -58,6 +62,16 @@ class BottomActionBarView @JvmOverloads constructor(
             isMainKeyboardVisible: Boolean,
             isInSecondaryPanel: Boolean,
         ): Boolean = settingEnabled && isMainFrameVisible && isMainKeyboardVisible && !isInSecondaryPanel
+
+        @JvmStatic
+        fun resolveTopLeftStripRole(
+            bottomActionBarEnabled: Boolean,
+            isAccessPointMenuOpen: Boolean,
+        ): TopLeftStripRole = when {
+            isAccessPointMenuOpen -> TopLeftStripRole.BACK_FROM_ACCESS_POINT
+            bottomActionBarEnabled -> TopLeftStripRole.EMOJI
+            else -> TopLeftStripRole.ACCESS_POINT_MENU
+        }
     }
 
     private val leftButton: ImageButton
@@ -76,8 +90,8 @@ class BottomActionBarView @JvmOverloads constructor(
         val verticalPad = (((BAR_HEIGHT_DP * density).toInt() - iconSizePx) / 2).coerceAtLeast(0)
 
         leftButton = createActionButton(
-            slot = ActionSlot.SWITCH_KEYBOARD,
-            contentDescriptionRes = R.string.spoken_description_language_switch,
+            slot = ActionSlot.ACCESS_POINT_MENU,
+            contentDescriptionText = "Access Point Menu",
             horizontalPad = horizontalPad,
             verticalPad = verticalPad,
         )
@@ -90,7 +104,7 @@ class BottomActionBarView @JvmOverloads constructor(
 
         rightButton = createActionButton(
             slot = ActionSlot.VOICE_INPUT,
-            contentDescriptionRes = R.string.spoken_description_mic,
+            contentDescriptionText = context.getString(R.string.spoken_description_mic),
             horizontalPad = horizontalPad,
             verticalPad = verticalPad,
         )
@@ -109,18 +123,17 @@ class BottomActionBarView @JvmOverloads constructor(
     fun applyTheme(colors: Colors) {
         val iconTint = colors.get(ColorType.KEY_ICON)
 
-        val switchIcon = KeyboardIconsSet.instance.getNewDrawable(KeyboardIconsSet.NAME_LANGUAGE_SWITCH_KEY, context)
-            ?: ContextCompat.getDrawable(context, R.drawable.sym_keyboard_language_switch_lxx)
+        val accessPointIcon = ContextCompat.getDrawable(context, R.drawable.ic_access_point_grid)
         val voiceIcon = KeyboardIconsSet.instance.getNewDrawable(ToolbarKey.VOICE.name, context)
             ?: ContextCompat.getDrawable(context, R.drawable.sym_keyboard_voice_rounded)
 
-        applyButtonStyle(leftButton, switchIcon, iconTint)
+        applyButtonStyle(leftButton, accessPointIcon, iconTint)
         applyButtonStyle(rightButton, voiceIcon, iconTint)
     }
 
     private fun createActionButton(
         slot: ActionSlot,
-        contentDescriptionRes: Int,
+        contentDescriptionText: CharSequence,
         horizontalPad: Int,
         verticalPad: Int,
     ): ImageButton = ImageButton(context).apply {
@@ -128,7 +141,7 @@ class BottomActionBarView @JvmOverloads constructor(
         foreground = null
         setPadding(horizontalPad, verticalPad, horizontalPad, verticalPad)
         scaleType = ImageView.ScaleType.FIT_CENTER
-        contentDescription = context.getString(contentDescriptionRes)
+        contentDescription = contentDescriptionText
         setOnClickListener { view ->
             AudioAndHapticFeedbackManager.getInstance().performHapticAndAudioFeedback(
                 KeyCode.NOT_SPECIFIED,
