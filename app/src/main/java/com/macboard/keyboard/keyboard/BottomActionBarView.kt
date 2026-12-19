@@ -57,7 +57,7 @@ class BottomActionBarView @JvmOverloads constructor(
     }
 
     companion object {
-        const val BAR_HEIGHT_DP = 40f
+        const val BAR_HEIGHT_DP = 44f
         private const val BUTTON_WIDTH_DP = 48f
         private const val EDGE_MARGIN_DP = 16f
         private const val ICON_SIZE_DP = 21f

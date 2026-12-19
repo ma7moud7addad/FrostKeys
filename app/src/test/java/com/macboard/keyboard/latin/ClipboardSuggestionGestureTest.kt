@@ -157,7 +157,7 @@ class ClipboardSuggestionGestureTest {
     }
 
     @Test
-    fun bottomActionBarMatches40dpRowHeight() {
-        assertEquals(40f, BottomActionBarView.BAR_HEIGHT_DP)
+    fun bottomActionBarUses44dpHeight() {
+        assertEquals(44f, BottomActionBarView.BAR_HEIGHT_DP)
     }
 }

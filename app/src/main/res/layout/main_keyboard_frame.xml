@@ -110,7 +110,7 @@
     <com.macboard.keyboard.keyboard.BottomActionBarView
         android:id="@+id/bottom_action_bar"
         android:layout_width="match_parent"
-        android:layout_height="@dimen/config_main_suggestion_strip_height"
+        android:layout_height="44dp"
         android:layoutDirection="ltr"
         android:visibility="gone" />
 
