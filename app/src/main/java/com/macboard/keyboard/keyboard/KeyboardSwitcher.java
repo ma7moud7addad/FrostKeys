@@ -2003,6 +2003,26 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
                             false);
                 }
             });
+            mBottomActionBarView.setVoiceTouchListener(new BottomActionBarView.VoiceTouchListener() {
+                @Override
+                public boolean onVoiceButtonDown() {
+                    return mLatinIME != null && mLatinIME.onAiVoiceButtonDown();
+                }
+
+                @Override
+                public void onVoiceButtonUp() {
+                    if (mLatinIME != null) {
+                        mLatinIME.onAiVoiceButtonUp();
+                    }
+                }
+
+                @Override
+                public void onVoiceButtonCancel() {
+                    if (mLatinIME != null) {
+                        mLatinIME.onAiVoiceButtonCancel();
+                    }
+                }
+            });
             updateBottomActionBar();
         }
 
@@ -2081,6 +2101,12 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
         }
         if (mSuggestionStripView != null) {
             mSuggestionStripView.setAccessPointMenuOpen(isShowingAccessPointMenu());
+        }
+    }
+
+    public void setBottomActionBarVoiceActive(final boolean active) {
+        if (mBottomActionBarView != null) {
+            mBottomActionBarView.setVoiceActive(active);
         }
     }
 

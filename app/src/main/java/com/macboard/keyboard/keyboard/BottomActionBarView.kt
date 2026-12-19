@@ -49,11 +49,19 @@ class BottomActionBarView @JvmOverloads constructor(
         fun onBottomActionClicked(slot: ActionSlot)
     }
 
+    interface VoiceTouchListener {
+        /** Returns true if handled by dual-mode AI Voice (suppressing normal onClick). */
+        fun onVoiceButtonDown(): Boolean
+        fun onVoiceButtonUp()
+        fun onVoiceButtonCancel()
+    }
+
     companion object {
         const val BAR_HEIGHT_DP = 40f
         private const val BUTTON_WIDTH_DP = 48f
         private const val EDGE_MARGIN_DP = 16f
         private const val ICON_SIZE_DP = 21f
+        private const val ACTIVE_VOICE_TINT = 0xFFE53935.toInt()
 
         @JvmStatic
         fun shouldShow(
@@ -77,6 +85,9 @@ class BottomActionBarView @JvmOverloads constructor(
     private val leftButton: ImageButton
     private val rightButton: ImageButton
     private var actionListener: ActionListener? = null
+    private var voiceTouchListener: VoiceTouchListener? = null
+    private var isVoiceActive: Boolean = false
+    private var lastColors: Colors? = null
 
     init {
         layoutDirection = LAYOUT_DIRECTION_LTR
@@ -108,6 +119,7 @@ class BottomActionBarView @JvmOverloads constructor(
             horizontalPad = horizontalPad,
             verticalPad = verticalPad,
         )
+        installVoiceTouchHandling(rightButton)
         addView(
             rightButton,
             LayoutParams(buttonWidthPx, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END or Gravity.CENTER_VERTICAL).apply {
@@ -120,15 +132,58 @@ class BottomActionBarView @JvmOverloads constructor(
         actionListener = listener
     }
 
+    fun setVoiceTouchListener(listener: VoiceTouchListener?) {
+        voiceTouchListener = listener
+    }
+
+    fun setVoiceActive(active: Boolean) {
+        if (isVoiceActive == active) return
+        isVoiceActive = active
+        lastColors?.let { applyTheme(it) }
+    }
+
     fun applyTheme(colors: Colors) {
+        lastColors = colors
         val iconTint = colors.get(ColorType.KEY_ICON)
+        val voiceTint = if (isVoiceActive) ACTIVE_VOICE_TINT else iconTint
 
         val accessPointIcon = ContextCompat.getDrawable(context, R.drawable.ic_access_point_grid)
         val voiceIcon = KeyboardIconsSet.instance.getNewDrawable(ToolbarKey.VOICE.name, context)
             ?: ContextCompat.getDrawable(context, R.drawable.sym_keyboard_voice_rounded)
 
         applyButtonStyle(leftButton, accessPointIcon, iconTint)
-        applyButtonStyle(rightButton, voiceIcon, iconTint)
+        applyButtonStyle(rightButton, voiceIcon, voiceTint)
+    }
+
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    private fun installVoiceTouchHandling(button: ImageButton) {
+        var handledByDualMode = false
+        button.setOnTouchListener { view, event ->
+            val listener = voiceTouchListener ?: return@setOnTouchListener false
+            when (event.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    handledByDualMode = listener.onVoiceButtonDown()
+                    if (handledByDualMode) {
+                        AudioAndHapticFeedbackManager.getInstance()
+                            .performHapticFeedback(view, HapticEvent.KEY_PRESS)
+                    }
+                    handledByDualMode
+                }
+                android.view.MotionEvent.ACTION_UP -> {
+                    if (!handledByDualMode) return@setOnTouchListener false
+                    handledByDualMode = false
+                    listener.onVoiceButtonUp()
+                    true
+                }
+                android.view.MotionEvent.ACTION_CANCEL -> {
+                    if (!handledByDualMode) return@setOnTouchListener false
+                    handledByDualMode = false
+                    listener.onVoiceButtonCancel()
+                    true
+                }
+                else -> handledByDualMode
+            }
+        }
     }
 
     private fun createActionButton(

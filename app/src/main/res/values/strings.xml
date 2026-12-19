@@ -30,6 +30,17 @@
     <string name="sound_on_keypress">Sound on keypress</string>
     <string name="sound_on_voice_input">Sound on voice input</string>
     <string name="sound_on_voice_input_summary">When off, MacBoard temporarily mutes media, system, and notification audio during voice input to suppress recognizer tones. This may also mute other sounds and may not work with every recognition service.</string>
+    <string name="voice_input_engine_title">Voice input</string>
+    <string name="voice_input_engine_google">Google Voice Typing</string>
+    <string name="voice_input_engine_gemini">Gemini AI Voice</string>
+    <string name="voice_custom_dictionary_title">Voice custom dictionary</string>
+    <string name="voice_custom_dictionary_summary">Comma-separated words to recognize accurately</string>
+    <string name="voice_ai_transcribing">Transcribing...</string>
+    <string name="voice_ai_cloud_disabled">Enable Cloud &amp; AI Features and add your Gemini API Key in settings.</string>
+    <string name="voice_ai_too_short">Recording too short</string>
+    <string name="voice_ai_failed">Transcription failed. Please try again.</string>
+    <string name="voice_ai_cancel">Cancel</string>
+    <string name="voice_ai_send">Send</string>
     <!-- Option to suggest emojis -->
     <string name="suggest_emojis">Suggest emojis</string>
     <!-- Description for option to suggest emojis -->

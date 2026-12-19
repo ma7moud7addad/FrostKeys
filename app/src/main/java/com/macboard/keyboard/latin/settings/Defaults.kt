@@ -52,6 +52,8 @@ object Defaults {
     const val PREF_VIBRATE_IN_DND_MODE = false
     const val PREF_SOUND_ON = false
     const val PREF_SOUND_ON_VOICE_INPUT = true
+    const val PREF_VOICE_INPUT_ENGINE = Settings.VOICE_ENGINE_GOOGLE
+    const val PREF_VOICE_CUSTOM_DICTIONARY = "MacroDroid, Termux, prompt, macros, theme"
     const val PREF_SUGGEST_EMOJIS = true
     const val PREF_INLINE_EMOJI_SEARCH = true
     const val PREF_SHOW_EMOJI_DESCRIPTIONS = true

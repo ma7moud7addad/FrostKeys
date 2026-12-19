@@ -73,6 +73,10 @@ public final class Settings implements SharedPreferences.OnSharedPreferenceChang
     public static final String PREF_VIBRATE_IN_DND_MODE = "vibrate_in_dnd_mode";
     public static final String PREF_SOUND_ON = "sound_on";
     public static final String PREF_SOUND_ON_VOICE_INPUT = "sound_on_voice_input";
+    public static final String PREF_VOICE_INPUT_ENGINE = "voice_input_engine";
+    public static final String VOICE_ENGINE_GOOGLE = "google";
+    public static final String VOICE_ENGINE_GEMINI = "gemini";
+    public static final String PREF_VOICE_CUSTOM_DICTIONARY = "voice_custom_dictionary";
     public static final String PREF_SUGGEST_EMOJIS = "suggest_emojis";
     public static final String PREF_INLINE_EMOJI_SEARCH = "inline_emoji_search";
     public static final String PREF_SHOW_EMOJI_DESCRIPTIONS = "show_emoji_descriptions";

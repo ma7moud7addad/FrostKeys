@@ -103,6 +103,9 @@ fun PreferencesScreen(
         if (prefs.getBoolean(Settings.PREF_SOUND_ON, Defaults.PREF_SOUND_ON))
             Settings.PREF_KEYPRESS_SOUND_VOLUME else null,
         Settings.PREF_SOUND_ON_VOICE_INPUT,
+        Settings.PREF_VOICE_INPUT_ENGINE,
+        if (prefs.getString(Settings.PREF_VOICE_INPUT_ENGINE, Defaults.PREF_VOICE_INPUT_ENGINE) == Settings.VOICE_ENGINE_GEMINI)
+            Settings.PREF_VOICE_CUSTOM_DICTIONARY else null,
         Settings.PREF_SAVE_SUBTYPE_PER_APP,
         Settings.PREF_SHOW_EMOJI_DESCRIPTIONS,
         R.string.settings_category_additional_keys,
@@ -169,6 +172,38 @@ fun createPreferencesSettings(context: Context) = listOf(
     Setting(context, Settings.PREF_SOUND_ON_VOICE_INPUT, R.string.sound_on_voice_input,
         R.string.sound_on_voice_input_summary) {
         SwitchPreference(it, Defaults.PREF_SOUND_ON_VOICE_INPUT)
+    },
+    Setting(context, Settings.PREF_VOICE_INPUT_ENGINE, R.string.voice_input_engine_title) { setting ->
+        val ctx = LocalContext.current
+        val permissionLauncher = rememberLauncherForActivityResult(
+            ActivityResultContracts.RequestPermission()
+        ) { /* Permission result handled dynamically when recording starts if still denied */ }
+        ListPreference(
+            setting = setting,
+            items = listOf(
+                stringResource(R.string.voice_input_engine_google) to Settings.VOICE_ENGINE_GOOGLE,
+                stringResource(R.string.voice_input_engine_gemini) to Settings.VOICE_ENGINE_GEMINI,
+            ),
+            default = Defaults.PREF_VOICE_INPUT_ENGINE,
+            onChanged = { selectedEngine ->
+                if (selectedEngine == Settings.VOICE_ENGINE_GEMINI &&
+                    androidx.core.content.ContextCompat.checkSelfPermission(
+                        ctx,
+                        android.Manifest.permission.RECORD_AUDIO
+                    ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                ) {
+                    permissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+                }
+            }
+        )
+    },
+    Setting(
+        context,
+        Settings.PREF_VOICE_CUSTOM_DICTIONARY,
+        R.string.voice_custom_dictionary_title,
+        R.string.voice_custom_dictionary_summary
+    ) {
+        com.macboard.keyboard.settings.preferences.TextInputPreference(it, Defaults.PREF_VOICE_CUSTOM_DICTIONARY)
     },
     Setting(context, Settings.PREF_SHOW_EMOJI_DESCRIPTIONS, R.string.show_emoji_descriptions) {
         SwitchPreferenceWithEmojiDictWarning(it, Defaults.PREF_SHOW_EMOJI_DESCRIPTIONS)

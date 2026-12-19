@@ -204,6 +204,11 @@ public class LatinIME extends InputMethodService implements
     private VoiceInputManager.State mVoiceInputState = VoiceInputManager.State.STOPPED;
     private Locale mVoiceInputLocale = Locale.getDefault();
     private float mVoiceInputLevel;
+    private com.macboard.keyboard.latin.voice.AiVoiceInputManager mAiVoiceInputManager;
+    private com.macboard.keyboard.latin.voice.VoiceGestureStateMachine.State mAiVoiceState =
+            com.macboard.keyboard.latin.voice.VoiceGestureStateMachine.State.IDLE;
+    private String mAiVoiceElapsedText = "";
+    private float mAiVoiceLevel;
 
     private RichInputMethodManager mRichImm;
     final KeyboardSwitcher mKeyboardSwitcher;
@@ -677,6 +682,50 @@ public class LatinIME extends InputMethodService implements
                         Toast.makeText(LatinIME.this, message, Toast.LENGTH_SHORT).show();
                     }
                 });
+        mAiVoiceInputManager = new com.macboard.keyboard.latin.voice.AiVoiceInputManager(this,
+                new com.macboard.keyboard.latin.voice.AiVoiceInputManager.Listener() {
+                    @Override
+                    public void onStateChanged(
+                            com.macboard.keyboard.latin.voice.VoiceGestureStateMachine.State state,
+                            String elapsedText,
+                            float audioLevel) {
+                        mAiVoiceState = state;
+                        mAiVoiceElapsedText = elapsedText;
+                        mAiVoiceLevel = audioLevel;
+                        mKeyboardSwitcher.setBottomActionBarVoiceActive(
+                                state != com.macboard.keyboard.latin.voice.VoiceGestureStateMachine.State.IDLE);
+                        updateVoiceInputStatusView();
+                    }
+
+                    @Override
+                    public void onTranscriptionResult(String text) {
+                        final android.view.inputmethod.InputConnection ic = getCurrentInputConnection();
+                        if (ic != null && text != null && !text.isEmpty()) {
+                            ic.commitText(text, 1);
+                        }
+                    }
+
+                    @Override
+                    public void onPermissionRequired() {
+                        final Intent permissionIntent = new Intent(LatinIME.this,
+                                VoiceInputPermissionActivity.class);
+                        permissionIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                                | Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS);
+                        try {
+                            startActivity(permissionIntent);
+                        } catch (RuntimeException e) {
+                            Log.e(TAG, "Could not request microphone permission for AI Voice", e);
+                            if (mAiVoiceInputManager != null) {
+                                mAiVoiceInputManager.onPermissionResult(false);
+                            }
+                        }
+                    }
+
+                    @Override
+                    public void onError(String message) {
+                        Toast.makeText(LatinIME.this, message, Toast.LENGTH_SHORT).show();
+                    }
+                });
         mClipboardHistoryManager.onCreate();
         mHandler.onCreate();
         if (FoldableUtils.INSTANCE.isFoldable())
@@ -940,6 +989,10 @@ public class LatinIME extends InputMethodService implements
             mVoiceInputManager.destroy();
             mVoiceInputManager = null;
         }
+        if (mAiVoiceInputManager != null) {
+            mAiVoiceInputManager.destroy();
+            mAiVoiceInputManager = null;
+        }
         sInstance = null;
         mHandler.removeCallbacksAndMessages(null);
         mInputLogic.onDestroy();
@@ -1097,6 +1150,35 @@ public class LatinIME extends InputMethodService implements
     public void onVoiceInputPermissionResult(final boolean granted) {
         if (mVoiceInputManager != null)
             mVoiceInputManager.onPermissionResult(granted);
+        if (mAiVoiceInputManager != null)
+            mAiVoiceInputManager.onPermissionResult(granted);
+    }
+
+    public boolean isGeminiVoiceEngineSelected() {
+        final String engine = KtxKt.prefs(this).getString(
+                Settings.PREF_VOICE_INPUT_ENGINE,
+                com.macboard.keyboard.latin.settings.Defaults.PREF_VOICE_INPUT_ENGINE);
+        return Settings.VOICE_ENGINE_GEMINI.equals(engine);
+    }
+
+    public boolean onAiVoiceButtonDown() {
+        if (!isGeminiVoiceEngineSelected() || mAiVoiceInputManager == null) {
+            return false;
+        }
+        mAiVoiceInputManager.onMicDown();
+        return true;
+    }
+
+    public void onAiVoiceButtonUp() {
+        if (mAiVoiceInputManager != null) {
+            mAiVoiceInputManager.onMicUp();
+        }
+    }
+
+    public void onAiVoiceButtonCancel() {
+        if (mAiVoiceInputManager != null) {
+            mAiVoiceInputManager.onCancelClicked();
+        }
     }
 
     private Locale getActiveKeyboardLocale() {
@@ -1118,6 +1200,32 @@ public class LatinIME extends InputMethodService implements
     private void updateVoiceInputStatusView() {
         if (!hasSuggestionStripView())
             return;
+        if (mAiVoiceState != com.macboard.keyboard.latin.voice.VoiceGestureStateMachine.State.IDLE) {
+            final Locale activeLocale = getActiveKeyboardLocale();
+            final boolean isArabic = "ar".equals(activeLocale.getLanguage());
+            final Locale uiLocale = isArabic ? Locale.forLanguageTag("ar")
+                    : ("en".equals(activeLocale.getLanguage()) ? Locale.forLanguageTag("en") : null);
+            final String transcribingLabel;
+            if (uiLocale == null) {
+                transcribingLabel = getString(R.string.voice_ai_transcribing);
+            } else {
+                final Configuration voiceConfiguration = new Configuration(getResources().getConfiguration());
+                voiceConfiguration.setLocale(uiLocale);
+                transcribingLabel = createConfigurationContext(voiceConfiguration).getString(R.string.voice_ai_transcribing);
+            }
+            mSuggestionStripView.setAiVoiceStatus(
+                    mAiVoiceState,
+                    mAiVoiceElapsedText,
+                    mAiVoiceLevel,
+                    transcribingLabel,
+                    () -> {
+                        if (mAiVoiceInputManager != null) mAiVoiceInputManager.onCancelClicked();
+                    },
+                    () -> {
+                        if (mAiVoiceInputManager != null) mAiVoiceInputManager.onSendClicked();
+                    });
+            return;
+        }
         if (mVoiceInputState == VoiceInputManager.State.STOPPED) {
             mSuggestionStripView.setVoiceInputStatus(null, 0f, false);
             return;
@@ -1240,6 +1348,9 @@ public class LatinIME extends InputMethodService implements
         if (!restarting && mVoiceInputManager != null
                 && !mVoiceInputManager.isPermissionRequestPending())
             mVoiceInputManager.stopAndDiscard();
+        if (!restarting && mAiVoiceInputManager != null
+                && !mAiVoiceInputManager.isPermissionRequestPending())
+            mAiVoiceInputManager.stopAndDiscard();
         super.onStartInput(editorInfo, restarting);
 
         final RichInputMethodSubtype subtypeForApp = editorInfo == null
@@ -1448,6 +1559,9 @@ public class LatinIME extends InputMethodService implements
         mLifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE);
         Log.i(TAG, "onWindowHidden");
 
+        if (mAiVoiceInputManager != null && !mAiVoiceInputManager.isPermissionRequestPending()) {
+            mAiVoiceInputManager.stopAndDiscard();
+        }
         mKeyboardSwitcher.cancelSuggestionDragRemove();
         mKeyboardSwitcher.resetExpandablePanelState();
         mKeyboardSwitcher.clearCachedPersistentEmojis();
@@ -1470,6 +1584,8 @@ public class LatinIME extends InputMethodService implements
     void onFinishInputInternal() {
         if (mVoiceInputManager != null && !mVoiceInputManager.isPermissionRequestPending())
             mVoiceInputManager.stopAndDiscard();
+        if (mAiVoiceInputManager != null && !mAiVoiceInputManager.isPermissionRequestPending())
+            mAiVoiceInputManager.stopAndDiscard();
         super.onFinishInput();
         Log.i(TAG, "onFinishInput");
 
@@ -1483,6 +1599,8 @@ public class LatinIME extends InputMethodService implements
     void onFinishInputViewInternal(final boolean finishingInput) {
         if (mVoiceInputManager != null && !mVoiceInputManager.isPermissionRequestPending())
             mVoiceInputManager.stopAndDiscard();
+        if (mAiVoiceInputManager != null && !mAiVoiceInputManager.isPermissionRequestPending())
+            mAiVoiceInputManager.stopAndDiscard();
         final MainKeyboardView mainKeyboardView = mKeyboardSwitcher.getMainKeyboardView();
         if (mainKeyboardView != null) {
             mainKeyboardView.onDismissPopupKeysPanel();
@@ -1929,8 +2047,13 @@ public class LatinIME extends InputMethodService implements
             }
         }
         if (KeyCode.VOICE_INPUT == event.getKeyCode()) {
-            if (mVoiceInputManager != null)
-                mVoiceInputManager.toggle();
+            if (isGeminiVoiceEngineSelected()) {
+                if (mAiVoiceInputManager != null)
+                    mAiVoiceInputManager.onToggleClick();
+            } else {
+                if (mVoiceInputManager != null)
+                    mVoiceInputManager.toggle();
+            }
             return;
         }
         if (event.getKeyCode() == KeyCode.AI_TOOLS || event.getKeyCode() == -214) {

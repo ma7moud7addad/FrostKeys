@@ -189,6 +189,11 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
     private val voiceStatusOverlay: LinearLayout = findViewById(R.id.voice_input_status_overlay)
     private val voiceStatusText: TextView = findViewById(R.id.voice_input_status_text)
     private val voiceWaveform: AudioWaveformView = findViewById(R.id.voice_input_waveform)
+    private val voiceRecordingDot: View = findViewById(R.id.voice_input_recording_dot)
+    private val voiceTranscribingProgress: android.widget.ProgressBar = findViewById(R.id.voice_input_transcribing_progress)
+    private val voiceCancelBtn: ImageButton = findViewById(R.id.voice_input_cancel_btn)
+    private val voiceSendBtn: ImageButton = findViewById(R.id.voice_input_send_btn)
+    private var voiceDotPulseAnimator: android.animation.ObjectAnimator? = null
     private val pinnedKeys: ComposeView = findViewById(R.id.pinned_keys_container)
     private val suggestionsStrip: ViewGroup = findViewById(R.id.suggestions_strip)
     private val persistentToolbarKey: ImageButton = findViewById(R.id.persistent_toolbar_key)
@@ -915,6 +920,14 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
     }
 
     fun setVoiceInputStatus(text: String?, level: Float, listening: Boolean) {
+        stopVoiceDotPulse()
+        voiceRecordingDot.isVisible = false
+        voiceTranscribingProgress.isVisible = false
+        voiceCancelBtn.isVisible = false
+        voiceSendBtn.isVisible = false
+        voiceCancelBtn.setOnClickListener(null)
+        voiceSendBtn.setOnClickListener(null)
+        voiceWaveform.isVisible = true
         if (text.isNullOrEmpty()) {
             val wasActive = isVoiceInputStatusActive
             isVoiceInputStatusActive = false
@@ -936,6 +949,89 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
         }
         voiceWaveform.setAudioLevel(level)
         voiceWaveform.setListening(listening)
+    }
+
+    fun setAiVoiceStatus(
+        state: com.macboard.keyboard.latin.voice.VoiceGestureStateMachine.State,
+        elapsedText: String,
+        level: Float,
+        transcribingLabel: String,
+        onCancel: Runnable?,
+        onSend: Runnable?,
+    ) {
+        if (state == com.macboard.keyboard.latin.voice.VoiceGestureStateMachine.State.IDLE) {
+            setVoiceInputStatus(null, 0f, false)
+            return
+        }
+        val justActivated = !isVoiceInputStatusActive
+        isVoiceInputStatusActive = true
+        voiceStatusOverlay.isVisible = true
+
+        val colors = Settings.getValues().mColors
+        val iconTint = colors.get(ColorType.KEY_ICON)
+        val textColor = colors.get(ColorType.KEY_TEXT)
+        voiceStatusText.setTextColor(textColor)
+        voiceCancelBtn.imageTintList = android.content.res.ColorStateList.valueOf(iconTint)
+        voiceSendBtn.imageTintList = android.content.res.ColorStateList.valueOf(iconTint)
+        voiceTranscribingProgress.indeterminateTintList = android.content.res.ColorStateList.valueOf(iconTint)
+
+        voiceCancelBtn.isVisible = true
+        voiceCancelBtn.setOnClickListener { onCancel?.run() }
+
+        val isRecording = state == com.macboard.keyboard.latin.voice.VoiceGestureStateMachine.State.RECORDING_PRESSING ||
+            state == com.macboard.keyboard.latin.voice.VoiceGestureStateMachine.State.RECORDING_LOCKED
+        if (isRecording) {
+            voiceTranscribingProgress.isVisible = false
+            voiceRecordingDot.isVisible = true
+            startVoiceDotPulse()
+            voiceStatusText.text = elapsedText
+            voiceStatusText.contentDescription = elapsedText
+            voiceWaveform.isVisible = true
+            voiceWaveform.setAudioLevel(level)
+            voiceWaveform.setListening(true)
+            voiceSendBtn.isVisible = true
+            voiceSendBtn.setOnClickListener { onSend?.run() }
+        } else {
+            // TRANSCRIBING
+            stopVoiceDotPulse()
+            voiceRecordingDot.isVisible = false
+            voiceTranscribingProgress.isVisible = true
+            voiceStatusText.text = transcribingLabel
+            voiceStatusText.contentDescription = transcribingLabel
+            voiceWaveform.isVisible = false
+            voiceWaveform.setAudioLevel(0f)
+            voiceWaveform.setListening(false)
+            voiceSendBtn.isVisible = false
+            voiceSendBtn.setOnClickListener(null)
+        }
+
+        if (justActivated) {
+            toolbarContainer.isVisible = false
+            toolbarExpandKey?.isVisible = false
+            updateSuggestionContainersVisibility(true)
+        }
+    }
+
+    private fun startVoiceDotPulse() {
+        if (voiceRecordingDot.background == null) {
+            voiceRecordingDot.background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(0xFFE53935.toInt())
+            }
+        }
+        if (voiceDotPulseAnimator?.isRunning == true) return
+        voiceDotPulseAnimator = android.animation.ObjectAnimator.ofFloat(voiceRecordingDot, View.ALPHA, 1f, 0.25f).apply {
+            duration = 600L
+            repeatMode = android.animation.ValueAnimator.REVERSE
+            repeatCount = android.animation.ValueAnimator.INFINITE
+            start()
+        }
+    }
+
+    private fun stopVoiceDotPulse() {
+        voiceDotPulseAnimator?.cancel()
+        voiceDotPulseAnimator = null
+        voiceRecordingDot.alpha = 1f
     }
 
     private fun isAccessPointMenuShowing(): Boolean {
