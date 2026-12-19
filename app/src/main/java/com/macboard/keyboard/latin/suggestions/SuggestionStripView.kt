@@ -197,6 +197,8 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
     private val pinnedKeys: ComposeView = findViewById(R.id.pinned_keys_container)
     private val suggestionsStrip: ViewGroup = findViewById(R.id.suggestions_strip)
     private val persistentToolbarKey: ImageButton = findViewById(R.id.persistent_toolbar_key)
+    private val leftOuterDivider: View = findViewById(R.id.suggestion_strip_left_divider)
+    private val rightOuterDivider: View = findViewById(R.id.suggestion_strip_right_divider)
 
     private var composeLifecycleOwner: ComposeLifecycleOwner? = null
     private val slotsState = mutableStateOf<List<Any>>(emptyList())
@@ -257,9 +259,9 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
         // toolbar keys setup
         findViewById<ImageButton>(R.id.access_point_trigger_btn)?.let {
             setupKey(it, colors)
-            applyAlphabetIconTint(it, colors)
-            applySpecialKeyCircleBackground(it, colors)
+            applyOuterStripButtonStyle(it, colors)
         }
+        updateOuterDividers(colors)
         val pinnedDropListener = View.OnDragListener { target, event -> onPinnedToolbarDrag(target, event) }
         suggestionsMiddleContainer.setOnDragListener(pinnedDropListener)
         suggestionsStrip.setOnDragListener(pinnedDropListener)
@@ -916,6 +918,7 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
         activatedStateVersion.value++
         if (persistentToolbarKey.tag == ToolbarKey.VOICE) {
             persistentToolbarKey.isVisible = show
+            updateOuterDividers()
         }
     }
 
@@ -1060,6 +1063,7 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
     }
 
     private fun updateSuggestionContainersVisibility(showSuggestions: Boolean) {
+        updateOuterDividers()
         if (isVoiceInputStatusActive) {
             toolbarContainer.isVisible = false
             suggestionsStrip.isVisible = false
@@ -1108,19 +1112,19 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
         persistentToolbarKey.contentDescription = key.name.lowercase().getStringResourceOrName("", context)
         persistentToolbarKey.setImageDrawable(KeyboardIconsSet.instance.getNewDrawable(key.name, context))
         setupKey(persistentToolbarKey, colors)
-        applyAlphabetIconTint(persistentToolbarKey, colors)
-        applySpecialKeyCircleBackground(persistentToolbarKey, colors)
+        applyOuterStripButtonStyle(persistentToolbarKey, colors)
         updateToolbarButtonActivatedState(persistentToolbarKey)
         persistentToolbarKey.isVisible = key != ToolbarKey.VOICE || settingsValues.mShowsVoiceInputKey
+        updateOuterDividers(colors)
     }
 
     fun updateThemeColors(colors: Colors) {
         colors.setBackground(this, ColorType.STRIP_BACKGROUND)
         findViewById<ImageButton>(R.id.access_point_trigger_btn)?.let {
-            applyAlphabetIconTint(it, colors)
-            applySpecialKeyCircleBackground(it, colors)
+            applyOuterStripButtonStyle(it, colors)
         }
         updatePersistentToolbarKey()
+        updateOuterDividers(colors)
         colorsState.value = colors
         invalidate()
     }
@@ -1311,9 +1315,22 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
         view.background = createToolbarPillBackground(colors)
     }
 
-    private fun applySpecialKeyCircleBackground(view: ImageButton, colors: Colors) {
-        applySuggestionStripButtonIconSizing(view)
-        view.background = createSpecialKeyCircleBackground(colors)
+    private fun applyOuterStripButtonStyle(view: ImageButton, colors: Colors) {
+        view.background = null
+        view.foreground = null
+        applyAlphabetIconTint(view, colors)
+        applySuggestionStripButtonIconSizing(view, iconSizeDp = OUTER_STRIP_ICON_SIZE_DP)
+    }
+
+    private fun updateOuterDividers(colors: Colors = Settings.getValues().mColors) {
+        val dividerColor = androidx.core.graphics.ColorUtils.setAlphaComponent(
+            colors.get(ColorType.KEY_TEXT),
+            OUTER_DIVIDER_ALPHA
+        )
+        leftOuterDivider.setBackgroundColor(dividerColor)
+        rightOuterDivider.setBackgroundColor(dividerColor)
+        leftOuterDivider.isVisible = !isVoiceInputStatusActive && accessPointTriggerBtn.isVisible
+        rightOuterDivider.isVisible = !isVoiceInputStatusActive && persistentToolbarKey.isVisible
     }
 
     private fun applyAlphabetIconTint(view: ImageButton, colors: Colors) {
@@ -1322,15 +1339,17 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
         view.imageTintList = ColorStateList.valueOf(colors.get(ColorType.KEY_TEXT))
     }
 
-    private fun applySuggestionStripButtonIconSizing(view: ImageButton) {
+    private fun applySuggestionStripButtonIconSizing(view: ImageButton, iconSizeDp: Int = 20) {
         view.setMinimumWidth(0)
         view.setMinimumHeight(0)
         view.setPadding(0, 0, 0, 0)
         view.scaleType = android.widget.ImageView.ScaleType.CENTER
         val drawable = view.drawable ?: return
-        if (drawable is FixedSizeDrawable) return
+        val targetSizePx = iconSizeDp.dpToPx(resources)
+        if (drawable is FixedSizeDrawable && drawable.intrinsicWidth == targetSizePx) return
+        val baseDrawable = if (drawable is FixedSizeDrawable) drawable.wrapped else drawable
         val tint = view.imageTintList
-        view.setImageDrawable(FixedSizeDrawable(drawable.mutate(), 20.dpToPx(resources)))
+        view.setImageDrawable(FixedSizeDrawable(baseDrawable.mutate(), targetSizePx))
         view.imageTintList = tint
     }
 
@@ -1345,17 +1364,6 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
             setCornerRadius(cornerRadius)
         }
         return InsetDrawable(background, horizontalInset, verticalInset, horizontalInset, verticalInset)
-    }
-
-    private fun createSpecialKeyCircleBackground(colors: Colors): Drawable {
-        val circle = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(Color.WHITE)
-            colors.setColor(this, ColorType.SPECIAL_KEY_BACKGROUND)
-        }
-        val horizontalInset = 2.dpToPx(resources)
-        val verticalInset = 2.dpToPx(resources)
-        return InsetDrawable(circle, horizontalInset, verticalInset, horizontalInset, verticalInset)
     }
 
     private fun setupKey(view: ImageButton, colors: Colors) {
@@ -1391,9 +1399,7 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
             }
         } ?: return
         accessPointTriggerBtn.setImageDrawable(drawable)
-        applyAlphabetIconTint(accessPointTriggerBtn, colors)
-        applySpecialKeyCircleBackground(accessPointTriggerBtn, colors)
-        applySuggestionStripButtonIconSizing(accessPointTriggerBtn)
+        applyOuterStripButtonStyle(accessPointTriggerBtn, colors)
         updateSuggestionContainersVisibility(true)
     }
 
@@ -1401,12 +1407,14 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
         @JvmField
         var DEBUG_SUGGESTIONS = false
         private const val DEBUG_INFO_TEXT_SIZE_IN_DIP = 6.5f
+        private const val OUTER_STRIP_ICON_SIZE_DP = 25
+        private const val OUTER_DIVIDER_ALPHA = 51 // ~20% opacity
         private val TAG = SuggestionStripView::class.java.simpleName
         private val PinnedDropPlaceholder = Any()
     }
 
     private class FixedSizeDrawable(
-        private val wrapped: Drawable,
+        val wrapped: Drawable,
         private val size: Int
     ) : Drawable() {
         override fun draw(canvas: Canvas) {
