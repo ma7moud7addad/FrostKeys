@@ -36,7 +36,7 @@
             android:contentDescription="Access Point Menu" />
         <View
             android:id="@+id/suggestion_strip_left_divider"
-            android:layout_width="1dp"
+            android:layout_width="2dp"
             android:layout_height="22dp"
             android:layout_gravity="center_vertical"
             android:layout_marginEnd="2dp" />
@@ -157,7 +157,7 @@
         </FrameLayout>
         <View
             android:id="@+id/suggestion_strip_right_divider"
-            android:layout_width="1dp"
+            android:layout_width="2dp"
             android:layout_height="22dp"
             android:layout_gravity="center_vertical"
             android:layout_marginStart="2dp" />

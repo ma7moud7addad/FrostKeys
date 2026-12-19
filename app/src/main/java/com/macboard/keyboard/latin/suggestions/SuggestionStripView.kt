@@ -1327,8 +1327,12 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
             colors.get(ColorType.KEY_TEXT),
             OUTER_DIVIDER_ALPHA
         )
-        leftOuterDivider.setBackgroundColor(dividerColor)
-        rightOuterDivider.setBackgroundColor(dividerColor)
+        val leftDrawable = (leftOuterDivider.background as? TaperedVerticalDividerDrawable)
+            ?: TaperedVerticalDividerDrawable().also { leftOuterDivider.background = it }
+        val rightDrawable = (rightOuterDivider.background as? TaperedVerticalDividerDrawable)
+            ?: TaperedVerticalDividerDrawable().also { rightOuterDivider.background = it }
+        leftDrawable.setColor(dividerColor)
+        rightDrawable.setColor(dividerColor)
         leftOuterDivider.isVisible = !isVoiceInputStatusActive && accessPointTriggerBtn.isVisible
         rightOuterDivider.isVisible = !isVoiceInputStatusActive && persistentToolbarKey.isVisible
     }
@@ -1408,9 +1412,80 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
         var DEBUG_SUGGESTIONS = false
         private const val DEBUG_INFO_TEXT_SIZE_IN_DIP = 6.5f
         private const val OUTER_STRIP_ICON_SIZE_DP = 25
-        private const val OUTER_DIVIDER_ALPHA = 51 // ~20% opacity
+        private const val OUTER_DIVIDER_ALPHA = 72 // ~28% peak center opacity
         private val TAG = SuggestionStripView::class.java.simpleName
         private val PinnedDropPlaceholder = Any()
+    }
+
+    /**
+     * Lightweight anti-aliased spindle divider: sharp 0px tips at top/bottom, reaching full
+     * view width (~2dp) at vertical center with a subtle vertical alpha gradient into the strip.
+     */
+    private class TaperedVerticalDividerDrawable : Drawable() {
+        private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            style = android.graphics.Paint.Style.FILL
+        }
+        private val path = android.graphics.Path()
+        private var peakColor: Int = Color.TRANSPARENT
+
+        fun setColor(color: Int) {
+            if (peakColor == color) return
+            peakColor = color
+            updateGeometryAndShader(bounds)
+            invalidateSelf()
+        }
+
+        override fun onBoundsChange(bounds: android.graphics.Rect) {
+            super.onBoundsChange(bounds)
+            updateGeometryAndShader(bounds)
+        }
+
+        private fun updateGeometryAndShader(b: android.graphics.Rect) {
+            path.reset()
+            val w = b.width().toFloat()
+            val h = b.height().toFloat()
+            if (w <= 0f || h <= 0f) {
+                paint.shader = null
+                return
+            }
+            val top = b.top.toFloat()
+            val bottom = b.bottom.toFloat()
+            val cx = b.exactCenterX()
+            val cy = b.exactCenterY()
+
+            // Quadratic Bezier with control points at cx ± w hits exact x = cx ± w/2 at t = 0.5 (y = cy),
+            // giving full width w at the middle and smooth pointed 0px tips at top and bottom.
+            path.moveTo(cx, top)
+            path.quadTo(cx + w, cy, cx, bottom)
+            path.quadTo(cx - w, cy, cx, top)
+            path.close()
+
+            val transparent = androidx.core.graphics.ColorUtils.setAlphaComponent(peakColor, 0)
+            paint.shader = android.graphics.LinearGradient(
+                cx, top, cx, bottom,
+                intArrayOf(transparent, peakColor, peakColor, transparent),
+                floatArrayOf(0f, 0.28f, 0.72f, 1f),
+                android.graphics.Shader.TileMode.CLAMP
+            )
+        }
+
+        override fun draw(canvas: Canvas) {
+            if (path.isEmpty) return
+            canvas.drawPath(path, paint)
+        }
+
+        override fun setAlpha(alpha: Int) {
+            paint.alpha = alpha
+            invalidateSelf()
+        }
+
+        override fun setColorFilter(colorFilter: ColorFilter?) {
+            paint.colorFilter = colorFilter
+            invalidateSelf()
+        }
+
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity(): Int = android.graphics.PixelFormat.TRANSLUCENT
     }
 
     private class FixedSizeDrawable(
