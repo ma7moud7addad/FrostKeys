@@ -788,6 +788,14 @@ class ClipboardHistoryManager(
         KeyboardTypeface.applyToTextView(textView)
         val density = latinIME.resources.displayMetrics.density
 
+        // Reset any stale visual/animation state before binding.
+        resetClipboardChipState(chipRoot)
+        // Suppress Android's default click/long-click sound effects on the chip; normal single-tap
+        // paste invokes AudioAndHapticFeedbackManager explicitly, while swipe/long-press dismiss is silent.
+        chipRoot.isSoundEffectsEnabled = false
+
+        var isDismissing = false
+
         val pasteClick: View.OnClickListener = when (clip) {
             is RecentClip.Text -> {
                 preview.isGone = true
@@ -797,6 +805,7 @@ class ClipboardHistoryManager(
                 val horizontalPad = (14f * density).toInt()
                 textView.setPaddingRelative(horizontalPad, 0, horizontalPad, 0)
                 View.OnClickListener {
+                    if (isDismissing) return@OnClickListener
                     markClipDismissed(clip)
                     latinIME.onTextInput(clip.content.toString())
                     AudioAndHapticFeedbackManager.getInstance().performHapticAndAudioFeedback(KeyCode.NOT_SPECIFIED, it, HapticEvent.KEY_PRESS)
@@ -811,28 +820,26 @@ class ClipboardHistoryManager(
                 preview.configureRoundedPreview(6f * density)
                 preview.load(clip.uri)
                 View.OnClickListener {
+                    if (isDismissing) return@OnClickListener
                     markClipDismissed(clip)
                     pasteImageClip(clip, chipRoot, it)
                 }
             }
         }
 
-        val dismissChip: (View) -> Unit = { feedbackView ->
-            AudioAndHapticFeedbackManager.getInstance().performHapticAndAudioFeedback(
-                KeyCode.NOT_SPECIFIED,
-                feedbackView,
-                HapticEvent.KEY_PRESS
-            )
+        val dismissChipSilent: () -> Unit = {
+            // Intentionally silent: zero audio feedback on swipe or long-press dismissal.
             markClipDismissed(clip)
             removeClipboardSuggestion()
         }
 
         chipRoot.setOnClickListener(pasteClick)
-        chipRoot.setOnLongClickListener { view ->
-            dismissChip(view)
-            true
-        }
-        installClipboardChipSwipeDismiss(chipRoot, dismissChip)
+        installClipboardChipDismissGestures(
+            chipView = chipRoot,
+            isDismissing = { isDismissing },
+            setDismissing = { isDismissing = it },
+            onDismissSilent = dismissChipSilent
+        )
 
         val colors = latinIME.mSettings.current.mColors
         textView.setTextColor(colors.get(ColorType.KEY_TEXT))
@@ -842,53 +849,222 @@ class ClipboardHistoryManager(
         return clipboardSuggestionView
     }
 
+    private fun resetClipboardChipState(view: View) {
+        view.animate().cancel()
+        view.translationX = 0f
+        view.translationY = 0f
+        view.alpha = 1f
+        view.scaleX = 1f
+        view.scaleY = 1f
+    }
+
     @android.annotation.SuppressLint("ClickableViewAccessibility")
-    private fun installClipboardChipSwipeDismiss(chipView: View, onDismiss: (View) -> Unit) {
+    private fun installClipboardChipDismissGestures(
+        chipView: View,
+        isDismissing: () -> Boolean,
+        setDismissing: (Boolean) -> Unit,
+        onDismissSilent: () -> Unit
+    ) {
         val density = chipView.resources.displayMetrics.density
         val thresholdPx = ClipboardSuggestionGestureHelper.SWIPE_DISMISS_THRESHOLD_DP * density
+        val minFlingVelocityPxPerSec =
+            ClipboardSuggestionGestureHelper.FLING_DISMISS_VELOCITY_DP_PER_SEC * density
         val touchSlopPx = android.view.ViewConfiguration.get(chipView.context).scaledTouchSlop.toFloat()
+        val fastOutLinearIn = android.view.animation.PathInterpolator(0.4f, 0f, 1f, 1f)
+        val decelerate = android.view.animation.DecelerateInterpolator()
+
         var downRawX = 0f
         var downRawY = 0f
-        var dismissedBySwipe = false
-        var swipedDown = false
+        var activeAxis = ClipboardSuggestionGestureHelper.DragAxis.NONE
+        var velocityTracker: android.view.VelocityTracker? = null
+
+        fun recycleVelocityTracker() {
+            velocityTracker?.recycle()
+            velocityTracker = null
+        }
+
+        fun addScreenMovement(ev: android.view.MotionEvent) {
+            val vt = velocityTracker ?: return
+            val screenEv = android.view.MotionEvent.obtain(ev)
+            screenEv.setLocation(ev.rawX, ev.rawY)
+            vt.addMovement(screenEv)
+            screenEv.recycle()
+        }
+
+        fun animateSnapBack(v: View) {
+            v.animate().cancel()
+            v.animate()
+                .translationX(0f)
+                .translationY(0f)
+                .alpha(1f)
+                .scaleX(1f)
+                .scaleY(1f)
+                .setDuration(ClipboardSuggestionGestureHelper.SNAP_BACK_DURATION_MS)
+                .setInterpolator(decelerate)
+                .start()
+        }
+
+        fun animateSwipeExit(v: View, axis: ClipboardSuggestionGestureHelper.DragAxis, dx: Float, vx: Float) {
+            if (isDismissing()) return
+            setDismissing(true)
+            v.isPressed = false
+            val chipWidth = v.width.takeIf { it > 0 }?.toFloat() ?: (120f * density)
+            val stripHeight = (v.parent as? View)?.height?.takeIf { it > 0 }?.toFloat() ?: (40f * density)
+            val target = ClipboardSuggestionGestureHelper.computeExitTarget(
+                axis = axis,
+                dx = dx,
+                velocityX = vx,
+                chipWidthPx = chipWidth,
+                stripHeightPx = stripHeight
+            )
+            v.animate().cancel()
+            v.animate()
+                .translationX(target.translationX)
+                .translationY(target.translationY)
+                .alpha(0f)
+                .scaleX(ClipboardSuggestionGestureHelper.EXIT_SCALE)
+                .scaleY(ClipboardSuggestionGestureHelper.EXIT_SCALE)
+                .setDuration(ClipboardSuggestionGestureHelper.SWIPE_EXIT_DURATION_MS)
+                .setInterpolator(fastOutLinearIn)
+                .withEndAction { onDismissSilent() }
+                .start()
+        }
+
+        chipView.setOnLongClickListener { v ->
+            if (isDismissing() || activeAxis != ClipboardSuggestionGestureHelper.DragAxis.NONE) {
+                return@setOnLongClickListener true
+            }
+            setDismissing(true)
+            recycleVelocityTracker()
+            v.isPressed = false
+            v.animate().cancel()
+            v.animate()
+                .scaleX(ClipboardSuggestionGestureHelper.LONG_PRESS_EXIT_SCALE)
+                .scaleY(ClipboardSuggestionGestureHelper.LONG_PRESS_EXIT_SCALE)
+                .alpha(0f)
+                .setDuration(ClipboardSuggestionGestureHelper.LONG_PRESS_EXIT_DURATION_MS)
+                .setInterpolator(fastOutLinearIn)
+                .withEndAction { onDismissSilent() }
+                .start()
+            true
+        }
+
+        chipView.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) = Unit
+
+            override fun onViewDetachedFromWindow(v: View) {
+                recycleVelocityTracker()
+                activeAxis = ClipboardSuggestionGestureHelper.DragAxis.NONE
+                setDismissing(false)
+                resetClipboardChipState(v)
+            }
+        })
 
         chipView.setOnTouchListener { v, ev ->
+            if (isDismissing()) return@setOnTouchListener true
             when (ev.actionMasked) {
                 android.view.MotionEvent.ACTION_DOWN -> {
+                    v.animate().cancel()
                     downRawX = ev.rawX
                     downRawY = ev.rawY
-                    dismissedBySwipe = false
-                    swipedDown = false
+                    activeAxis = ClipboardSuggestionGestureHelper.DragAxis.NONE
+                    recycleVelocityTracker()
+                    velocityTracker = android.view.VelocityTracker.obtain()
+                    addScreenMovement(ev)
                     false
                 }
                 android.view.MotionEvent.ACTION_MOVE -> {
-                    if (dismissedBySwipe) return@setOnTouchListener true
+                    addScreenMovement(ev)
                     val dx = ev.rawX - downRawX
                     val dy = ev.rawY - downRawY
-                    if (ClipboardSuggestionGestureHelper.shouldDismissOnSwipe(dx, dy, thresholdPx)) {
-                        dismissedBySwipe = true
-                        v.cancelLongPress()
-                        v.isPressed = false
-                        onDismiss(v)
-                        return@setOnTouchListener true
+                    if (activeAxis == ClipboardSuggestionGestureHelper.DragAxis.NONE) {
+                        val classified = ClipboardSuggestionGestureHelper.classifyDragAxis(dx, dy, touchSlopPx)
+                        if (classified != ClipboardSuggestionGestureHelper.DragAxis.NONE) {
+                            activeAxis = classified
+                            v.cancelLongPress()
+                            v.isPressed = false
+                            if (classified == ClipboardSuggestionGestureHelper.DragAxis.HORIZONTAL ||
+                                classified == ClipboardSuggestionGestureHelper.DragAxis.UP
+                            ) {
+                                v.parent?.requestDisallowInterceptTouchEvent(true)
+                            }
+                        }
                     }
-                    if (ClipboardSuggestionGestureHelper.isDownwardSwipePastSlop(dx, dy, touchSlopPx)) {
-                        // Let downward swipes flow cleanly to SuggestionStripView's Hide-keyboard-by-swipe.
-                        swipedDown = true
-                        v.cancelLongPress()
-                        v.isPressed = false
+
+                    when (activeAxis) {
+                        ClipboardSuggestionGestureHelper.DragAxis.HORIZONTAL,
+                        ClipboardSuggestionGestureHelper.DragAxis.UP -> {
+                            val visual = ClipboardSuggestionGestureHelper.computeDragVisualState(
+                                axis = activeAxis,
+                                dx = dx,
+                                dy = dy,
+                                dismissThresholdPx = thresholdPx
+                            )
+                            v.translationX = visual.translationX
+                            v.translationY = visual.translationY
+                            v.alpha = visual.alpha
+                            v.scaleX = visual.scale
+                            v.scaleY = visual.scale
+                            true
+                        }
+                        ClipboardSuggestionGestureHelper.DragAxis.DOWN_PASSTHROUGH,
+                        ClipboardSuggestionGestureHelper.DragAxis.NONE -> false
                     }
-                    false
                 }
                 android.view.MotionEvent.ACTION_UP -> {
-                    val suppressClick = dismissedBySwipe || swipedDown
-                    dismissedBySwipe = false
-                    swipedDown = false
-                    suppressClick
+                    val axis = activeAxis
+                    activeAxis = ClipboardSuggestionGestureHelper.DragAxis.NONE
+                    val dx = ev.rawX - downRawX
+                    val dy = ev.rawY - downRawY
+                    var vx = 0f
+                    var vy = 0f
+                    velocityTracker?.let { vt ->
+                        addScreenMovement(ev)
+                        vt.computeCurrentVelocity(1000)
+                        vx = vt.xVelocity
+                        vy = vt.yVelocity
+                    }
+                    recycleVelocityTracker()
+                    v.parent?.requestDisallowInterceptTouchEvent(false)
+
+                    when (axis) {
+                        ClipboardSuggestionGestureHelper.DragAxis.HORIZONTAL,
+                        ClipboardSuggestionGestureHelper.DragAxis.UP -> {
+                            v.isPressed = false
+                            val commit = ClipboardSuggestionGestureHelper.shouldCommitDismiss(
+                                axis = axis,
+                                dx = dx,
+                                dy = dy,
+                                velocityX = vx,
+                                velocityY = vy,
+                                thresholdPx = thresholdPx,
+                                minFlingVelocityPxPerSec = minFlingVelocityPxPerSec
+                            )
+                            if (commit) {
+                                animateSwipeExit(v, axis, dx, vx)
+                            } else {
+                                animateSnapBack(v)
+                            }
+                            true
+                        }
+                        ClipboardSuggestionGestureHelper.DragAxis.DOWN_PASSTHROUGH -> {
+                            // Suppress tap/paste when the user swiped downward toward Hide-keyboard-by-swipe.
+                            v.isPressed = false
+                            true
+                        }
+                        ClipboardSuggestionGestureHelper.DragAxis.NONE -> false
+                    }
                 }
                 android.view.MotionEvent.ACTION_CANCEL -> {
-                    dismissedBySwipe = false
-                    swipedDown = false
+                    val axis = activeAxis
+                    activeAxis = ClipboardSuggestionGestureHelper.DragAxis.NONE
+                    recycleVelocityTracker()
+                    v.parent?.requestDisallowInterceptTouchEvent(false)
+                    if (!isDismissing() && (axis == ClipboardSuggestionGestureHelper.DragAxis.HORIZONTAL ||
+                            axis == ClipboardSuggestionGestureHelper.DragAxis.UP)
+                    ) {
+                        animateSnapBack(v)
+                    }
                     false
                 }
                 else -> false
@@ -1057,6 +1233,7 @@ class ClipboardHistoryManager(
             dontShowCurrentSuggestion = true
         }
         val csv = clipboardSuggestionView ?: return
+        resetClipboardChipState(csv)
         if (csv.parent != null && !csv.isGone) {
             // clipboard view is shown ->
             latinIME.setNeutralSuggestionStrip()

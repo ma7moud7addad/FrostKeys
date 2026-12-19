@@ -588,6 +588,12 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
         }
         isExternalSuggestionVisible = true
         updateSuggestionContainersVisibility(true)
+        view.animate().cancel()
+        view.translationX = 0f
+        view.translationY = 0f
+        view.alpha = 1f
+        view.scaleX = 1f
+        view.scaleY = 1f
 
         if (addCloseButton) {
             val wrapper = LinearLayout(context)
