@@ -19,6 +19,7 @@
         android:id="@+id/persistent_emoji_row_scroll"
         android:layout_width="match_parent"
         android:layout_height="40dp"
+        android:layoutDirection="ltr"
         android:scrollbars="none"
         android:visibility="gone"
         android:background="@android:color/transparent" >
@@ -26,6 +27,7 @@
             android:id="@+id/persistent_emoji_row_container"
             android:layout_width="wrap_content"
             android:layout_height="match_parent"
+            android:layoutDirection="ltr"
             android:gravity="center_vertical"
             android:orientation="horizontal" />
     </HorizontalScrollView>

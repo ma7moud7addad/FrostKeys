@@ -2114,25 +2114,9 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
         if (divider != null)
             divider.setVisibility(View.VISIBLE);
 
-        final java.util.List<String> rawEmojis;
-        if (mCachedPersistentEmojis != null
-                && !com.macboard.keyboard.keyboard.emoji.EmojiPalettesView.AdaptiveEmojiEngine
-                        .shouldRefreshFastRow(mPersistentEmojiRowContainer.getContext())) {
-            rawEmojis = mCachedPersistentEmojis;
-        } else {
-            rawEmojis = com.macboard.keyboard.keyboard.emoji.EmojiPalettesView.AdaptiveEmojiEngine
-                    .getFastRowEmojis(mPersistentEmojiRowContainer.getContext());
-            mCachedPersistentEmojis = rawEmojis;
-        }
-        final java.util.List<String> emojis = new java.util.ArrayList<>();
-        if (rawEmojis.size() >= 10) {
-            // (6, 7, 8, 9, 10) on the left, (1, 2, 3, 4, 5) on the right just like old
-            // project
-            emojis.addAll(rawEmojis.subList(5, 10));
-            emojis.addAll(rawEmojis.subList(0, 5));
-        } else {
-            emojis.addAll(rawEmojis);
-        }
+        final java.util.List<String> emojis = com.macboard.keyboard.keyboard.emoji.QuickEmojiRowStore
+                .getRow(mPersistentEmojiRowContainer.getContext());
+        mCachedPersistentEmojis = emojis;
 
         if (mCurrentlyDisplayedPersistentEmojis != null && mCurrentlyDisplayedPersistentEmojis.equals(emojis)
                 && mPersistentEmojiRowContainer.getChildCount() > 0) {
@@ -2168,13 +2152,8 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
                     mLatinIME.mKeyboardActionListener.onPressKey(KeyCode.NOT_SPECIFIED, 0, true, HapticEvent.KEY_PRESS);
                     mLatinIME.mKeyboardActionListener.onTextInput(emoji);
                     mLatinIME.mKeyboardActionListener.onReleaseKey(KeyCode.NOT_SPECIFIED, false);
-                    if (mEmojiPalettesView != null) {
-                        mEmojiPalettesView.addRecentEmoji(emoji);
-                    } else {
-                        com.macboard.keyboard.keyboard.emoji.EmojiPalettesView.AdaptiveEmojiEngine
-                                .recordEmojiUsage(context, emoji);
-                    }
-                    updatePersistentEmojiRow();
+                    // Case 3: Tapping an emoji directly on the Quick Emoji Row commits it
+                    // without modifying or reordering the Quick Emoji Row.
                 }
             });
             mPersistentEmojiRowContainer.addView(tv);

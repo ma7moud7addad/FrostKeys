@@ -1496,8 +1496,8 @@ public final class EmojiPalettesView extends LinearLayout
             return;
         }
         final String emojiStr = key.getOutputText() != null ? key.getOutputText() : (key.getCode() > 0 ? new String(Character.toChars(key.getCode())) : null);
-        if (emojiStr != null) {
-            AdaptiveEmojiEngine.recordEmojiUsage(getContext(), emojiStr);
+        if (emojiStr != null && QuickEmojiRowStore.onEmojiPickedFromPanel(getContext(), emojiStr)) {
+            com.macboard.keyboard.keyboard.KeyboardSwitcher.getInstance().clearCachedPersistentEmojis();
         }
         // Defer visible recents reordering until the panel is closed to avoid RecyclerView
         // rebinds/layout shifts while the user is tapping emojis.
