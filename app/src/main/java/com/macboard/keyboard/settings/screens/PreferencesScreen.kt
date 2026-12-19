@@ -104,8 +104,6 @@ fun PreferencesScreen(
             Settings.PREF_KEYPRESS_SOUND_VOLUME else null,
         Settings.PREF_SOUND_ON_VOICE_INPUT,
         Settings.PREF_VOICE_INPUT_ENGINE,
-        if (prefs.getString(Settings.PREF_VOICE_INPUT_ENGINE, Defaults.PREF_VOICE_INPUT_ENGINE) == Settings.VOICE_ENGINE_GEMINI)
-            Settings.PREF_VOICE_CUSTOM_DICTIONARY else null,
         Settings.PREF_SAVE_SUBTYPE_PER_APP,
         Settings.PREF_SHOW_EMOJI_DESCRIPTIONS,
         R.string.settings_category_additional_keys,
@@ -196,14 +194,6 @@ fun createPreferencesSettings(context: Context) = listOf(
                 }
             }
         )
-    },
-    Setting(
-        context,
-        Settings.PREF_VOICE_CUSTOM_DICTIONARY,
-        R.string.voice_custom_dictionary_title,
-        R.string.voice_custom_dictionary_summary
-    ) {
-        com.macboard.keyboard.settings.preferences.TextInputPreference(it, Defaults.PREF_VOICE_CUSTOM_DICTIONARY)
     },
     Setting(context, Settings.PREF_SHOW_EMOJI_DESCRIPTIONS, R.string.show_emoji_descriptions) {
         SwitchPreferenceWithEmojiDictWarning(it, Defaults.PREF_SHOW_EMOJI_DESCRIPTIONS)

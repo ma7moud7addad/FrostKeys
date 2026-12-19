@@ -315,10 +315,6 @@ class AiVoiceInputManager(
 
         val prefs = context.prefs()
         val apiKey = prefs.getString(CloudManager.PREF_GEMINI_API_KEY, "").orEmpty().trim()
-        val customDict = prefs.getString(
-            Settings.PREF_VOICE_CUSTOM_DICTIONARY,
-            Defaults.PREF_VOICE_CUSTOM_DICTIONARY
-        )
 
         ioExecutor.execute {
             var transcribedText: String? = null
@@ -334,7 +330,6 @@ class AiVoiceInputManager(
                         val audioBase64 = Base64.encodeToString(audioBytes, Base64.NO_WRAP)
                         val requestJson = GeminiVoiceProtocol.buildGenerateContentRequestJson(
                             audioBase64 = audioBase64,
-                            customDictionary = customDict,
                         )
                         val result = executeWithFallback(apiKey, requestJson, token)
                         transcribedText = result.first

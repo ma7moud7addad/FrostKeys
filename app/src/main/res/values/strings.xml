@@ -33,8 +33,6 @@
     <string name="voice_input_engine_title">Voice input</string>
     <string name="voice_input_engine_google">Google Voice Typing</string>
     <string name="voice_input_engine_gemini">Gemini AI Voice</string>
-    <string name="voice_custom_dictionary_title">Voice custom dictionary</string>
-    <string name="voice_custom_dictionary_summary">Comma-separated words to recognize accurately</string>
     <string name="voice_ai_transcribing">Transcribing...</string>
     <string name="voice_ai_cloud_disabled">Enable Cloud &amp; AI Features and add your Gemini API Key in settings.</string>
     <string name="voice_ai_too_short">Recording too short</string>

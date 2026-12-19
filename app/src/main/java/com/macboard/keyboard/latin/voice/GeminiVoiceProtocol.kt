@@ -17,7 +17,6 @@ import kotlin.math.ln
  * state machine for Gemini AI Voice dictation.
  */
 object GeminiVoiceProtocol {
-    const val DEFAULT_CUSTOM_DICTIONARY = "MacroDroid, Termux, prompt, macros, theme"
     const val AUDIO_MIME_TYPE = "audio/mp4"
     const val THINKING_LEVEL_MINIMAL = "MINIMAL"
     const val HOLD_THRESHOLD_MS = 400L
@@ -38,29 +37,15 @@ object GeminiVoiceProtocol {
     fun endpointUrl(modelName: String): String =
         "https://generativelanguage.googleapis.com/v1beta/models/$modelName:generateContent"
 
-    fun normalizeCustomDictionary(raw: String?): String {
-        val cleaned = raw
-            ?.split(',', '،')
-            ?.map { it.trim() }
-            ?.filter { it.isNotEmpty() }
-            ?.distinct()
-            ?.joinToString(", ")
-            .orEmpty()
-        return cleaned.ifEmpty { DEFAULT_CUSTOM_DICTIONARY }
-    }
-
-    fun buildSystemPrompt(customDictionary: String?): String {
-        val dict = normalizeCustomDictionary(customDictionary)
-        return """أنت محرر نصوص صوتية ذكي (مثل Wispr Flow). استمع للصوت واكتب النسخة النهائية المنظفة مباشرة.
+    fun buildSystemPrompt(): String =
+        """أنت محرر نصوص صوتية ذكي (مثل Wispr Flow). استمع للصوت واكتب النسخة النهائية المنظفة مباشرة.
 القواعد الصارمة:
 1. حافظ على اللهجة المصرية العامية كما نطقها المتحدث تماماً بدون تحويل للفصحى.
 2. اكتب أي مصطلحات إنجليزية أو تقنية أو طبية بالحروف الإنجليزية الصحيحة (ولو قبلها أداة تعريف اكتبها هكذا: الـ default، الـ prompt).
 3. احذف تماماً أي تلعثم أو حشو (آآآ، إممم)، واحذف أي تكرار غير مقصود للكلمات أو تصحيح ذاتي واكتب المعنى المقصود الصحيح فقط.
 4. ضع علامات الترقيم المناسبة (، ؟ : .) والتنوين الصحيح (أصلًا، جدًا).
 5. قسّم الكلام الطويل لفقرات منطقية، ولو المتحدث بيسرد عناصر أو أسئلة أو اختيارات ورا بعض حولها تلقائياً لقائمة نقطية تبدأ بـ (- ).
-6. كلمات في قاموس المتحدث (انتبه لكتابتها بدقة لو اتقالت): $dict
-7. أرجِع النص النهائي المنظف فقط بدون أي مقدمات أو شروحات أو علامات تنصيص."""
-    }
+6. أرجِع النص النهائي المنظف فقط بدون أي مقدمات أو شروحات أو علامات تنصيص."""
 
     /**
      * Builds the Gemini generateContent JSON request payload with inline audio data and
@@ -68,14 +53,13 @@ object GeminiVoiceProtocol {
      */
     fun buildGenerateContentRequestJson(
         audioBase64: String,
-        customDictionary: String?,
         mimeType: String = AUDIO_MIME_TYPE,
     ): String {
         val payload = buildJsonObject {
             put("system_instruction", buildJsonObject {
                 put("parts", buildJsonArray {
                     add(buildJsonObject {
-                        put("text", buildSystemPrompt(customDictionary))
+                        put("text", buildSystemPrompt())
                     })
                 })
             })

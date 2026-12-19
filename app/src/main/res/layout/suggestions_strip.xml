@@ -78,8 +78,11 @@
                 android:layout_height="match_parent"
                 android:orientation="horizontal"
                 android:gravity="center"
+                android:background="@null"
                 android:clickable="true"
                 android:focusable="true"
+                android:hapticFeedbackEnabled="false"
+                android:soundEffectsEnabled="false"
                 android:visibility="gone">
                 <ImageButton
                     android:id="@+id/voice_input_cancel_btn"
@@ -89,6 +92,7 @@
                     android:padding="6dp"
                     android:scaleType="fitCenter"
                     android:background="@null"
+                    android:duplicateParentState="false"
                     android:src="@drawable/ic_close_rounded"
                     android:contentDescription="@string/voice_ai_cancel"
                     android:visibility="gone" />
@@ -97,6 +101,7 @@
                     android:layout_width="8dp"
                     android:layout_height="8dp"
                     android:layout_marginEnd="6dp"
+                    android:duplicateParentState="false"
                     android:visibility="gone" />
                 <ProgressBar
                     android:id="@+id/voice_input_transcribing_progress"
@@ -104,6 +109,7 @@
                     android:layout_width="16dp"
                     android:layout_height="16dp"
                     android:layout_marginEnd="6dp"
+                    android:duplicateParentState="false"
                     android:indeterminate="true"
                     android:visibility="gone" />
                 <TextView
@@ -114,13 +120,20 @@
                     android:paddingStart="4dp"
                     android:paddingEnd="4dp"
                     android:textSize="13sp"
-                    style="?attr/suggestionWordStyle" />
+                    android:singleLine="true"
+                    android:background="@null"
+                    android:clickable="false"
+                    android:focusable="false"
+                    android:duplicateParentState="false"
+                    android:hapticFeedbackEnabled="false"
+                    android:soundEffectsEnabled="false" />
                 <com.macboard.keyboard.latin.suggestions.AudioWaveformView
                     android:id="@+id/voice_input_waveform"
                     android:layout_width="48dp"
                     android:layout_height="match_parent"
                     android:paddingStart="4dp"
-                    android:paddingEnd="4dp" />
+                    android:paddingEnd="4dp"
+                    android:duplicateParentState="false" />
                 <ImageButton
                     android:id="@+id/voice_input_send_btn"
                     android:layout_width="32dp"
@@ -129,6 +142,7 @@
                     android:padding="6dp"
                     android:scaleType="fitCenter"
                     android:background="@null"
+                    android:duplicateParentState="false"
                     android:src="@drawable/ic_check_bold"
                     android:contentDescription="@string/voice_ai_send"
                     android:visibility="gone" />

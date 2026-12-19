@@ -18,7 +18,6 @@ class GeminiVoiceProtocolTest {
     @Test
     fun defaultsAndModelFallbackChainAreConfiguredCorrectly() {
         assertEquals(Settings.VOICE_ENGINE_GOOGLE, Defaults.PREF_VOICE_INPUT_ENGINE)
-        assertEquals("MacroDroid, Termux, prompt, macros, theme", Defaults.PREF_VOICE_CUSTOM_DICTIONARY)
 
         assertEquals(2, GeminiVoiceProtocol.MODEL_FALLBACK_CHAIN.size)
         assertEquals("gemini-helium", GeminiVoiceProtocol.MODEL_FALLBACK_CHAIN[0].name)
@@ -32,10 +31,9 @@ class GeminiVoiceProtocolTest {
     }
 
     @Test
-    fun requestJsonUsesMinimalThinkingLevelAndInjectsCustomDictionary() {
+    fun requestJsonUsesMinimalThinkingLevelAndPromptWithoutCustomDictionary() {
         val json = GeminiVoiceProtocol.buildGenerateContentRequestJson(
             audioBase64 = "AAAA",
-            customDictionary = "FrostKeys, MacroDroid، Termux",
         )
         assertFalse(json.contains("thinkingBudget"), "Deprecated thinkingBudget must never be sent")
 
@@ -43,7 +41,7 @@ class GeminiVoiceProtocolTest {
         val systemText = root["system_instruction"]!!.jsonObject["parts"]!!.jsonArray[0]
             .jsonObject["text"]!!.jsonPrimitive.content
         assertTrue(systemText.contains("Wispr Flow"))
-        assertTrue(systemText.contains("FrostKeys, MacroDroid, Termux"))
+        assertFalse(systemText.contains("قاموس المتحدث"))
 
         val inlineData = root["contents"]!!.jsonArray[0]
             .jsonObject["parts"]!!.jsonArray[0]

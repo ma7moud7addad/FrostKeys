@@ -521,8 +521,6 @@
     <string name="voice_input_engine_title">الإدخال الصوتي</string>
     <string name="voice_input_engine_google">كتابة جوجل الصوتية</string>
     <string name="voice_input_engine_gemini">الإدخال الصوتي بالذكاء الاصطناعي (Gemini)</string>
-    <string name="voice_custom_dictionary_title">قاموس الإدخال الصوتي</string>
-    <string name="voice_custom_dictionary_summary">كلمات مفصولة بفواصل للتعرف عليها بدقة</string>
     <string name="voice_ai_transcribing">جاري التفريغ...</string>
     <string name="voice_ai_cloud_disabled">فعّل ميزات السحابة والذكاء الاصطناعي وأضف مفتاح Gemini API في الإعدادات.</string>
     <string name="voice_ai_too_short">التسجيل قصير جدًا</string>
