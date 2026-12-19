@@ -1324,4 +1324,6 @@ New dictionary:
     <string name="remove_suggestion_label">Remove suggestion</string>
     <string name="reset_to_default">Reset to default</string>
     <string name="reset_theme_confirmation">Reset \"%1$s\" to default settings?</string>
+    <string name="prefs_bottom_action_bar">Bottom action bar</string>
+    <string name="prefs_bottom_action_bar_summary">Show extra shortcut buttons below the keyboard</string>
 </resources>

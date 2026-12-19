@@ -86,6 +86,7 @@ fun AppearanceScreen(
         if (prefs.getInt(Settings.PREF_EMOJI_MAX_SDK, 0) >= 24)
             Settings.PREF_EMOJI_SKIN_TONE else null,
         Settings.PREF_PERSISTENT_EMOJI_ROW,
+        Settings.PREF_BOTTOM_ACTION_BAR,
     )
     androidx.compose.runtime.DisposableEffect(Unit) {
         onDispose {
@@ -336,6 +337,9 @@ fun createAppearanceSettings(context: Context) = listOf(
     },
     Setting(context, Settings.PREF_PERSISTENT_EMOJI_ROW, R.string.prefs_persistent_emoji_row) {
         SwitchPreference(it, Defaults.PREF_PERSISTENT_EMOJI_ROW) { KeyboardSwitcher.getInstance().setThemeNeedsReload() }
+    },
+    Setting(context, Settings.PREF_BOTTOM_ACTION_BAR, R.string.prefs_bottom_action_bar, R.string.prefs_bottom_action_bar_summary) {
+        SwitchPreference(it, Defaults.PREF_BOTTOM_ACTION_BAR) { KeyboardSwitcher.getInstance().setThemeNeedsReload() }
     },
 )
 

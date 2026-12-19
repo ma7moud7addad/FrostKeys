@@ -94,6 +94,7 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
     private TextView mFakeToastView;
     private HorizontalScrollView mPersistentEmojiRowScroll;
     private LinearLayout mPersistentEmojiRowContainer;
+    private BottomActionBarView mBottomActionBarView;
     private com.macboard.keyboard.keyboard.resize.KeyboardResizeOverlayView mKeyboardResizeOverlay;
     private boolean mResizeModeActive;
     private boolean mResizeOverlayPinnedToPreview;
@@ -1985,6 +1986,22 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
         mStripContainer = mCurrentInputView.findViewById(R.id.strip_container);
         mPersistentEmojiRowScroll = mCurrentInputView.findViewById(R.id.persistent_emoji_row_scroll);
         mPersistentEmojiRowContainer = mCurrentInputView.findViewById(R.id.persistent_emoji_row_container);
+        mBottomActionBarView = mCurrentInputView.findViewById(R.id.bottom_action_bar);
+        if (mBottomActionBarView != null) {
+            mBottomActionBarView.setActionListener(slot -> {
+                if (mLatinIME == null) return;
+                if (slot == BottomActionBarView.ActionSlot.SWITCH_KEYBOARD) {
+                    mLatinIME.showInputPickerDialog();
+                } else if (slot == BottomActionBarView.ActionSlot.VOICE_INPUT) {
+                    mLatinIME.mKeyboardActionListener.onCodeInput(
+                            com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode.VOICE_INPUT,
+                            com.macboard.keyboard.latin.common.Constants.NOT_A_COORDINATE,
+                            com.macboard.keyboard.latin.common.Constants.NOT_A_COORDINATE,
+                            false);
+                }
+            });
+            updateBottomActionBar();
+        }
 
         mKeyboardResizeOverlay = new com.macboard.keyboard.keyboard.resize.KeyboardResizeOverlayView(mThemeContext);
         mKeyboardResizeOverlay.setId(R.id.keyboard_resize_overlay);
@@ -2036,7 +2053,33 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
         return mLatinIME.getLocaleAndConfidenceInfo();
     }
 
+    public void updateBottomActionBar() {
+        if (mBottomActionBarView == null || mCurrentInputView == null) {
+            return;
+        }
+        final SettingsValues values = Settings.getValues();
+        final boolean enabled = values != null && values.mShowBottomActionBar;
+        final boolean mainFrameVisible = mMainKeyboardFrame != null && mMainKeyboardFrame.getVisibility() == View.VISIBLE;
+        final boolean mainKeyboardVisible = mKeyboardView != null && mKeyboardView.getVisibility() == View.VISIBLE;
+        final KeyboardSwitchState state = getKeyboardSwitchState();
+        final boolean inPanel = state == KeyboardSwitchState.EMOJI
+                || state == KeyboardSwitchState.CLIPBOARD
+                || state == KeyboardSwitchState.AI_TOOLS
+                || state == KeyboardSwitchState.KLIPY
+                || (mEmojiPalettesView != null && mEmojiPalettesView.getVisibility() == View.VISIBLE)
+                || (mClipboardHistoryView != null && mClipboardHistoryView.getVisibility() == View.VISIBLE)
+                || (mAiWritingToolsView != null && mAiWritingToolsView.getVisibility() == View.VISIBLE)
+                || (mKlipyPalettesView != null && mKlipyPalettesView.getVisibility() == View.VISIBLE)
+                || (mAccessPointMenuView != null && mAccessPointMenuView.getVisibility() == View.VISIBLE);
+        final boolean show = BottomActionBarView.shouldShow(enabled, mainFrameVisible, mainKeyboardVisible, inPanel);
+        mBottomActionBarView.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (show) {
+            mBottomActionBarView.applyTheme(values.mColors);
+        }
+    }
+
     public void updatePersistentEmojiRow() {
+        updateBottomActionBar();
         if (mPersistentEmojiRowScroll == null || mPersistentEmojiRowContainer == null || mCurrentInputView == null) {
             return;
         }

@@ -105,4 +105,11 @@
 
     </com.macboard.keyboard.latin.KeyboardWrapperView>
 
+    <com.macboard.keyboard.keyboard.BottomActionBarView
+        android:id="@+id/bottom_action_bar"
+        android:layout_width="match_parent"
+        android:layout_height="42dp"
+        android:layoutDirection="ltr"
+        android:visibility="gone" />
+
 </com.macboard.keyboard.latin.RoundedKeyboardFrameView>
