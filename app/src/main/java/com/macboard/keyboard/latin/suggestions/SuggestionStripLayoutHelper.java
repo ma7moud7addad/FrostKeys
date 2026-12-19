@@ -104,7 +104,7 @@ final class SuggestionStripLayoutHelper {
 
         final Resources res = wordView.getResources();
         mSuggestionsStripHeight = res.getDimensionPixelSize(
-                R.dimen.config_suggestions_strip_height);
+                R.dimen.config_main_suggestion_strip_height);
 
         final TypedArray a = context.obtainStyledAttributes(attrs,
                 R.styleable.SuggestionStripView, defStyle, R.style.SuggestionStripView);

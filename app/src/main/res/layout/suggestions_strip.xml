@@ -20,8 +20,8 @@
              We just need to ignore the system's audio and haptic feedback settings. -->
         <ImageButton
             android:id="@+id/access_point_trigger_btn"
-            android:layout_width="34dp"
-            android:layout_height="34dp"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
             android:layout_gravity="center_vertical"
             android:layout_marginStart="4dp"
             android:layout_marginEnd="4dp"
@@ -100,8 +100,8 @@
         </FrameLayout>
         <ImageButton
             android:id="@+id/persistent_toolbar_key"
-            android:layout_width="34dp"
-            android:layout_height="34dp"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
             android:layout_gravity="center_vertical"
             android:layout_marginStart="4dp"
             android:layout_marginEnd="4dp"

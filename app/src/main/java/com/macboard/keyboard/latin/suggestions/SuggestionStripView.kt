@@ -234,7 +234,7 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
 
         // expand key
         toolbarExpandKey?.let {
-            val toolbarHeight = min(it.layoutParams.height, resources.getDimension(R.dimen.config_suggestions_strip_height).toInt())
+            val toolbarHeight = min(it.layoutParams.height, resources.getDimension(R.dimen.config_main_suggestion_strip_height).toInt())
             it.layoutParams.height = toolbarHeight
             it.layoutParams.width = toolbarHeight // we want it square
             colors.setBackground(it, ColorType.STRIP_BACKGROUND) // necessary because background is re-used for defaultToolbarBackground
@@ -247,7 +247,7 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
         val color = colors.get(ColorType.TOOL_BAR_KEY_ENABLED_BACKGROUND) or -0x1000000 // ignore alpha (in Java this is more readable 0xFF000000)
         enabledToolKeyBackground.colors = intArrayOf(color, Color.TRANSPARENT)
         enabledToolKeyBackground.gradientType = GradientDrawable.RADIAL_GRADIENT
-        enabledToolKeyBackground.gradientRadius = resources.getDimensionPixelSize(R.dimen.config_suggestions_strip_height) / 2.1f
+        enabledToolKeyBackground.gradientRadius = resources.getDimensionPixelSize(R.dimen.config_main_suggestion_strip_height) / 2.1f
 
         // toolbar keys setup
         findViewById<ImageButton>(R.id.access_point_trigger_btn)?.let {
@@ -365,7 +365,7 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
                                             buttonGroupContent = {
                                                 Box(
                                                     modifier = Modifier
-                                                        .size(width = widthDp, height = 30.dp)
+                                                        .size(width = widthDp, height = 32.dp)
                                                         .background(
                                                             color = surfaceVal.copy(alpha = 0.45f),
                                                             shape = baseShape
@@ -399,7 +399,7 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
                                                 Box(
                                                     contentAlignment = Alignment.Center,
                                                     modifier = Modifier
-                                                        .size(width = widthDp, height = 30.dp)
+                                                        .size(width = widthDp, height = 32.dp)
                                                         .background(color = containerColor, shape = buttonShape)
                                                         .onGloballyPositioned { coordinates ->
                                                             val bounds = coordinates.boundsInRoot()
@@ -437,7 +437,7 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
                                                             painter = painterResource(resId),
                                                             contentDescription = slot.name,
                                                             tint = contentColor,
-                                                            modifier = Modifier.size(18.dp)
+                                                            modifier = Modifier.size(20.dp)
                                                         )
                                                     }
                                                 }
@@ -1116,8 +1116,8 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
     }
 
     private fun pinnedSlotLayoutParams(width: Int): LinearLayout.LayoutParams {
-        val stripHeight = resources.getDimensionPixelSize(R.dimen.config_suggestions_strip_height)
-        val circleVisualSize = 34.dpToPx(resources) - 2 * 2.dpToPx(resources) // matches circle buttons: 34dp - 2dp inset each side = 30dp
+        val stripHeight = resources.getDimensionPixelSize(R.dimen.config_main_suggestion_strip_height)
+        val circleVisualSize = 36.dpToPx(resources) - 2 * 2.dpToPx(resources) // matches circle buttons: 36dp - 2dp inset each side = 32dp
         return LinearLayout.LayoutParams(width, circleVisualSize).apply {
             val verticalMargin = ((stripHeight - circleVisualSize) / 2).coerceAtLeast(0)
             topMargin = verticalMargin
@@ -1126,7 +1126,7 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
     }
 
     private fun pinnedButtonWidth(slotCount: Int, availableWidthOverride: Int = 0): Int {
-        val circleVisualSize = 34.dpToPx(resources) - 2 * 2.dpToPx(resources) // 30dp to match circle buttons
+        val circleVisualSize = 36.dpToPx(resources) - 2 * 2.dpToPx(resources) // 32dp to match circle buttons
         val desiredWidth = (circleVisualSize * 1.58f).toInt()
         val availableWidth = availableWidthOverride.takeIf { it > 0 } ?: pinnedKeys.width.takeIf { it > 0 } ?: suggestionsMiddleContainer.width
         if (availableWidth <= 0) return desiredWidth
@@ -1211,12 +1211,12 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
         val drawable = view.drawable ?: return
         if (drawable is FixedSizeDrawable) return
         val tint = view.imageTintList
-        view.setImageDrawable(FixedSizeDrawable(drawable.mutate(), 18.dpToPx(resources)))
+        view.setImageDrawable(FixedSizeDrawable(drawable.mutate(), 20.dpToPx(resources)))
         view.imageTintList = tint
     }
 
     private fun createToolbarPillBackground(colors: Colors): Drawable {
-        val circleVisualSize = 34.dpToPx(resources) - 2 * 2.dpToPx(resources) // 30dp to match circle buttons
+        val circleVisualSize = 36.dpToPx(resources) - 2 * 2.dpToPx(resources) // 32dp to match circle buttons
         val horizontalInset = 2.dpToPx(resources)
         val verticalInset = 0 // height is now controlled by layout params, no extra inset needed
         val cornerRadius = circleVisualSize / 2f
