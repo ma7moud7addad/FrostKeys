@@ -365,7 +365,7 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
                                             buttonGroupContent = {
                                                 Box(
                                                     modifier = Modifier
-                                                        .size(width = widthDp, height = 34.dp)
+                                                        .size(width = widthDp, height = 30.dp)
                                                         .background(
                                                             color = surfaceVal.copy(alpha = 0.45f),
                                                             shape = baseShape
@@ -399,7 +399,7 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
                                                 Box(
                                                     contentAlignment = Alignment.Center,
                                                     modifier = Modifier
-                                                        .size(width = widthDp, height = 34.dp)
+                                                        .size(width = widthDp, height = 30.dp)
                                                         .background(color = containerColor, shape = buttonShape)
                                                         .onGloballyPositioned { coordinates ->
                                                             val bounds = coordinates.boundsInRoot()
@@ -437,7 +437,7 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
                                                             painter = painterResource(resId),
                                                             contentDescription = slot.name,
                                                             tint = contentColor,
-                                                            modifier = Modifier.size(20.dp)
+                                                            modifier = Modifier.size(18.dp)
                                                         )
                                                     }
                                                 }
@@ -1117,16 +1117,16 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
 
     private fun pinnedSlotLayoutParams(width: Int): LinearLayout.LayoutParams {
         val stripHeight = resources.getDimensionPixelSize(R.dimen.config_suggestions_strip_height)
-        val circleVisualSize = 40.dpToPx(resources) - 2 * 3.dpToPx(resources) // matches circle buttons: 40dp - 3dp inset each side = 34dp
+        val circleVisualSize = 34.dpToPx(resources) - 2 * 2.dpToPx(resources) // matches circle buttons: 34dp - 2dp inset each side = 30dp
         return LinearLayout.LayoutParams(width, circleVisualSize).apply {
-            val verticalMargin = (stripHeight - circleVisualSize) / 2
+            val verticalMargin = ((stripHeight - circleVisualSize) / 2).coerceAtLeast(0)
             topMargin = verticalMargin
             bottomMargin = verticalMargin
         }
     }
 
     private fun pinnedButtonWidth(slotCount: Int, availableWidthOverride: Int = 0): Int {
-        val circleVisualSize = 40.dpToPx(resources) - 2 * 3.dpToPx(resources) // 34dp to match circle buttons
+        val circleVisualSize = 34.dpToPx(resources) - 2 * 2.dpToPx(resources) // 30dp to match circle buttons
         val desiredWidth = (circleVisualSize * 1.58f).toInt()
         val availableWidth = availableWidthOverride.takeIf { it > 0 } ?: pinnedKeys.width.takeIf { it > 0 } ?: suggestionsMiddleContainer.width
         if (availableWidth <= 0) return desiredWidth
@@ -1211,12 +1211,12 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
         val drawable = view.drawable ?: return
         if (drawable is FixedSizeDrawable) return
         val tint = view.imageTintList
-        view.setImageDrawable(FixedSizeDrawable(drawable.mutate(), 20.dpToPx(resources)))
+        view.setImageDrawable(FixedSizeDrawable(drawable.mutate(), 18.dpToPx(resources)))
         view.imageTintList = tint
     }
 
     private fun createToolbarPillBackground(colors: Colors): Drawable {
-        val circleVisualSize = 40.dpToPx(resources) - 2 * 3.dpToPx(resources) // 34dp to match circle buttons
+        val circleVisualSize = 34.dpToPx(resources) - 2 * 2.dpToPx(resources) // 30dp to match circle buttons
         val horizontalInset = 2.dpToPx(resources)
         val verticalInset = 0 // height is now controlled by layout params, no extra inset needed
         val cornerRadius = circleVisualSize / 2f
@@ -1234,8 +1234,8 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
             setColor(Color.WHITE)
             colors.setColor(this, ColorType.SPECIAL_KEY_BACKGROUND)
         }
-        val horizontalInset = 3.dpToPx(resources)
-        val verticalInset = 3.dpToPx(resources)
+        val horizontalInset = 2.dpToPx(resources)
+        val verticalInset = 2.dpToPx(resources)
         return InsetDrawable(circle, horizontalInset, verticalInset, horizontalInset, verticalInset)
     }
 
