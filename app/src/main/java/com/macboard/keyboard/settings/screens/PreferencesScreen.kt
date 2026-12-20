@@ -607,7 +607,7 @@ private fun hasScreenshotFolderAccess(ctx: Context): Boolean {
 }
 
 // todo (later): not good to have it hardcoded, but reading a bunch of files may be noticeably slow
-private val localesWithLocalizedNumberRow = listOf("ar")
+private val localesWithLocalizedNumberRow = listOf("ar", "bn", "fa", "gu", "hi", "kn", "mr", "ne", "ur")
 
 @Preview
 @Composable

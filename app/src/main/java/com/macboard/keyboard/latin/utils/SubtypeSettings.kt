@@ -226,8 +226,8 @@ object SubtypeSettings {
             subtypesOfLocale?.firstOrNull()
         }
         if (subtypes.isEmpty()) {
-            // hardcoded fallback to English for weird cases
-            systemSubtypes.add(resourceSubtypesByLocale[Locale.ENGLISH]!!.first())
+            // hardcoded fallback to en-US for weird cases
+            systemSubtypes.add(resourceSubtypesByLocale[Locale.US]!!.first())
         } else {
             systemSubtypes.addAll(subtypes)
         }
