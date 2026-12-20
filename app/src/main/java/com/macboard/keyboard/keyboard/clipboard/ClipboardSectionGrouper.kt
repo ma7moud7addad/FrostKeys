@@ -2,11 +2,18 @@
 package com.macboard.keyboard.keyboard.clipboard
 
 import com.macboard.keyboard.latin.ClipboardHistoryEntry
+import com.macboard.keyboard.latin.ClipboardImageHistoryClip
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+
+enum class ClipboardFilter {
+    ALL,
+    TEXT,
+    IMAGES,
+}
 
 sealed class ClipboardListItem {
     abstract val stableId: String
@@ -37,32 +44,44 @@ data class ClipboardSectionLabels(
  * Pure-Kotlin grouper & local-calendar date formatter for the Clipboard History panel.
  *
  * Grouping rules:
- * 1. Pinned entries (if any) appear first under a "Pinned" header.
- * 2. Unpinned entries are grouped in reverse chronological order by local calendar date:
+ * 1. View-layer filter (ALL / TEXT / IMAGES) is applied before grouping while preserving each
+ *    entry's original managerIndex for swipe-to-dismiss, pin, and undo.
+ * 2. Pinned entries (if any match the filter) appear first under a "Pinned" header.
+ * 3. Unpinned entries are grouped in reverse chronological order by local calendar date:
  *    - Today's calendar date -> "Today"
  *    - Yesterday's calendar date (today - 1 day) -> "Yesterday"
  *    - Older (same calendar year) -> "d MMM" (e.g., "21 Nov", "14 Sep", "22 Jun")
  *    - Older (previous calendar year) -> "d MMM yyyy" (e.g., "21 Nov 2025")
- * 3. Empty sections are never emitted.
+ * 4. Empty sections are never emitted.
  */
 object ClipboardSectionGrouper {
+
+    fun matchesFilter(entry: ClipboardHistoryEntry, filter: ClipboardFilter): Boolean = when (filter) {
+        ClipboardFilter.ALL -> true
+        ClipboardFilter.TEXT -> !ClipboardImageHistoryClip.isEncodedImageClip(entry.text)
+        ClipboardFilter.IMAGES -> ClipboardImageHistoryClip.isEncodedImageClip(entry.text)
+    }
 
     fun buildItems(
         entries: List<ClipboardHistoryEntry>,
         labels: ClipboardSectionLabels,
+        filter: ClipboardFilter = ClipboardFilter.ALL,
         nowMillis: Long = System.currentTimeMillis(),
         timeZone: TimeZone = TimeZone.getDefault(),
         locale: Locale = Locale.getDefault(),
     ): List<ClipboardListItem> {
         if (entries.isEmpty()) return emptyList()
 
-        val indexed = entries.withIndex()
+        // Preserve original managerIndex before filtering so swipe/undo/pin always hit the right item.
+        val indexed = entries.withIndex().filter { matchesFilter(it.value, filter) }
+        if (indexed.isEmpty()) return emptyList()
+
         val pinned = indexed.filter { it.value.isPinned }
         val unpinned = indexed
             .filter { !it.value.isPinned }
             .sortedByDescending { it.value.timeStamp }
 
-        val result = ArrayList<ClipboardListItem>(entries.size + 4)
+        val result = ArrayList<ClipboardListItem>(indexed.size + 4)
 
         if (pinned.isNotEmpty()) {
             result.add(

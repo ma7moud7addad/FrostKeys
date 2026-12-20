@@ -73,6 +73,11 @@ class ClipboardHistoryView @JvmOverloads constructor(
     private lateinit var placeholderView: TextView
     private lateinit var backButton: ImageButton
     private lateinit var clearButton: ImageButton
+    private var filterButton: ImageButton? = null
+    private var filterOverlay: View? = null
+    private var filterMenu: LinearLayout? = null
+    private var activeFilter: ClipboardFilter = ClipboardFilter.ALL
+    private var defaultEmptyTextSizePx: Float = 0f
     private lateinit var titleView: TextView
     private lateinit var clipboardAdapter: ClipboardAdapter
     private var toolbarView: View? = null
@@ -127,6 +132,7 @@ class ClipboardHistoryView @JvmOverloads constructor(
     override fun setExpandedExtraHeight(extraHeightPx: Int) {
         val clamped = extraHeightPx.coerceAtLeast(0)
         if (expandedExtraHeightPx == clamped) return
+        dismissFilterDropdown(animate = false)
         expandedExtraHeightPx = clamped
         requestLayout()
     }
@@ -147,6 +153,8 @@ class ClipboardHistoryView @JvmOverloads constructor(
             ?: undoBar?.takeIf { it.visibility == View.VISIBLE }
 
     override fun canExpandSheet(): Boolean = visibility == View.VISIBLE
+
+    override fun isBlockingSheetGesture(): Boolean = filterOverlay?.visibility == View.VISIBLE
 
     @SuppressLint("ClickableViewAccessibility")
     private fun initialize() { // needs to be delayed for access to ClipboardStrip, which is not a child of this view
@@ -203,6 +211,11 @@ class ClipboardHistoryView @JvmOverloads constructor(
         toolbarView = findViewById(R.id.clipboard_toolbar)
         backButton = findViewById(R.id.clipboard_back_button)
         clearButton = findViewById(R.id.clipboard_clear_button)
+        filterButton = findViewById(R.id.clipboard_filter_button)
+        filterOverlay = findViewById<View>(R.id.clipboard_filter_overlay)?.apply {
+            setOnClickListener { dismissFilterDropdown(animate = true) }
+        }
+        filterMenu = findViewById(R.id.clipboard_filter_menu)
         titleView = findViewById(R.id.clipboard_title)
         undoBar = findViewById(R.id.clipboard_undo_bar)
         undoText = findViewById(R.id.clipboard_undo_text)
@@ -291,6 +304,25 @@ class ClipboardHistoryView @JvmOverloads constructor(
 
         backButton.setOnClickListener(this)
         clearButton.setOnClickListener(this)
+        filterButton?.let { btn ->
+            btn.setOnClickListener(this)
+            updateFilterButtonStyle(colors)
+        }
+    }
+
+    private fun updateFilterButtonStyle(colors: Colors = Settings.getValues().mColors) {
+        val btn = filterButton ?: return
+        val isFiltered = activeFilter != ClipboardFilter.ALL
+        if (!isFiltered) {
+            setupHeaderButton(btn, colors)
+            return
+        }
+        val accentBg = colors.get(ColorType.TOOL_BAR_KEY_ENABLED_BACKGROUND)
+        val iconColor = if (isDarkColor(accentBg)) Color.WHITE else Color.BLACK
+        btn.imageTintList = ColorStateList.valueOf(iconColor)
+        btn.background = createHeaderButtonBackground(colors, overrideFillColor = accentBg)
+        btn.scaleType = ImageView.ScaleType.CENTER
+        btn.setPadding(0, 0, 0, 0)
     }
 
     private fun setupHeaderButton(button: ImageButton, colors: Colors) {
@@ -300,11 +332,15 @@ class ClipboardHistoryView @JvmOverloads constructor(
         button.setPadding(0, 0, 0, 0)
     }
 
-    private fun createHeaderButtonBackground(colors: Colors): RippleDrawable {
+    private fun createHeaderButtonBackground(colors: Colors, overrideFillColor: Int? = null): RippleDrawable {
         val circle = GradientDrawable().apply {
             this.shape = GradientDrawable.OVAL
-            setColor(android.graphics.Color.WHITE)
-            colors.setColor(this, ColorType.SPECIAL_KEY_BACKGROUND)
+            if (overrideFillColor != null) {
+                setColor(overrideFillColor)
+            } else {
+                setColor(Color.WHITE)
+                colors.setColor(this, ColorType.SPECIAL_KEY_BACKGROUND)
+            }
         }
         val rippleColor = ColorStateList.valueOf(
             ColorUtils.setAlphaComponent(colors.get(ColorType.FUNCTIONAL_KEY_TEXT), 0x33)
@@ -314,7 +350,7 @@ class ClipboardHistoryView @JvmOverloads constructor(
 
         val maskCircle = GradientDrawable().apply {
             this.shape = GradientDrawable.OVAL
-            setColor(android.graphics.Color.BLACK)
+            setColor(Color.BLACK)
         }
         val mask = InsetDrawable(maskCircle, inset, inset, inset, inset)
 
@@ -323,6 +359,193 @@ class ClipboardHistoryView @JvmOverloads constructor(
             content,
             mask
         )
+    }
+
+    private fun toggleFilterDropdown() {
+        val overlay = filterOverlay ?: return
+        if (overlay.visibility == View.VISIBLE) {
+            dismissFilterDropdown(animate = true)
+        } else {
+            showFilterDropdown()
+        }
+    }
+
+    private fun showFilterDropdown() {
+        val overlay = filterOverlay ?: return
+        val menu = filterMenu ?: return
+        val colors = Settings.getValues().mColors
+        populateFilterMenu(menu, colors)
+
+        overlay.animate().cancel()
+        menu.animate().cancel()
+        overlay.visibility = View.VISIBLE
+        overlay.alpha = 0f
+        menu.scaleX = 0.94f
+        menu.scaleY = 0.94f
+        menu.pivotX = menu.layoutParams.width.toFloat().coerceAtLeast(1f)
+        menu.pivotY = 0f
+        overlay.animate()
+            .alpha(1f)
+            .setDuration(120L)
+            .start()
+        menu.animate()
+            .scaleX(1f)
+            .scaleY(1f)
+            .setDuration(120L)
+            .setInterpolator(PathInterpolator(0.2f, 0f, 0f, 1f))
+            .start()
+    }
+
+    private fun dismissFilterDropdown(animate: Boolean) {
+        val overlay = filterOverlay ?: return
+        if (overlay.visibility != View.VISIBLE) return
+        overlay.animate().cancel()
+        filterMenu?.animate()?.cancel()
+        if (!animate) {
+            overlay.alpha = 1f
+            overlay.visibility = View.GONE
+            return
+        }
+        overlay.animate()
+            .alpha(0f)
+            .setDuration(100L)
+            .withEndAction {
+                overlay.visibility = View.GONE
+                overlay.alpha = 1f
+            }
+            .start()
+    }
+
+    private fun populateFilterMenu(menu: LinearLayout, colors: Colors) {
+        val density = resources.displayMetrics.density
+        val isDark = ResourceUtils.isNight(resources)
+        val baseSurface = colors.get(ColorType.KEY_BACKGROUND)
+        val surfaceColor = if (isDark) {
+            if (isDarkColor(baseSurface)) ColorUtils.blendARGB(baseSurface, Color.WHITE, 0.10f) else 0xFF2C2D30.toInt()
+        } else {
+            if (!isDarkColor(baseSurface)) ColorUtils.blendARGB(baseSurface, Color.WHITE, 0.35f) else 0xFFFFFFFF.toInt()
+        }
+        val textColor = colors.get(ColorType.KEY_TEXT)
+        val accentColor = colors.get(ColorType.TOOL_BAR_KEY_ENABLED_BACKGROUND)
+
+        menu.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 15f * density
+            setColor(surfaceColor)
+            setStroke((1f * density).toInt().coerceAtLeast(1), ColorUtils.setAlphaComponent(textColor, 0x1F))
+        }
+        menu.clipToOutline = true
+        menu.removeAllViews()
+
+        val options = listOf(
+            ClipboardFilter.TEXT to R.string.clipboard_filter_text,
+            ClipboardFilter.IMAGES to R.string.clipboard_filter_images,
+            ClipboardFilter.ALL to R.string.clipboard_filter_all,
+        )
+        val hPad = (14f * density).toInt()
+        val vPad = (10f * density).toInt()
+        val radioSize = (18f * density).toInt()
+        val radioEndMargin = (10f * density).toInt()
+        val rippleColor = ColorStateList.valueOf(ColorUtils.setAlphaComponent(textColor, 0x22))
+
+        for ((option, labelRes) in options) {
+            val isSelected = option == activeFilter
+            val row = LinearLayout(context).apply {
+                orientation = HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                setPaddingRelative(hPad, vPad, hPad, vPad)
+                isClickable = true
+                isFocusable = false
+                background = RippleDrawable(rippleColor, null, GradientDrawable().apply { setColor(Color.BLACK) })
+                setOnClickListener {
+                    AudioAndHapticFeedbackManager.getInstance()
+                        .performHapticAndAudioFeedback(KeyCode.NOT_SPECIFIED, this, HapticEvent.KEY_PRESS)
+                    selectFilter(option)
+                }
+            }
+            val radioView = View(context).apply {
+                layoutParams = LayoutParams(radioSize, radioSize).apply {
+                    marginEnd = radioEndMargin
+                }
+                background = createRadioIndicatorDrawable(
+                    selected = isSelected,
+                    accentColor = accentColor,
+                    unselectedRingColor = ColorUtils.setAlphaComponent(textColor, 0x66),
+                    density = density,
+                )
+            }
+            val labelView = TextView(context).apply {
+                text = context.getString(labelRes)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                setTextColor(textColor)
+                KeyboardTypeface.applyToTextView(
+                    this,
+                    text.toString(),
+                    if (isSelected) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT
+                )
+            }
+            row.addView(radioView)
+            row.addView(labelView)
+            menu.addView(row)
+        }
+    }
+
+    private fun createRadioIndicatorDrawable(
+        selected: Boolean,
+        accentColor: Int,
+        unselectedRingColor: Int,
+        density: Float,
+    ): android.graphics.drawable.Drawable {
+        val strokePx = (1.8f * density).toInt().coerceAtLeast(2)
+        val outerRing = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.TRANSPARENT)
+            setStroke(strokePx, if (selected) accentColor else unselectedRingColor)
+        }
+        if (!selected) return outerRing
+        val innerDot = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(accentColor)
+        }
+        val dotInset = (4.5f * density).toInt()
+        return android.graphics.drawable.LayerDrawable(arrayOf(outerRing, innerDot)).apply {
+            setLayerInset(1, dotInset, dotInset, dotInset, dotInset)
+        }
+    }
+
+    private fun selectFilter(filter: ClipboardFilter) {
+        dismissFilterDropdown(animate = true)
+        if (activeFilter == filter) return
+        activeFilter = filter
+        updateFilterButtonStyle()
+        if (this::clipboardAdapter.isInitialized) {
+            clipboardAdapter.activeFilter = filter
+            clipboardAdapter.rebuildItems(context)
+            updateEmptyPlaceholder()
+            if (clipboardAdapter.itemCount > 0) {
+                bottomBarScrollTracker?.onProgrammaticScrollStarted()
+                clipboardRecyclerView.scrollToPosition(0)
+            }
+            resetBottomRowVisibility()
+        }
+    }
+
+    private fun updateEmptyPlaceholder() {
+        if (!this::placeholderView.isInitialized || !this::clipboardHistoryManager.isInitialized) return
+        val hasAnyEntries = clipboardHistoryManager.getHistorySize() > 0
+        if (!hasAnyEntries || activeFilter == ClipboardFilter.ALL) {
+            placeholderView.text = "¯\\_(ツ)_/¯"
+            if (defaultEmptyTextSizePx > 0f) {
+                placeholderView.setTextSize(TypedValue.COMPLEX_UNIT_PX, defaultEmptyTextSizePx)
+            }
+        } else {
+            placeholderView.text = when (activeFilter) {
+                ClipboardFilter.IMAGES -> context.getString(R.string.clipboard_filter_empty_images)
+                ClipboardFilter.TEXT -> context.getString(R.string.clipboard_filter_empty_text)
+                ClipboardFilter.ALL -> "¯\\_(ツ)_/¯"
+            }
+            placeholderView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+        }
     }
 
     private fun setupClipKey(params: KeyDrawParams) {
@@ -462,6 +685,14 @@ class ClipboardHistoryView @JvmOverloads constructor(
     override fun onWindowVisibilityChanged(visibility: Int) {
         super.onWindowVisibilityChanged(visibility)
         if (visibility != View.VISIBLE) {
+            dismissFilterDropdown(animate = false)
+            if (activeFilter != ClipboardFilter.ALL) {
+                activeFilter = ClipboardFilter.ALL
+                if (this::clipboardAdapter.isInitialized) {
+                    clipboardAdapter.activeFilter = ClipboardFilter.ALL
+                }
+                updateFilterButtonStyle()
+            }
             resetBottomRowVisibility()
         }
     }
@@ -480,6 +711,9 @@ class ClipboardHistoryView @JvmOverloads constructor(
     ) {
         clipboardHistoryManager = historyManager
         initialize()
+        dismissFilterDropdown(animate = false)
+        activeFilter = ClipboardFilter.ALL
+        clipboardAdapter.activeFilter = ClipboardFilter.ALL
         val settings = Settings.getInstance()
         setupHeader(settings.current.mColors)
         setupUndoBar(settings.current.mColors)
@@ -495,11 +729,13 @@ class ClipboardHistoryView @JvmOverloads constructor(
         setupBottomRowKeyboard(editorInfo, keyboardActionListener)
         resetBottomRowVisibility()
 
+        defaultEmptyTextSizePx = params.mLabelSize.toFloat() * 2
         placeholderView.apply {
             KeyboardTypeface.applyToTextView(this)
             setTextColor(params.mTextColor)
-            setTextSize(TypedValue.COMPLEX_UNIT_PX, params.mLabelSize.toFloat() * 2)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, defaultEmptyTextSizePx)
         }
+        updateEmptyPlaceholder()
         clipboardRecyclerView.apply {
             adapter = clipboardAdapter
             val keyboardWidth = ResourceUtils.getKeyboardWidth(context, settings.current)
@@ -521,6 +757,8 @@ class ClipboardHistoryView @JvmOverloads constructor(
 
     fun stopClipboardHistory() {
         expandedExtraHeightPx = 0
+        dismissFilterDropdown(animate = false)
+        activeFilter = ClipboardFilter.ALL
         removeCallbacks(hideUndoBarRunnable)
         undoBar?.removeCallbacks(hideUndoBarRunnable)
         finalizePendingBulkClearUndo()
@@ -529,6 +767,7 @@ class ClipboardHistoryView @JvmOverloads constructor(
         hideUndoBar()
         resetBottomRowVisibility()
         if (!this::clipboardAdapter.isInitialized) return
+        clipboardAdapter.activeFilter = ClipboardFilter.ALL
         clipboardRecyclerView.adapter = null
         clipboardHistoryManager.setHistoryChangeListener(null)
         clipboardAdapter.clipboardHistoryManager = null
@@ -536,6 +775,7 @@ class ClipboardHistoryView @JvmOverloads constructor(
     }
 
     override fun onClipDismissed(entry: ClipboardHistoryEntry, originalPosition: Int) {
+        updateEmptyPlaceholder()
         showUndoBar(entry, originalPosition)
     }
 
@@ -624,12 +864,17 @@ class ClipboardHistoryView @JvmOverloads constructor(
 
     override fun onClick(view: View) {
         if (view === backButton) {
+            dismissFilterDropdown(animate = false)
             AudioAndHapticFeedbackManager.getInstance().performHapticAndAudioFeedback(KeyCode.NOT_SPECIFIED, this, HapticEvent.KEY_PRESS)
             keyboardActionListener.onCodeInput(KeyCode.ALPHA, Constants.NOT_A_COORDINATE, Constants.NOT_A_COORDINATE, false)
         } else if (view === clearButton) {
+            dismissFilterDropdown(animate = false)
             AudioAndHapticFeedbackManager.getInstance().performHapticAndAudioFeedback(KeyCode.NOT_SPECIFIED, this, HapticEvent.KEY_PRESS)
             val undoState = clipboardHistoryManager.clearHistoryForUndo()
             if (undoState.hasUndoableContent) showBulkClearUndo(undoState)
+        } else if (view === filterButton) {
+            AudioAndHapticFeedbackManager.getInstance().performHapticAndAudioFeedback(KeyCode.NOT_SPECIFIED, this, HapticEvent.KEY_PRESS)
+            toggleFilterDropdown()
         }
     }
 
@@ -653,6 +898,7 @@ class ClipboardHistoryView @JvmOverloads constructor(
 
     override fun onClipInserted(position: Int) {
         clipboardAdapter.rebuildItems(context)
+        updateEmptyPlaceholder()
         val adapterPos = clipboardAdapter.findAdapterPositionForManagerIndex(position)
         if (adapterPos >= 0) {
             clipboardRecyclerView.smoothScrollToPosition(adapterPos)
@@ -661,6 +907,7 @@ class ClipboardHistoryView @JvmOverloads constructor(
 
     override fun onClipsRemoved(position: Int, count: Int) {
         clipboardAdapter.rebuildItems(context)
+        updateEmptyPlaceholder()
         if (clipboardAdapter.itemCount == 0) {
             resetBottomRowVisibility()
         }
@@ -668,6 +915,7 @@ class ClipboardHistoryView @JvmOverloads constructor(
 
     override fun onClipMoved(oldPosition: Int, newPosition: Int) {
         clipboardAdapter.rebuildItems(context)
+        updateEmptyPlaceholder()
         if (newPosition < oldPosition) {
             val adapterPos = clipboardAdapter.findAdapterPositionForManagerIndex(newPosition)
             if (adapterPos >= 0) {

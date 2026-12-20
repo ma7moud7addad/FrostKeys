@@ -46,6 +46,7 @@ class ClipboardAdapter(
     var itemTypeFace: Typeface? = null
     var itemTextColor = 0
     var itemTextSize = 0f
+    var activeFilter: ClipboardFilter = ClipboardFilter.ALL
 
     private var displayItems: List<ClipboardListItem> = emptyList()
 
@@ -86,6 +87,7 @@ class ClipboardAdapter(
         val newItems = ClipboardSectionGrouper.buildItems(
             entries = rawEntries,
             labels = labels,
+            filter = activeFilter,
             locale = locale,
         )
         if (!useDiff || displayItems.isEmpty() && newItems.isEmpty()) {

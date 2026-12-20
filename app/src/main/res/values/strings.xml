@@ -66,6 +66,12 @@
     <string name="clipboard_section_pinned">Pinned</string>
     <string name="clipboard_section_today">Today</string>
     <string name="clipboard_section_yesterday">Yesterday</string>
+    <string name="clipboard_filter">Filter</string>
+    <string name="clipboard_filter_text">Text</string>
+    <string name="clipboard_filter_images">Images</string>
+    <string name="clipboard_filter_all">All</string>
+    <string name="clipboard_filter_empty_images">No images</string>
+    <string name="clipboard_filter_empty_text">No text items</string>
     <!-- Option to suggest emojis -->
     <string name="suggest_emojis">Suggest emojis</string>
     <!-- Description for option to suggest emojis -->

@@ -9,6 +9,11 @@ object ClipboardImageHistoryClip {
 
     data class ImageClip(val uri: Uri, val mimeType: String, val label: String)
 
+    fun isEncodedImageClip(text: String): Boolean {
+        if (!text.startsWith(PREFIX)) return false
+        return text.removePrefix(PREFIX).split('\t', limit = 3).size == 3
+    }
+
     fun decode(text: String): ImageClip? {
         if (!text.startsWith(PREFIX)) return null
         val parts = text.removePrefix(PREFIX).split('\t', limit = 3)

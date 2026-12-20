@@ -112,7 +112,7 @@ class ClipboardSectionGrouperTest {
     fun emptyInputProducesEmptyItemsAndRemovingLastEntryInGroupLeavesNoOrphanHeader() {
         val now = millis(2026, Calendar.DECEMBER, 20, 12, 0)
         assertTrue(
-            ClipboardSectionGrouper.buildItems(emptyList(), labels, now, utc, Locale.US).isEmpty()
+            ClipboardSectionGrouper.buildItems(emptyList(), labels, ClipboardFilter.ALL, now, utc, Locale.US).isEmpty()
         )
 
         val todayOnly = ClipboardHistoryEntry(1L, millis(2026, Calendar.DECEMBER, 20, 11, 0), false, "only")
@@ -139,5 +139,52 @@ class ClipboardSectionGrouperTest {
         val entryItems = withBoth.filterIsInstance<ClipboardListItem.Entry>()
         assertEquals(0, entryItems[0].managerIndex)
         assertEquals(1, entryItems[1].managerIndex)
+    }
+
+    @Test
+    fun filteringByTextImagesAndAllRecalculatesHeadersWithZeroOrphansAndPreservesManagerIndices() {
+        val now = millis(2026, Calendar.DECEMBER, 20, 12, 0)
+        val encodedImage1 = "\u0001image\tcontent://com.macboard.keyboard/cache/clipboard/shot1.png\timage/png\tScreenshot"
+        val encodedImage2 = "\u0001image\tcontent://com.macboard.keyboard/cache/clipboard/shot2.png\timage/png\tScreenshot"
+
+        val entries = listOf(
+            // index 0: pinned image
+            ClipboardHistoryEntry(100L, millis(2026, Calendar.DECEMBER, 18, 9, 0), isPinned = true, text = encodedImage1),
+            // index 1: unpinned today text
+            ClipboardHistoryEntry(101L, millis(2026, Calendar.DECEMBER, 20, 11, 0), isPinned = false, text = "Hello text"),
+            // index 2: unpinned yesterday image
+            ClipboardHistoryEntry(102L, millis(2026, Calendar.DECEMBER, 19, 15, 0), isPinned = false, text = encodedImage2),
+            // index 3: unpinned older text
+            ClipboardHistoryEntry(103L, millis(2026, Calendar.NOVEMBER, 21, 10, 0), isPinned = false, text = "Older text"),
+        )
+
+        // ALL -> Pinned + Today + Yesterday + 21 Nov (all 4 entries)
+        val allItems = ClipboardSectionGrouper.buildItems(entries, labels, ClipboardFilter.ALL, now, utc, Locale.US)
+        assertEquals(listOf("Pinned", "Today", "Yesterday", "21 Nov"), allItems.filterIsInstance<ClipboardListItem.Header>().map { it.title })
+        assertEquals(4, allItems.filterIsInstance<ClipboardListItem.Entry>().size)
+
+        // TEXT -> omits Pinned (only pinned item is an image!) and omits Yesterday (only item is an image!)
+        val textItems = ClipboardSectionGrouper.buildItems(entries, labels, ClipboardFilter.TEXT, now, utc, Locale.US)
+        val textHeaders = textItems.filterIsInstance<ClipboardListItem.Header>()
+        assertEquals(listOf("Today", "21 Nov"), textHeaders.map { it.title })
+        assertTrue(textHeaders[0].isFirst)
+        val textEntries = textItems.filterIsInstance<ClipboardListItem.Entry>()
+        assertEquals(listOf(101L, 103L), textEntries.map { it.entry.id })
+        assertEquals(listOf(1, 3), textEntries.map { it.managerIndex })
+
+        // IMAGES -> Pinned + Yesterday only (omits Today and 21 Nov!)
+        val imageItems = ClipboardSectionGrouper.buildItems(entries, labels, ClipboardFilter.IMAGES, now, utc, Locale.US)
+        val imageHeaders = imageItems.filterIsInstance<ClipboardListItem.Header>()
+        assertEquals(listOf("Pinned", "Yesterday"), imageHeaders.map { it.title })
+        assertTrue(imageHeaders[0].isFirst)
+        val imageEntries = imageItems.filterIsInstance<ClipboardListItem.Entry>()
+        assertEquals(listOf(100L, 102L), imageEntries.map { it.entry.id })
+        assertEquals(listOf(0, 2), imageEntries.map { it.managerIndex })
+
+        // Filter with zero matches -> empty list (triggers filtered empty state)
+        val textOnly = listOf(entries[1], entries[3])
+        assertTrue(
+            ClipboardSectionGrouper.buildItems(textOnly, labels, ClipboardFilter.IMAGES, now, utc, Locale.US).isEmpty()
+        )
     }
 }
