@@ -144,6 +144,60 @@ class DeleteSwipeUpClearTest {
     }
 
     @Test
+    fun horizontalSweepActive_triggersImmediatelyOnLeftSwipeEvenIfSelectionAsync() {
+        val deleteKeyLeftX = 900
+        val downX = 950
+
+        // First left step while finger still inside Delete and InputConnection selection not yet updated
+        assertTrue(
+            DeleteSwipeUpClearController.isHorizontalSweepActive(
+                horizontalDeleteSwipeActive = true,
+                lastStepDirection = -1,
+                pointerX = 920,
+                deleteKeyLeftX = deleteKeyLeftX,
+                downX = downX,
+                hasActiveDeleteSelection = false,
+            )
+        )
+
+        // Finger dragged left of Delete key (even between step ticks) -> stays SWEEP
+        assertTrue(
+            DeleteSwipeUpClearController.isHorizontalSweepActive(
+                horizontalDeleteSwipeActive = true,
+                lastStepDirection = 0,
+                pointerX = 820,
+                deleteKeyLeftX = deleteKeyLeftX,
+                downX = downX,
+                hasActiveDeleteSelection = false,
+            )
+        )
+
+        // Finger slid back right onto Delete key with empty selection -> reverts to NORMAL
+        assertFalse(
+            DeleteSwipeUpClearController.isHorizontalSweepActive(
+                horizontalDeleteSwipeActive = true,
+                lastStepDirection = 1,
+                pointerX = 920,
+                deleteKeyLeftX = deleteKeyLeftX,
+                downX = downX,
+                hasActiveDeleteSelection = false,
+            )
+        )
+
+        // Finger slid all the way back to/past downX on Delete key -> reverts to NORMAL
+        assertFalse(
+            DeleteSwipeUpClearController.isHorizontalSweepActive(
+                horizontalDeleteSwipeActive = true,
+                lastStepDirection = 0,
+                pointerX = 955,
+                deleteKeyLeftX = deleteKeyLeftX,
+                downX = downX,
+                hasActiveDeleteSelection = true,
+            )
+        )
+    }
+
+    @Test
     fun clearAllTextExecutor_primarySelectAllAndCommitEmptyPath() {
         val calls = mutableListOf<String>()
         var remaining = true

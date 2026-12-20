@@ -147,6 +147,7 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
     private long mStartTime;
     private boolean mInHorizontalSwipe = false;
     private boolean mInVerticalSwipe = false;
+    private int mDeleteSwipeDownX = 0;
     private final DeleteSwipeUpClearController mDeleteSwipeUpClearController = new DeleteSwipeUpClearController();
     private KeyboardActionListener.SpacebarLongPressAction mActiveSpacebarLongPressAction =
             KeyboardActionListener.SpacebarLongPressAction.NONE;
@@ -752,6 +753,7 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
                 setPressedKeyGraphics(key, eventTime);
                 mStartX = x;
                 mStartY = y;
+                mDeleteSwipeDownX = x;
                 mStartTime = SystemClock.elapsedRealtime();
             }
         } finally {
@@ -1030,18 +1032,30 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
             // Horizontal Delete slider (letters/words)
             if (sv.mDeleteSwipe > 0 && !mInVerticalSwipe) {
                 int steps = dX / (sPointerStep * sv.mDeleteSwipe);
+                int executedSteps = 0;
                 if (steps != 0 && (mInHorizontalSwipe || !sv.mDeleteSwipeUpClear || abs(dX) >= abs(dY))) {
                     if (!mInHorizontalSwipe) {
                         sTimerProxy.cancelKeyTimersOf(this);
                         mInHorizontalSwipe = true;
                     }
                     mStartX += steps * sPointerStep;
+                    executedSteps = steps;
                     sListener.onMoveDeletePointer(steps);
+                }
+                if (mInHorizontalSwipe) {
+                    final int deleteKeyLeftX = mCurrentKey != null ? mCurrentKey.getX() : mDeleteSwipeDownX;
+                    final boolean sweepActive = DeleteSwipeUpClearController.isHorizontalSweepActive(
+                            true,
+                            executedSteps,
+                            x,
+                            deleteKeyLeftX,
+                            mDeleteSwipeDownX,
+                            sListener.hasActiveDeleteSwipeSelection());
                     sDrawingProxy.setDeleteKeyIconMode(
                             DeleteSwipeUpClearController.resolveDeleteIconMode(
                                     mDeleteSwipeUpClearController.getState(),
                                     true,
-                                    sListener.hasActiveDeleteSwipeSelection()));
+                                    sweepActive));
                 }
             }
         }

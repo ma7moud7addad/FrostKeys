@@ -117,6 +117,22 @@ class DeleteSwipeUpClearController {
 
     companion object {
         @JvmStatic
+        fun isHorizontalSweepActive(
+            horizontalDeleteSwipeActive: Boolean,
+            lastStepDirection: Int,
+            pointerX: Int,
+            deleteKeyLeftX: Int,
+            downX: Int,
+            hasActiveDeleteSelection: Boolean,
+        ): Boolean {
+            if (!horizontalDeleteSwipeActive) return false
+            if (lastStepDirection < 0) return true
+            if (pointerX < deleteKeyLeftX) return true
+            if (pointerX >= downX) return false
+            return hasActiveDeleteSelection
+        }
+
+        @JvmStatic
         fun resolveDeleteIconMode(
             clearState: State,
             horizontalDeleteSwipeActive: Boolean,

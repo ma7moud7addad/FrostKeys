@@ -430,7 +430,12 @@ public class KeyboardView extends View {
      * @param keyboard the keyboard to display in this view
      */
     public void setKeyboard(@NonNull final Keyboard keyboard) {
-        mDeleteKeyIconMode = DeleteKeyIconMode.NORMAL;
+        final boolean isSameAlphabetFamily = mKeyboard != null
+                && mKeyboard.mId.isAlphabetKeyboard()
+                && keyboard.mId.isAlphabetKeyboard();
+        if (!isSameAlphabetFamily) {
+            mDeleteKeyIconMode = DeleteKeyIconMode.NORMAL;
+        }
         if (keyboard instanceof PopupKeysKeyboard) {
             mColors.setBackground(this, ColorType.POPUP_WINDOW_BACKGROUND);
         } else {
