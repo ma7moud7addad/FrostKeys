@@ -114,11 +114,7 @@ class ClipboardHistoryView @JvmOverloads constructor(
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val settings = Settings.getValues()
-        val abcHeight = ResourceUtils.getKeyboardHeight(resources, settings)
-        val persistentEmojiEnabled = context.prefs().getBoolean(Settings.PREF_PERSISTENT_EMOJI_ROW, com.macboard.keyboard.latin.settings.Defaults.PREF_PERSISTENT_EMOJI_ROW)
-        val emojiRowHeight = if (persistentEmojiEnabled) (41 * resources.displayMetrics.density).toInt() else 0
-        val toolbarHeight = resources.getDimensionPixelSize(R.dimen.config_main_suggestion_strip_height)
-        val collapsedHeight = abcHeight + emojiRowHeight + toolbarHeight + paddingTop + paddingBottom + 1
+        val collapsedHeight = com.macboard.keyboard.keyboard.PanelLayoutMetrics.getCollapsedPanelTotalHeightPx(resources, settings) + paddingTop + paddingBottom
         val requestedHeight = collapsedHeight + expandedExtraHeightPx
         val availableHeight = when (MeasureSpec.getMode(heightMeasureSpec)) {
             MeasureSpec.AT_MOST, MeasureSpec.EXACTLY -> MeasureSpec.getSize(heightMeasureSpec)

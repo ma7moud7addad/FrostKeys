@@ -2121,21 +2121,17 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
         final View divider = mMainKeyboardFrame != null
                 ? mMainKeyboardFrame.findViewById(R.id.persistent_emoji_row_divider)
                 : null;
+        final boolean mainFrameVisible = mMainKeyboardFrame != null && mMainKeyboardFrame.getVisibility() == View.VISIBLE;
+        final boolean mainKeyboardVisible = mKeyboardView != null && mKeyboardView.getVisibility() == View.VISIBLE;
         final KeyboardSwitchState state = getKeyboardSwitchState();
         final boolean inPanel = state == KeyboardSwitchState.EMOJI || state == KeyboardSwitchState.CLIPBOARD
                 || state == KeyboardSwitchState.AI_TOOLS || state == KeyboardSwitchState.KLIPY
                 || (mEmojiPalettesView != null && mEmojiPalettesView.getVisibility() == View.VISIBLE)
                 || (mClipboardHistoryView != null && mClipboardHistoryView.getVisibility() == View.VISIBLE)
                 || (mAiWritingToolsView != null && mAiWritingToolsView.getVisibility() == View.VISIBLE)
-                || (mKlipyPalettesView != null && mKlipyPalettesView.getVisibility() == View.VISIBLE);
-        if (!enabled || mMainKeyboardFrame == null || mMainKeyboardFrame.getVisibility() != View.VISIBLE) {
-            mPersistentEmojiRowScroll.setVisibility(View.GONE);
-            if (divider != null)
-                divider.setVisibility(View.GONE);
-            mCurrentlyDisplayedPersistentEmojis = null;
-            return;
-        }
-        if (inPanel) {
+                || (mKlipyPalettesView != null && mKlipyPalettesView.getVisibility() == View.VISIBLE)
+                || (mAccessPointMenuView != null && mAccessPointMenuView.getVisibility() == View.VISIBLE);
+        if (!PanelLayoutMetrics.shouldShowQuickEmojiRow(enabled, mainFrameVisible, mainKeyboardVisible, inPanel)) {
             mPersistentEmojiRowScroll.setVisibility(View.GONE);
             if (divider != null)
                 divider.setVisibility(View.GONE);

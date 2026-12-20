@@ -162,13 +162,12 @@ public final class EmojiPalettesView extends LinearLayout
     protected void onMeasure(final int widthMeasureSpec, final int heightMeasureSpec) {
         final Resources res = getContext().getResources();
         final com.macboard.keyboard.latin.settings.SettingsValues settings = Settings.getValues();
-        final int abcHeight = ResourceUtils.getKeyboardHeight(res, settings);
-        final boolean persistentEmojiEnabled = com.macboard.keyboard.latin.utils.KtxKt.prefs(getContext()).getBoolean(Settings.PREF_PERSISTENT_EMOJI_ROW, com.macboard.keyboard.latin.settings.Defaults.PREF_PERSISTENT_EMOJI_ROW);
-        final int emojiRowHeight = persistentEmojiEnabled ? (int) (41 * res.getDisplayMetrics().density) : 0;
-        int requestedHeight = abcHeight + emojiRowHeight + getPaddingTop() + getPaddingBottom() + 1;
+        final int contentHeight = com.macboard.keyboard.keyboard.PanelLayoutMetrics.getCollapsedContentHeightPx(res, settings);
+        int requestedHeight = contentHeight + getPaddingTop() + getPaddingBottom();
         if (mSearchMode) {
+            final int abcHeight = ResourceUtils.getKeyboardHeight(res, settings);
             final int searchBarHeight = (int) (48 * res.getDisplayMetrics().density);
-        final int resultHeight = mSearchResultsKeyboard == null ? mEmojiLayoutParams.getEmojiKeyboardHeight()
+            final int resultHeight = mSearchResultsKeyboard == null ? mEmojiLayoutParams.getEmojiKeyboardHeight()
                     : mSearchResultsKeyboard.getOccupiedHeight();
             requestedHeight = abcHeight + searchBarHeight + resultHeight + getPaddingTop() + getPaddingBottom() + 1;
         } else {

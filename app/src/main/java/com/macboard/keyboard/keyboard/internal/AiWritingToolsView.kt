@@ -160,11 +160,7 @@ class AiWritingToolsView @JvmOverloads constructor(
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val settings = Settings.getValues()
-        val abcHeight = ResourceUtils.getKeyboardHeight(resources, settings)
-        val persistentEmojiEnabled = context.prefs().getBoolean(Settings.PREF_PERSISTENT_EMOJI_ROW, com.macboard.keyboard.latin.settings.Defaults.PREF_PERSISTENT_EMOJI_ROW)
-        val emojiRowHeight = if (persistentEmojiEnabled) (41 * resources.displayMetrics.density).toInt() else 0
-        val stripHeight = resources.getDimensionPixelSize(R.dimen.config_suggestions_strip_height)
-        val finalHeight = abcHeight + emojiRowHeight + stripHeight + paddingTop + paddingBottom + 1
+        val finalHeight = com.macboard.keyboard.keyboard.PanelLayoutMetrics.getCollapsedPanelTotalHeightPx(resources, settings) + paddingTop + paddingBottom
 
         // Calculate and set the ViewPager2 container's height programmatically to prevent weight collapse bugs!
         val density = resources.displayMetrics.density

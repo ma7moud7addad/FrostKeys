@@ -69,8 +69,8 @@ class AccessPointMenuView @JvmOverloads constructor(
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val settings = Settings.getValues()
-        val abcHeight = ResourceUtils.getKeyboardHeight(resources, settings)
-        val finalHeight = abcHeight + paddingTop + paddingBottom
+        val contentHeight = PanelLayoutMetrics.getCollapsedContentHeightPx(resources, settings)
+        val finalHeight = contentHeight + paddingTop + paddingBottom
         val constrainedHeightSpec = MeasureSpec.makeMeasureSpec(finalHeight, MeasureSpec.EXACTLY)
         super.onMeasure(widthMeasureSpec, constrainedHeightSpec)
         setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), finalHeight)
