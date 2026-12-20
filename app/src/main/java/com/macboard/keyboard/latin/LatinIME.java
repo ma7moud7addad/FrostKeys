@@ -726,6 +726,16 @@ public class LatinIME extends InputMethodService implements
                     public void onError(String message) {
                         Toast.makeText(LatinIME.this, message, Toast.LENGTH_SHORT).show();
                     }
+
+                    @Override
+                    public void onAllModelsFailed(boolean emptyModelList) {
+                        final String msg = getString(emptyModelList
+                                ? R.string.voice_ai_no_models_configured
+                                : R.string.voice_ai_all_models_failed);
+                        if (!mKeyboardSwitcher.showBottomActionBarStatus(msg)) {
+                            Toast.makeText(LatinIME.this, msg, Toast.LENGTH_SHORT).show();
+                        }
+                    }
                 });
         mClipboardHistoryManager.onCreate();
         mHandler.onCreate();
@@ -1575,6 +1585,7 @@ public class LatinIME extends InputMethodService implements
         mKeyboardSwitcher.cancelSuggestionDragRemove();
         mKeyboardSwitcher.resetExpandablePanelState();
         mKeyboardSwitcher.clearCachedPersistentEmojis();
+        mKeyboardSwitcher.clearBottomActionBarStatus();
 
 
         final MainKeyboardView mainKeyboardView = mKeyboardSwitcher.getMainKeyboardView();

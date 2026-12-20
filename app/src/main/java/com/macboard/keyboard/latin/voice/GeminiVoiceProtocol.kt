@@ -13,13 +13,14 @@ import kotlinx.serialization.json.put
 import kotlin.math.ln
 
 /**
- * Pure-Kotlin protocol, model-aware config serializer, response/error parser, and
- * dual-mode gesture state machine for Gemini AI Voice dictation.
+ * Pure-Kotlin protocol, priority-ordered model fallback engine, model-aware config serializer,
+ * response/error parser, and dual-mode gesture state machine for Gemini AI Voice dictation.
  */
 object GeminiVoiceProtocol {
-    const val DEFAULT_MODEL = "gemini-3.1-flash-lite"
-    const val CUSTOM_MODEL_SENTINEL = "__custom__"
-    const val DEFAULT_PROMPT = "Strict verbatim transcription"
+    const val DEFAULT_MODEL = "gemini-helium"
+    const val EMPTY_MODELS_SENTINEL = "__empty__"
+    const val DEFAULT_PROMPT =
+        "Strict verbatim transcription!\nif multilingual, transcribe every word in its native language."
     const val AUDIO_MIME_TYPE = "audio/mp4"
 
     const val THINKING_LEVEL_MINIMAL = "MINIMAL"
@@ -34,14 +35,12 @@ object GeminiVoiceProtocol {
     const val MIN_RECORDING_DURATION_MS = 300L
     const val MAX_RECORDING_DURATION_MS = 3L * 60L * 1000L
 
-    val PRESET_MODELS: List<String> = listOf(
-        "gemini-3.1-flash-lite",
-        "gemini-3.5-flash-lite",
-        "gemini-2.5-flash-lite",
+    val DEFAULT_MODELS: List<String> = listOf(
         "gemini-helium",
         "gemini-3-flash-preview",
+        "gemini-3.1-flash-lite",
+        "gemini-3.5-flash-lite",
         "gemini-3.6-flash",
-        "gemini-4-neon",
     )
 
     val THINKING_LEVELS: List<String> = listOf(
@@ -63,6 +62,101 @@ object GeminiVoiceProtocol {
         val timeoutSeconds: Int = DEFAULT_TIMEOUT_SECONDS,
     )
 
+    data class WaterfallResult(
+        val text: String?,
+        val attemptedModels: List<String>,
+        val succeededModel: String?,
+        val emptyModelList: Boolean = false,
+        val cancelled: Boolean = false,
+    )
+
+    /**
+     * Parses a persisted priority model list.
+     * - `null` (never configured) returns [DEFAULT_MODELS].
+     * - [EMPTY_MODELS_SENTINEL] or blank string returns an empty list (user removed all models).
+     * - Otherwise parses newline/comma-separated IDs, trimmed and deduplicated preserving order.
+     */
+    fun parseModelList(raw: String?): List<String> {
+        if (raw == null) return DEFAULT_MODELS
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty() || trimmed == EMPTY_MODELS_SENTINEL) return emptyList()
+        return trimmed
+            .split('\n', ',')
+            .map { it.trim().removePrefix("models/") }
+            .filter { it.isNotEmpty() }
+            .distinct()
+    }
+
+    fun encodeModelList(models: List<String>): String {
+        val cleaned = models
+            .map { it.trim().removePrefix("models/") }
+            .filter { it.isNotEmpty() }
+            .distinct()
+        return if (cleaned.isEmpty()) EMPTY_MODELS_SENTINEL else cleaned.joinToString("\n")
+    }
+
+    fun formatModelsSummary(models: List<String>, noneLabel: String): String = when {
+        models.isEmpty() -> noneLabel
+        models.size == 1 -> models[0]
+        else -> "${models[0]} (+${models.size - 1})"
+    }
+
+    /**
+     * Executes sequential waterfall transcription across [models] in priority order.
+     * Stops immediately on the first non-empty response or cancellation.
+     */
+    fun executeWaterfall(
+        models: List<String>,
+        isCancelled: () -> Boolean,
+        attemptModel: (modelId: String) -> String?,
+    ): WaterfallResult {
+        if (models.isEmpty()) {
+            return WaterfallResult(
+                text = null,
+                attemptedModels = emptyList(),
+                succeededModel = null,
+                emptyModelList = true,
+            )
+        }
+        val attempted = mutableListOf<String>()
+        for (model in models) {
+            if (isCancelled()) {
+                return WaterfallResult(
+                    text = null,
+                    attemptedModels = attempted,
+                    succeededModel = null,
+                    cancelled = true,
+                )
+            }
+            attempted += model
+            val text = try {
+                attemptModel(model)?.trim()?.takeIf { it.isNotEmpty() }
+            } catch (_: Exception) {
+                null
+            }
+            if (isCancelled()) {
+                return WaterfallResult(
+                    text = null,
+                    attemptedModels = attempted,
+                    succeededModel = null,
+                    cancelled = true,
+                )
+            }
+            if (!text.isNullOrEmpty()) {
+                return WaterfallResult(
+                    text = text,
+                    attemptedModels = attempted,
+                    succeededModel = model,
+                )
+            }
+        }
+        return WaterfallResult(
+            text = null,
+            attemptedModels = attempted,
+            succeededModel = null,
+        )
+    }
+
     fun endpointUrl(modelName: String): String {
         val cleanModel = modelName.trim().removePrefix("models/").ifEmpty { DEFAULT_MODEL }
         return "https://generativelanguage.googleapis.com/v1beta/models/$cleanModel:generateContent"
@@ -72,7 +166,7 @@ object GeminiVoiceProtocol {
     fun usesNumericThinkingBudget(modelId: String): Boolean =
         modelId.trim().removePrefix("models/").lowercase().startsWith("gemini-2.5")
 
-    /** Models like gemini-4-neon do not support MINIMAL thinking level and require at least LOW. */
+    /** Models like gemini-4-* do not support MINIMAL thinking level and require at least LOW. */
     fun supportsMinimalThinkingLevel(modelId: String): Boolean {
         val id = modelId.trim().removePrefix("models/").lowercase()
         return !id.startsWith("gemini-4")
@@ -93,6 +187,15 @@ object GeminiVoiceProtocol {
         }
     }
 
+    /** Maps a symbolic thinking level to a numeric thinkingBudget for custom gemini-2.5-* models. */
+    fun mapThinkingLevelToBudget(requestedLevel: String): Int = when (requestedLevel.trim().uppercase()) {
+        THINKING_LEVEL_MINIMAL -> 0
+        THINKING_LEVEL_LOW -> 1024
+        THINKING_LEVEL_MEDIUM -> 4096
+        THINKING_LEVEL_HIGH -> 8192
+        else -> 0
+    }
+
     /** Newer models (gemini-3.5-flash-lite, gemini-3.6-flash, gemini-4*) reject or deprecate custom temperature. */
     fun supportsCustomTemperature(modelId: String): Boolean {
         val id = modelId.trim().removePrefix("models/").lowercase()
@@ -110,7 +213,7 @@ object GeminiVoiceProtocol {
     }
 
     /**
-     * Builds the Gemini generateContent JSON request payload honoring the user's model,
+     * Builds the Gemini generateContent JSON request payload honoring the target model,
      * model-aware thinkingConfig, prompt, maxOutputTokens, and optional temperature.
      */
     fun buildGenerateContentRequestJson(
@@ -144,7 +247,7 @@ object GeminiVoiceProtocol {
             put("generationConfig", buildJsonObject {
                 put("thinkingConfig", buildJsonObject {
                     if (usesNumericThinkingBudget(effectiveModel)) {
-                        put("thinkingBudget", config.thinkingBudget)
+                        put("thinkingBudget", mapThinkingLevelToBudget(config.thinkingLevel))
                     } else {
                         put("thinkingLevel", resolveThinkingLevel(effectiveModel, config.thinkingLevel))
                     }
@@ -183,7 +286,7 @@ object GeminiVoiceProtocol {
         }
     }
 
-    /** Extracts a concise HTTP + Gemini API error string so users see exact model/tier errors. */
+    /** Extracts a concise HTTP + Gemini API error string for logging/diagnostics. */
     fun extractApiErrorMessage(httpCode: Int, responseBody: String): String {
         val apiMessage = try {
             Json.parseToJsonElement(responseBody)

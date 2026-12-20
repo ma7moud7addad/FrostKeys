@@ -2098,9 +2098,25 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
         mBottomActionBarView.setVisibility(show ? View.VISIBLE : View.GONE);
         if (show) {
             mBottomActionBarView.applyTheme(values.mColors);
+        } else {
+            mBottomActionBarView.clearStatusMessage();
         }
         if (mSuggestionStripView != null) {
             mSuggestionStripView.setAccessPointMenuOpen(isShowingAccessPointMenu());
+        }
+    }
+
+    public boolean showBottomActionBarStatus(final CharSequence message) {
+        if (mBottomActionBarView != null && mBottomActionBarView.getVisibility() == View.VISIBLE) {
+            mBottomActionBarView.showStatusMessage(message, BottomActionBarView.STATUS_AUTO_HIDE_MS);
+            return true;
+        }
+        return false;
+    }
+
+    public void clearBottomActionBarStatus() {
+        if (mBottomActionBarView != null) {
+            mBottomActionBarView.clearStatusMessage();
         }
     }
 

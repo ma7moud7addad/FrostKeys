@@ -39,6 +39,7 @@ class AiVoiceInputManager(
         fun onTranscriptionResult(text: String)
         fun onPermissionRequired()
         fun onError(message: String)
+        fun onAllModelsFailed(emptyModelList: Boolean)
     }
 
     companion object {
@@ -315,9 +316,11 @@ class AiVoiceInputManager(
 
         val prefs = context.prefs()
         val apiKey = prefs.getString(CloudManager.PREF_GEMINI_API_KEY, "").orEmpty().trim()
-        val config = GeminiVoiceProtocol.GeminiVoiceConfig(
-            model = prefs.getString(Settings.PREF_VOICE_AI_MODEL, Defaults.PREF_VOICE_AI_MODEL)
-                .orEmpty().trim().ifEmpty { Defaults.PREF_VOICE_AI_MODEL },
+        val models = GeminiVoiceProtocol.parseModelList(
+            prefs.getString(Settings.PREF_VOICE_AI_MODELS, null)
+        )
+        val baseConfig = GeminiVoiceProtocol.GeminiVoiceConfig(
+            model = models.firstOrNull() ?: GeminiVoiceProtocol.DEFAULT_MODEL,
             thinkingLevel = prefs.getString(Settings.PREF_VOICE_AI_THINKING_LEVEL, Defaults.PREF_VOICE_AI_THINKING_LEVEL)
                 .orEmpty().ifEmpty { Defaults.PREF_VOICE_AI_THINKING_LEVEL },
             thinkingBudget = prefs.getInt(Settings.PREF_VOICE_AI_THINKING_BUDGET, Defaults.PREF_VOICE_AI_THINKING_BUDGET),
@@ -334,6 +337,8 @@ class AiVoiceInputManager(
         ioExecutor.execute {
             var transcribedText: String? = null
             var errorMessage: String? = null
+            var allModelsFailed = false
+            var emptyModelList = false
             try {
                 if (!CloudManager.isFeatureAllowed(context, CloudManager.CloudFeature.AI_VOICE_INPUT) || apiKey.isEmpty()) {
                     errorMessage = context.getString(R.string.voice_ai_cloud_disabled)
@@ -343,18 +348,30 @@ class AiVoiceInputManager(
                         errorMessage = context.getString(R.string.voice_ai_too_short)
                     } else {
                         val audioBase64 = Base64.encodeToString(audioBytes, Base64.NO_WRAP)
-                        val requestJson = GeminiVoiceProtocol.buildGenerateContentRequestJson(
-                            audioBase64 = audioBase64,
-                            config = config,
-                        )
-                        val result = executeModelRequest(apiKey, config, requestJson, token)
-                        transcribedText = result.first
-                        errorMessage = result.second
+                        val waterfall = GeminiVoiceProtocol.executeWaterfall(
+                            models = models,
+                            isCancelled = { isDestroyed || token != sessionToken },
+                        ) { modelId ->
+                            val modelConfig = baseConfig.copy(model = modelId)
+                            val requestJson = GeminiVoiceProtocol.buildGenerateContentRequestJson(
+                                audioBase64 = audioBase64,
+                                config = modelConfig,
+                            )
+                            executeModelRequest(apiKey, modelConfig, requestJson, token).first
+                        }
+                        if (!waterfall.cancelled) {
+                            if (!waterfall.text.isNullOrEmpty()) {
+                                transcribedText = waterfall.text
+                            } else {
+                                allModelsFailed = true
+                                emptyModelList = waterfall.emptyModelList
+                            }
+                        }
                     }
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "AI voice transcription failed", e)
-                errorMessage = e.message?.takeIf { it.isNotBlank() } ?: context.getString(R.string.voice_ai_failed)
+                allModelsFailed = true
             } finally {
                 deleteFileSafely(audioFile)
                 activeCall = null
@@ -367,6 +384,8 @@ class AiVoiceInputManager(
                 listener.onStateChanged(VoiceGestureStateMachine.State.IDLE, "", 0f)
                 if (!transcribedText.isNullOrEmpty()) {
                     listener.onTranscriptionResult(transcribedText)
+                } else if (allModelsFailed) {
+                    listener.onAllModelsFailed(emptyModelList)
                 } else if (!errorMessage.isNullOrEmpty()) {
                     listener.onError(errorMessage)
                 }

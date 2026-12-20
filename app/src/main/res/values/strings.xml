@@ -33,23 +33,15 @@
     <string name="voice_input_engine_title">Voice input</string>
     <string name="voice_input_engine_google">Google Voice Typing</string>
     <string name="voice_input_engine_gemini">Gemini AI Voice</string>
-    <string name="voice_ai_model_title">AI Voice model</string>
-    <string name="voice_ai_model_custom">Custom model…</string>
+    <string name="voice_ai_models_title">AI Voice models</string>
+    <string name="voice_ai_models_add">Add model</string>
+    <string name="voice_ai_models_none">None</string>
     <string name="voice_ai_model_custom_hint">Enter exact Gemini model ID</string>
-    <string name="voice_ai_model_desc_31_lite">Default — Fast &amp; Light</string>
-    <string name="voice_ai_model_desc_35_lite">Fastest — Free &amp; Paid</string>
-    <string name="voice_ai_model_desc_25_lite">Light — Numeric Thinking Budget</string>
-    <string name="voice_ai_model_desc_helium">Smart &amp; Fast — Free &amp; Paid</string>
-    <string name="voice_ai_model_desc_3_flash">Balanced Preview</string>
-    <string name="voice_ai_model_desc_36_flash">Paid — Advanced</string>
-    <string name="voice_ai_model_desc_4_neon">Paid — Heavy Reasoning</string>
     <string name="voice_ai_thinking_level_title">Thinking level</string>
     <string name="voice_ai_thinking_minimal">Minimal</string>
     <string name="voice_ai_thinking_low">Low</string>
     <string name="voice_ai_thinking_medium">Medium</string>
     <string name="voice_ai_thinking_high">High</string>
-    <string name="voice_ai_thinking_budget_title">Thinking budget</string>
-    <string name="voice_ai_thinking_budget_info">0 = off (fastest), -1 = dynamic, or a positive token budget</string>
     <string name="voice_ai_prompt_title">Voice prompt</string>
     <string name="voice_ai_temperature_title">Temperature</string>
     <string name="voice_ai_temperature_auto">Auto / Default</string>
@@ -61,6 +53,8 @@
     <string name="voice_ai_cloud_disabled">Enable Cloud &amp; AI Features and add your Gemini API Key in settings.</string>
     <string name="voice_ai_too_short">Recording too short</string>
     <string name="voice_ai_failed">Transcription failed. Please try again.</string>
+    <string name="voice_ai_all_models_failed">All models failed</string>
+    <string name="voice_ai_no_models_configured">No AI models configured</string>
     <string name="voice_ai_cancel">Cancel</string>
     <string name="voice_ai_send">Send</string>
     <string name="clipboard_section_pinned">Pinned</string>

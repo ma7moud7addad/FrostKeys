@@ -58,10 +58,14 @@ class BottomActionBarView @JvmOverloads constructor(
 
     companion object {
         const val BAR_HEIGHT_DP = 44f
+        const val STATUS_AUTO_HIDE_MS = 3500L
         private const val BUTTON_WIDTH_DP = 48f
         private const val EDGE_MARGIN_DP = 16f
+        private const val STATUS_SIDE_MARGIN_DP = 72f
         private const val ICON_SIZE_DP = 21f
         private const val ACTIVE_VOICE_TINT = 0xFFE53935.toInt()
+        private const val STATUS_ERROR_LIGHT_BG = 0xFFC62828.toInt()
+        private const val STATUS_ERROR_DARK_BG = 0xFFEF9A9A.toInt()
 
         @JvmStatic
         fun shouldShow(
@@ -84,10 +88,21 @@ class BottomActionBarView @JvmOverloads constructor(
 
     private val leftButton: ImageButton
     private val rightButton: ImageButton
+    private val statusTextView: android.widget.TextView
     private var actionListener: ActionListener? = null
     private var voiceTouchListener: VoiceTouchListener? = null
     private var isVoiceActive: Boolean = false
     private var lastColors: Colors? = null
+    private val hideStatusRunnable = Runnable {
+        statusTextView.animate().cancel()
+        statusTextView.animate()
+            .alpha(0f)
+            .setDuration(220L)
+            .withEndAction {
+                statusTextView.visibility = GONE
+            }
+            .start()
+    }
 
     init {
         layoutDirection = LAYOUT_DIRECTION_LTR
@@ -96,6 +111,7 @@ class BottomActionBarView @JvmOverloads constructor(
         val density = resources.displayMetrics.density
         val buttonWidthPx = (BUTTON_WIDTH_DP * density).toInt()
         val edgeMarginPx = (EDGE_MARGIN_DP * density).toInt()
+        val statusSideMarginPx = (STATUS_SIDE_MARGIN_DP * density).toInt()
         val iconSizePx = (ICON_SIZE_DP * density).toInt()
         val horizontalPad = ((buttonWidthPx - iconSizePx) / 2).coerceAtLeast(0)
         val verticalPad = (((BAR_HEIGHT_DP * density).toInt() - iconSizePx) / 2).coerceAtLeast(0)
@@ -110,6 +126,24 @@ class BottomActionBarView @JvmOverloads constructor(
             leftButton,
             LayoutParams(buttonWidthPx, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START or Gravity.CENTER_VERTICAL).apply {
                 marginStart = edgeMarginPx
+            }
+        )
+
+        statusTextView = android.widget.TextView(context).apply {
+            gravity = Gravity.CENTER
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            textSize = 13f
+            alpha = 0f
+            visibility = GONE
+            isClickable = false
+            isFocusable = false
+        }
+        addView(
+            statusTextView,
+            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER).apply {
+                marginStart = statusSideMarginPx
+                marginEnd = statusSideMarginPx
             }
         )
 
@@ -137,15 +171,47 @@ class BottomActionBarView @JvmOverloads constructor(
     }
 
     fun setVoiceActive(active: Boolean) {
+        if (active) {
+            clearStatusMessage()
+        }
         if (isVoiceActive == active) return
         isVoiceActive = active
         lastColors?.let { applyTheme(it) }
+    }
+
+    fun showStatusMessage(message: CharSequence, durationMs: Long = STATUS_AUTO_HIDE_MS) {
+        removeCallbacks(hideStatusRunnable)
+        statusTextView.animate().cancel()
+        statusTextView.text = message
+        statusTextView.alpha = 0f
+        statusTextView.visibility = VISIBLE
+        statusTextView.animate()
+            .alpha(1f)
+            .setDuration(160L)
+            .start()
+        postDelayed(hideStatusRunnable, durationMs)
+    }
+
+    fun clearStatusMessage() {
+        removeCallbacks(hideStatusRunnable)
+        statusTextView.animate().cancel()
+        statusTextView.alpha = 0f
+        statusTextView.visibility = GONE
+    }
+
+    override fun onDetachedFromWindow() {
+        clearStatusMessage()
+        super.onDetachedFromWindow()
     }
 
     fun applyTheme(colors: Colors) {
         lastColors = colors
         val iconTint = colors.get(ColorType.KEY_ICON)
         val voiceTint = if (isVoiceActive) ACTIVE_VOICE_TINT else iconTint
+
+        val bgLuminance = androidx.core.graphics.ColorUtils.calculateLuminance(colors.get(ColorType.MAIN_BACKGROUND))
+        val statusColor = if (bgLuminance < 0.5) STATUS_ERROR_DARK_BG else STATUS_ERROR_LIGHT_BG
+        statusTextView.setTextColor(statusColor)
 
         val accessPointIcon = ContextCompat.getDrawable(context, R.drawable.ic_access_point_grid)
         val voiceIcon = KeyboardIconsSet.instance.getNewDrawable(ToolbarKey.VOICE.name, context)

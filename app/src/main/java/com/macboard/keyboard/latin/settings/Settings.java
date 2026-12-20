@@ -76,6 +76,7 @@ public final class Settings implements SharedPreferences.OnSharedPreferenceChang
     public static final String PREF_VOICE_INPUT_ENGINE = "voice_input_engine";
     public static final String VOICE_ENGINE_GOOGLE = "google";
     public static final String VOICE_ENGINE_GEMINI = "gemini";
+    public static final String PREF_VOICE_AI_MODELS = "voice_ai_models";
     public static final String PREF_VOICE_AI_MODEL = "voice_ai_model";
     public static final String PREF_VOICE_AI_THINKING_LEVEL = "voice_ai_thinking_level";
     public static final String PREF_VOICE_AI_THINKING_BUDGET = "voice_ai_thinking_budget";

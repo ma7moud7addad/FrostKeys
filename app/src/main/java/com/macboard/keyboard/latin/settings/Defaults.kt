@@ -53,10 +53,11 @@ object Defaults {
     const val PREF_SOUND_ON = false
     const val PREF_SOUND_ON_VOICE_INPUT = true
     const val PREF_VOICE_INPUT_ENGINE = Settings.VOICE_ENGINE_GOOGLE
-    const val PREF_VOICE_AI_MODEL = "gemini-3.1-flash-lite"
+    const val PREF_VOICE_AI_MODELS = "gemini-helium\ngemini-3-flash-preview\ngemini-3.1-flash-lite\ngemini-3.5-flash-lite\ngemini-3.6-flash"
+    const val PREF_VOICE_AI_MODEL = "gemini-helium"
     const val PREF_VOICE_AI_THINKING_LEVEL = "MINIMAL"
     const val PREF_VOICE_AI_THINKING_BUDGET = 0
-    const val PREF_VOICE_AI_PROMPT = "Strict verbatim transcription"
+    const val PREF_VOICE_AI_PROMPT = "Strict verbatim transcription!\nif multilingual, transcribe every word in its native language."
     const val PREF_VOICE_AI_TEMPERATURE = ""
     const val PREF_VOICE_AI_MAX_OUTPUT_TOKENS = 2048
     const val PREF_VOICE_AI_TIMEOUT_SECONDS = 15
