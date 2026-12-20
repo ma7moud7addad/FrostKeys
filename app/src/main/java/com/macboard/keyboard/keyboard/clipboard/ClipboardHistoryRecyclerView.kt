@@ -27,20 +27,33 @@ class ClipboardHistoryRecyclerView @JvmOverloads constructor(
     val historyManager: ClipboardHistoryManager? get() = (adapter as? ClipboardAdapter?)?.clipboardHistoryManager
     @Suppress("unused")
     private val touchHelper = ItemTouchHelper(object : ItemTouchHelper.SimpleCallback(0, ItemTouchHelper.LEFT or ItemTouchHelper.RIGHT) {
+        override fun getMovementFlags(recyclerView: RecyclerView, viewHolder: ViewHolder): Int {
+            if (viewHolder.itemViewType == ClipboardAdapter.VIEW_TYPE_HEADER) {
+                return makeMovementFlags(0, 0)
+            }
+            return super.getMovementFlags(recyclerView, viewHolder)
+        }
+
         override fun onMove(recyclerView: RecyclerView, viewHolder: ViewHolder, target: ViewHolder) = false
+
         override fun getSwipeDirs(recyclerView: RecyclerView, viewHolder: ViewHolder): Int {
-            if (historyManager?.canRemove(viewHolder.absoluteAdapterPosition) == false)
+            if (viewHolder.itemViewType == ClipboardAdapter.VIEW_TYPE_HEADER) return 0
+            val clipboardAdapter = adapter as? ClipboardAdapter ?: return 0
+            val item = clipboardAdapter.getDisplayItem(viewHolder.absoluteAdapterPosition)
+                as? ClipboardListItem.Entry ?: return 0
+            if (item.entry.isPinned || historyManager?.canRemove(item.managerIndex) == false) {
                 return 0 // block swipe for pinned items
+            }
             return super.getSwipeDirs(recyclerView, viewHolder)
         }
+
         override fun onSwiped(viewHolder: ViewHolder, dir: Int) {
-            val position = viewHolder.absoluteAdapterPosition
-            val entry = historyManager?.getHistoryEntry(position)
-            if (entry != null) {
-                historyManager?.removeEntry(position)
-                adapter?.notifyItemRemoved(position)
-                clipDismissListener?.onClipDismissed(entry, position)
-            }
+            val clipboardAdapter = adapter as? ClipboardAdapter ?: return
+            val item = clipboardAdapter.getDisplayItem(viewHolder.absoluteAdapterPosition)
+                as? ClipboardListItem.Entry ?: return
+            historyManager?.removeEntry(item.managerIndex)
+            clipboardAdapter.rebuildItems(context)
+            clipDismissListener?.onClipDismissed(item.entry, item.managerIndex)
         }
     }).attachToRecyclerView(this)
 

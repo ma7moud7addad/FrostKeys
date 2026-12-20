@@ -486,6 +486,7 @@ class ClipboardHistoryView @JvmOverloads constructor(
         historyManager.prepareClipboardHistory()
         historyManager.setHistoryChangeListener(this)
         clipboardAdapter.clipboardHistoryManager = historyManager
+        clipboardAdapter.rebuildItems(context, useDiff = false)
 
         val params = KeyDrawParams()
         params.updateParams(clipboardLayoutParams.clipboardItemHeight, keyVisualAttr)
@@ -531,6 +532,7 @@ class ClipboardHistoryView @JvmOverloads constructor(
         clipboardRecyclerView.adapter = null
         clipboardHistoryManager.setHistoryChangeListener(null)
         clipboardAdapter.clipboardHistoryManager = null
+        clipboardAdapter.clearItems()
     }
 
     override fun onClipDismissed(entry: ClipboardHistoryEntry, originalPosition: Int) {
@@ -548,8 +550,11 @@ class ClipboardHistoryView @JvmOverloads constructor(
             if (clipToRestore != null) {
                 val restoredPos = clipboardHistoryManager.restoreEntry(clipToRestore, targetPos)
                 if (restoredPos >= 0) {
-                    clipboardAdapter.notifyItemInserted(restoredPos)
-                    clipboardRecyclerView.smoothScrollToPosition(restoredPos)
+                    clipboardAdapter.rebuildItems(context)
+                    val adapterPos = clipboardAdapter.findAdapterPositionForEntryId(clipToRestore.id)
+                    if (adapterPos >= 0) {
+                        clipboardRecyclerView.smoothScrollToPosition(adapterPos)
+                    }
                 }
                 lastDismissedEntry = null
                 lastDismissedPosition = -1
@@ -568,7 +573,7 @@ class ClipboardHistoryView @JvmOverloads constructor(
             if (stateToRestore != null) {
                 clipboardHistoryManager.restoreClearedHistory(stateToRestore)
                 pendingBulkClearUndo = null
-                clipboardAdapter.notifyDataSetChanged()
+                clipboardAdapter.rebuildItems(context)
                 if (stateToRestore.removedEntries.isNotEmpty()) {
                     bottomBarScrollTracker?.onProgrammaticScrollStarted()
                     clipboardRecyclerView.smoothScrollToPosition(0)
@@ -647,21 +652,28 @@ class ClipboardHistoryView @JvmOverloads constructor(
     }
 
     override fun onClipInserted(position: Int) {
-        clipboardAdapter.notifyItemInserted(position)
-        clipboardRecyclerView.smoothScrollToPosition(position)
+        clipboardAdapter.rebuildItems(context)
+        val adapterPos = clipboardAdapter.findAdapterPositionForManagerIndex(position)
+        if (adapterPos >= 0) {
+            clipboardRecyclerView.smoothScrollToPosition(adapterPos)
+        }
     }
 
     override fun onClipsRemoved(position: Int, count: Int) {
-        clipboardAdapter.notifyItemRangeRemoved(position, count)
+        clipboardAdapter.rebuildItems(context)
         if (clipboardAdapter.itemCount == 0) {
             resetBottomRowVisibility()
         }
     }
 
     override fun onClipMoved(oldPosition: Int, newPosition: Int) {
-        clipboardAdapter.notifyItemMoved(oldPosition, newPosition)
-        clipboardAdapter.notifyItemChanged(newPosition)
-        if (newPosition < oldPosition) clipboardRecyclerView.smoothScrollToPosition(newPosition)
+        clipboardAdapter.rebuildItems(context)
+        if (newPosition < oldPosition) {
+            val adapterPos = clipboardAdapter.findAdapterPositionForManagerIndex(newPosition)
+            if (adapterPos >= 0) {
+                clipboardRecyclerView.smoothScrollToPosition(adapterPos)
+            }
+        }
     }
 
     override fun onSharedPreferenceChanged(prefs: SharedPreferences?, key: String?) {
@@ -670,7 +682,7 @@ class ClipboardHistoryView @JvmOverloads constructor(
             // Ensure settings are reloaded first
             Settings.getInstance().onSharedPreferenceChanged(prefs, key)
             clipboardHistoryManager.sortHistoryEntries()
-            clipboardAdapter.notifyDataSetChanged()
+            clipboardAdapter.rebuildItems(context)
         }
     }
 }

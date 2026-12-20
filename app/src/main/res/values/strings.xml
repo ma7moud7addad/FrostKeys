@@ -63,6 +63,9 @@
     <string name="voice_ai_failed">Transcription failed. Please try again.</string>
     <string name="voice_ai_cancel">Cancel</string>
     <string name="voice_ai_send">Send</string>
+    <string name="clipboard_section_pinned">Pinned</string>
+    <string name="clipboard_section_today">Today</string>
+    <string name="clipboard_section_yesterday">Yesterday</string>
     <!-- Option to suggest emojis -->
     <string name="suggest_emojis">Suggest emojis</string>
     <!-- Description for option to suggest emojis -->

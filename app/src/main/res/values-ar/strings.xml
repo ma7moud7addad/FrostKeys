@@ -551,6 +551,9 @@
     <string name="voice_ai_failed">فشل التفريغ الصوتي. يُرجى المحاولة مرة أخرى.</string>
     <string name="voice_ai_cancel">إلغاء</string>
     <string name="voice_ai_send">إرسال</string>
+    <string name="clipboard_section_pinned">مثبّتة</string>
+    <string name="clipboard_section_today">اليوم</string>
+    <string name="clipboard_section_yesterday">أمس</string>
     <string name="remove_suggestion_label">إزالة الاقتراح</string>
     <string name="reset_to_default">إعادة تعيين إلى الافتراضي</string>
     <string name="reset_theme_confirmation">هل تريد إعادة تعيين \"%1$s\" إلى الإعدادات الافتراضية؟</string>
