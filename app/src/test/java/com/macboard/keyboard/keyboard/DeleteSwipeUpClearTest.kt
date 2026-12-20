@@ -9,89 +9,87 @@ import org.junit.Test
 
 class DeleteSwipeUpClearTest {
 
+    private val deleteKeyTopY = 300
+    private val startX = 950
+    private val startY = 330
+
     @Test
     fun settingOff_neverArmsOrClears() {
-        val controller = DeleteSwipeUpClearController(armThresholdPx = 84f, cancelThresholdPx = 42f)
+        val controller = DeleteSwipeUpClearController()
 
         val move = controller.onMove(
-            dx = 0f,
-            dy = -140f,
+            x = startX,
+            y = deleteKeyTopY - 5,
+            startX = startX,
+            startY = startY,
+            deleteKeyTopY = deleteKeyTopY,
             settingEnabled = false,
             horizontalDeleteSwipeActive = false,
         )
         assertEquals(DeleteSwipeUpClearController.MoveResult.NONE, move)
         assertEquals(DeleteSwipeUpClearController.State.IDLE, controller.state)
+        assertEquals(
+            DeleteKeyIconMode.NORMAL,
+            DeleteSwipeUpClearController.resolveDeleteIconMode(controller.state, false, false),
+        )
         assertEquals(DeleteSwipeUpClearController.UpResult.NOT_ENGAGED, controller.onUp())
     }
 
     @Test
-    fun horizontalSwipe_neverTriggersClear() {
-        val controller = DeleteSwipeUpClearController(armThresholdPx = 84f, cancelThresholdPx = 42f)
+    fun crossingJustAboveDeleteTopEdge_immediatelyArmsBroomAndCommitsOnRelease() {
+        val controller = DeleteSwipeUpClearController()
 
-        // Horizontal drag left (|dx| >= |dy|)
-        val moveHorizontal = controller.onMove(
-            dx = -120f,
-            dy = -90f,
-            settingEnabled = true,
-            horizontalDeleteSwipeActive = false,
-        )
-        assertEquals(DeleteSwipeUpClearController.MoveResult.NONE, moveHorizontal)
-        assertEquals(DeleteSwipeUpClearController.State.IDLE, controller.state)
-
-        // Even a vertical move after horizontal Delete swipe is already active must not arm
-        val moveAfterHorizontal = controller.onMove(
-            dx = 0f,
-            dy = -150f,
-            settingEnabled = true,
-            horizontalDeleteSwipeActive = true,
-        )
-        assertEquals(DeleteSwipeUpClearController.MoveResult.NONE, moveAfterHorizontal)
-        assertEquals(DeleteSwipeUpClearController.UpResult.NOT_ENGAGED, controller.onUp())
-    }
-
-    @Test
-    fun upwardSwipePastThreshold_armsAndCommitsOnRelease() {
-        val controller = DeleteSwipeUpClearController(armThresholdPx = 84f, cancelThresholdPx = 42f)
-
-        // Small upward move below threshold -> still IDLE
+        // Still inside Delete key (y >= deleteKeyTopY) -> IDLE / NORMAL
         assertEquals(
             DeleteSwipeUpClearController.MoveResult.NONE,
-            controller.onMove(dx = 4f, dy = -40f, settingEnabled = true, horizontalDeleteSwipeActive = false),
+            controller.onMove(startX, deleteKeyTopY, startX, startY, deleteKeyTopY, true, false),
         )
-        assertEquals(DeleteSwipeUpClearController.State.IDLE, controller.state)
+        assertEquals(
+            DeleteKeyIconMode.NORMAL,
+            DeleteSwipeUpClearController.resolveDeleteIconMode(controller.state, false, false),
+        )
 
-        // Past arm threshold with vertical dominance -> ARMED_NOW
+        // Crossing just 1px above deleteKeyTopY with vertical intent -> ARMED_NOW / BROOM
         assertEquals(
             DeleteSwipeUpClearController.MoveResult.ARMED_NOW,
-            controller.onMove(dx = 10f, dy = -90f, settingEnabled = true, horizontalDeleteSwipeActive = false),
+            controller.onMove(startX, deleteKeyTopY - 1, startX, startY, deleteKeyTopY, true, false),
         )
-        assertEquals(DeleteSwipeUpClearController.State.ARMED, controller.state)
-
-        // Further upward move -> STAY_ARMED
         assertEquals(
-            DeleteSwipeUpClearController.MoveResult.STAY_ARMED,
-            controller.onMove(dx = 12f, dy = -130f, settingEnabled = true, horizontalDeleteSwipeActive = false),
+            DeleteKeyIconMode.BROOM,
+            DeleteSwipeUpClearController.resolveDeleteIconMode(controller.state, false, false),
         )
 
-        // Release while armed -> COMMIT_CLEAR and reset to IDLE
+        // Release while armed -> COMMIT_CLEAR and resets to IDLE / NORMAL
         assertEquals(DeleteSwipeUpClearController.UpResult.COMMIT_CLEAR, controller.onUp())
         assertEquals(DeleteSwipeUpClearController.State.IDLE, controller.state)
+        assertEquals(
+            DeleteKeyIconMode.NORMAL,
+            DeleteSwipeUpClearController.resolveDeleteIconMode(controller.state, false, false),
+        )
     }
 
     @Test
-    fun slideBackDown_disarmsAndCancelsWithoutStrayDelete() {
-        val controller = DeleteSwipeUpClearController(armThresholdPx = 84f, cancelThresholdPx = 42f)
+    fun slidingBackIntoDeleteKey_disarmsRestoresNormalAndCancelsOnRelease() {
+        val controller = DeleteSwipeUpClearController()
 
         assertEquals(
             DeleteSwipeUpClearController.MoveResult.ARMED_NOW,
-            controller.onMove(dx = 0f, dy = -100f, settingEnabled = true, horizontalDeleteSwipeActive = false),
+            controller.onMove(startX, deleteKeyTopY - 2, startX, startY, deleteKeyTopY, true, false),
         )
-        // Slide back down toward Delete key (dy > -42) -> DISARMED_NOW
+        assertEquals(
+            DeleteKeyIconMode.BROOM,
+            DeleteSwipeUpClearController.resolveDeleteIconMode(controller.state, false, false),
+        )
+
+        // Slide back inside Delete key (y >= deleteKeyTopY) -> DISARMED_NOW / NORMAL
         assertEquals(
             DeleteSwipeUpClearController.MoveResult.DISARMED_NOW,
-            controller.onMove(dx = 0f, dy = -20f, settingEnabled = true, horizontalDeleteSwipeActive = false),
+            controller.onMove(startX, deleteKeyTopY, startX, startY, deleteKeyTopY, true, false),
         )
-        assertEquals(DeleteSwipeUpClearController.State.DISARMED, controller.state)
+        assertEquals(
+            DeleteKeyIconMode.NORMAL,
+            DeleteSwipeUpClearController.resolveDeleteIconMode(controller.state, false, false),
+        )
 
         // Release while disarmed -> CANCEL_NO_OP (no clear, no stray delete)
         assertEquals(DeleteSwipeUpClearController.UpResult.CANCEL_NO_OP, controller.onUp())
@@ -99,22 +97,50 @@ class DeleteSwipeUpClearTest {
     }
 
     @Test
-    fun slideDownThenBackUp_rearmsAndCommits() {
-        val controller = DeleteSwipeUpClearController(armThresholdPx = 84f, cancelThresholdPx = 42f)
+    fun horizontalDeleteSwipe_switchesToSweepAndRevertsOnCancelOrRelease() {
+        val controller = DeleteSwipeUpClearController()
 
+        // Horizontal drag with slight upward drift (|dx| >= |dy|) -> must NOT arm Clear
         assertEquals(
-            DeleteSwipeUpClearController.MoveResult.ARMED_NOW,
-            controller.onMove(dx = 0f, dy = -100f, settingEnabled = true, horizontalDeleteSwipeActive = false),
+            DeleteSwipeUpClearController.MoveResult.NONE,
+            controller.onMove(startX - 80, deleteKeyTopY - 10, startX, startY, deleteKeyTopY, true, false),
         )
+
+        // Horizontal delete swipe active with selection -> SWEEP icon
         assertEquals(
-            DeleteSwipeUpClearController.MoveResult.DISARMED_NOW,
-            controller.onMove(dx = 0f, dy = -10f, settingEnabled = true, horizontalDeleteSwipeActive = false),
+            DeleteKeyIconMode.SWEEP,
+            DeleteSwipeUpClearController.resolveDeleteIconMode(
+                clearState = controller.state,
+                horizontalDeleteSwipeActive = true,
+                hasActiveDeleteSelection = true,
+            ),
         )
+
+        // Upward jitter while horizontal delete swipe is active -> must NOT arm Clear
         assertEquals(
-            DeleteSwipeUpClearController.MoveResult.ARMED_NOW,
-            controller.onMove(dx = 0f, dy = -100f, settingEnabled = true, horizontalDeleteSwipeActive = false),
+            DeleteSwipeUpClearController.MoveResult.NONE,
+            controller.onMove(startX, deleteKeyTopY - 50, startX, startY, deleteKeyTopY, true, true),
         )
-        assertEquals(DeleteSwipeUpClearController.UpResult.COMMIT_CLEAR, controller.onUp())
+
+        // User slides back to Delete key so selection becomes empty -> reverts to NORMAL
+        assertEquals(
+            DeleteKeyIconMode.NORMAL,
+            DeleteSwipeUpClearController.resolveDeleteIconMode(
+                clearState = controller.state,
+                horizontalDeleteSwipeActive = true,
+                hasActiveDeleteSelection = false,
+            ),
+        )
+
+        // Release -> reverts to NORMAL
+        assertEquals(
+            DeleteKeyIconMode.NORMAL,
+            DeleteSwipeUpClearController.resolveDeleteIconMode(
+                clearState = controller.state,
+                horizontalDeleteSwipeActive = false,
+                hasActiveDeleteSelection = false,
+            ),
+        )
     }
 
     @Test

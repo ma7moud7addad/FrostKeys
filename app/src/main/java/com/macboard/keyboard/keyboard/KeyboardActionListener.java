@@ -115,6 +115,7 @@ public interface KeyboardActionListener {
 
     void onMoveDeletePointer(int steps);
     void onUpWithDeletePointerActive();
+    default boolean hasActiveDeleteSwipeSelection() { return true; }
     default void onClearAllText() {}
     void resetMetaState();
 

@@ -380,6 +380,48 @@ public class KeyboardView extends View {
         mKeyPressSprings.computeIfAbsent(key, KeyPressSpring::new).release(key);
     }
 
+    protected DeleteKeyIconMode mDeleteKeyIconMode = DeleteKeyIconMode.NORMAL;
+    private Drawable mDeleteBroomIcon;
+    private Drawable mDeleteSweepIcon;
+
+    public void setDeleteKeyIconMode(@NonNull final DeleteKeyIconMode mode) {
+        if (mDeleteKeyIconMode == mode) {
+            return;
+        }
+        mDeleteKeyIconMode = mode;
+        final Keyboard keyboard = getKeyboard();
+        if (keyboard != null) {
+            final Key deleteKey = keyboard.getKey(KeyCode.DELETE);
+            if (deleteKey != null) {
+                invalidateKey(deleteKey);
+            } else {
+                invalidateAllKeys();
+            }
+        }
+    }
+
+    @Nullable
+    private Drawable getDeleteIconOverride(@NonNull final Key key, @Nullable final Drawable defaultIcon) {
+        if (key.getCode() != KeyCode.DELETE || mDeleteKeyIconMode == DeleteKeyIconMode.NORMAL) {
+            return defaultIcon;
+        }
+        if (mDeleteKeyIconMode == DeleteKeyIconMode.BROOM) {
+            if (mDeleteBroomIcon == null) {
+                final Drawable d = androidx.core.content.ContextCompat.getDrawable(getContext(), R.drawable.ic_broom);
+                mDeleteBroomIcon = d != null ? d.mutate() : null;
+            }
+            return mDeleteBroomIcon != null ? mDeleteBroomIcon : defaultIcon;
+        }
+        if (mDeleteKeyIconMode == DeleteKeyIconMode.SWEEP) {
+            if (mDeleteSweepIcon == null) {
+                final Drawable d = androidx.core.content.ContextCompat.getDrawable(getContext(), R.drawable.ic_delete_sweep_outline);
+                mDeleteSweepIcon = d != null ? d.mutate() : null;
+            }
+            return mDeleteSweepIcon != null ? mDeleteSweepIcon : defaultIcon;
+        }
+        return defaultIcon;
+    }
+
     /**
      * Attaches a keyboard to this view. The keyboard can be switched at any time and the
      * view will re-layout itself to accommodate the keyboard.
@@ -388,6 +430,7 @@ public class KeyboardView extends View {
      * @param keyboard the keyboard to display in this view
      */
     public void setKeyboard(@NonNull final Keyboard keyboard) {
+        mDeleteKeyIconMode = DeleteKeyIconMode.NORMAL;
         if (keyboard instanceof PopupKeysKeyboard) {
             mColors.setBackground(this, ColorType.POPUP_WINDOW_BACKGROUND);
         } else {
@@ -706,8 +749,9 @@ public class KeyboardView extends View {
 
         // Draw key label.
         final Keyboard keyboard = getKeyboard();
-        final Drawable icon = (keyboard == null) ? null
+        final Drawable defaultIcon = (keyboard == null) ? null
                 : key.getIcon(keyboard.mIconsSet, params.mAnimAlpha);
+        final Drawable icon = getDeleteIconOverride(key, defaultIcon);
         float labelX = centerX;
         float labelBaseline = centerY;
         final String label = key.getLabel();

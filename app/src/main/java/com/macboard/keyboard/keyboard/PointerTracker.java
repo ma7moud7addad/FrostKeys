@@ -147,11 +147,7 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
     private long mStartTime;
     private boolean mInHorizontalSwipe = false;
     private boolean mInVerticalSwipe = false;
-    private final DeleteSwipeUpClearController mDeleteSwipeUpClearController =
-            new DeleteSwipeUpClearController(
-                    DeleteSwipeUpClearController.ARM_THRESHOLD_DP * Resources.getSystem().getDisplayMetrics().density,
-                    DeleteSwipeUpClearController.CANCEL_THRESHOLD_DP * Resources.getSystem().getDisplayMetrics().density,
-                    DeleteSwipeUpClearController.DEFAULT_VERTICAL_DOMINANCE_RATIO);
+    private final DeleteSwipeUpClearController mDeleteSwipeUpClearController = new DeleteSwipeUpClearController();
     private KeyboardActionListener.SpacebarLongPressAction mActiveSpacebarLongPressAction =
             KeyboardActionListener.SpacebarLongPressAction.NONE;
     private int mSpacebarLongPressLastX;
@@ -723,7 +719,7 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
         try {
             endActiveSpacebarLongPressAction();
             mDeleteSwipeUpClearController.reset();
-            sDrawingProxy.dismissDeleteClearPopup();
+            sDrawingProxy.setDeleteKeyIconMode(DeleteKeyIconMode.NORMAL);
             Key key = onDownKey(x, y, eventTime);
             // Key selection by dragging finger is allowed when 1) key selection by dragging finger is
             // enabled by configuration, 2) this pointer starts dragging from modifier key, or 3) this
@@ -1014,18 +1010,17 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
         } else if (code == KeyCode.DELETE) {
             final int dX = x - mStartX;
             final int dY = y - mStartY;
-            if (sv.mDeleteSwipeUpClear && !mInHorizontalSwipe) {
+            if (sv.mDeleteSwipeUpClear && !mInHorizontalSwipe && mCurrentKey != null) {
                 final DeleteSwipeUpClearController.MoveResult clearResult =
-                        mDeleteSwipeUpClearController.onMove(dX, dY, true, false);
+                        mDeleteSwipeUpClearController.onMove(
+                                x, y, mStartX, mStartY, mCurrentKey.getY(), true, false);
                 if (clearResult == DeleteSwipeUpClearController.MoveResult.ARMED_NOW) {
                     sTimerProxy.cancelKeyTimersOf(this);
                     mInVerticalSwipe = true;
-                    if (mCurrentKey != null) {
-                        sDrawingProxy.showDeleteClearPopup(mCurrentKey, true);
-                    }
+                    sDrawingProxy.setDeleteKeyIconMode(DeleteKeyIconMode.BROOM);
                     return;
                 } else if (clearResult == DeleteSwipeUpClearController.MoveResult.DISARMED_NOW) {
-                    sDrawingProxy.dismissDeleteClearPopup();
+                    sDrawingProxy.setDeleteKeyIconMode(DeleteKeyIconMode.NORMAL);
                     return;
                 } else if (clearResult == DeleteSwipeUpClearController.MoveResult.STAY_ARMED
                         || clearResult == DeleteSwipeUpClearController.MoveResult.STAY_DISARMED) {
@@ -1042,6 +1037,11 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
                     }
                     mStartX += steps * sPointerStep;
                     sListener.onMoveDeletePointer(steps);
+                    sDrawingProxy.setDeleteKeyIconMode(
+                            DeleteSwipeUpClearController.resolveDeleteIconMode(
+                                    mDeleteSwipeUpClearController.getState(),
+                                    true,
+                                    sListener.hasActiveDeleteSwipeSelection()));
                 }
             }
         }
@@ -1134,7 +1134,7 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
 
         final DeleteSwipeUpClearController.UpResult clearUpResult = mDeleteSwipeUpClearController.onUp();
         if (clearUpResult != DeleteSwipeUpClearController.UpResult.NOT_ENGAGED) {
-            sDrawingProxy.dismissDeleteClearPopup();
+            sDrawingProxy.setDeleteKeyIconMode(DeleteKeyIconMode.NORMAL);
             if (mKeySwipeAllowed) {
                 mKeySwipeAllowed = false;
                 sInKeySwipe = false;
@@ -1151,6 +1151,7 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
         }
 
         if (mInHorizontalSwipe && currentKey != null && currentKey.getCode() == KeyCode.DELETE) {
+            sDrawingProxy.setDeleteKeyIconMode(DeleteKeyIconMode.NORMAL);
             sListener.onUpWithDeletePointerActive();
         }
 
@@ -1334,7 +1335,7 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
         sTimerProxy.cancelKeyTimersOf(this);
         endActiveSpacebarLongPressAction();
         mDeleteSwipeUpClearController.reset();
-        sDrawingProxy.dismissDeleteClearPopup();
+        sDrawingProxy.setDeleteKeyIconMode(DeleteKeyIconMode.NORMAL);
         setReleasedKeyGraphics(mCurrentKey, true);
         resetKeySelectionByDraggingFinger();
         dismissPopupKeysPanel();

@@ -70,12 +70,7 @@ public interface DrawingProxy {
     void dismissGestureFloatingPreviewTextWithoutDelay();
 
     /**
-     * Show or update the floating broom clear popup above the Delete key during swipe-up-to-clear.
+     * Dynamically swap the icon drawn in-place on the Delete key (normal, broom, or delete-sweep).
      */
-    default void showDeleteClearPopup(@NonNull Key key, boolean armed) {}
-
-    /**
-     * Dismiss the floating broom clear popup if showing.
-     */
-    default void dismissDeleteClearPopup() {}
+    default void setDeleteKeyIconMode(@NonNull com.macboard.keyboard.keyboard.DeleteKeyIconMode mode) {}
 }

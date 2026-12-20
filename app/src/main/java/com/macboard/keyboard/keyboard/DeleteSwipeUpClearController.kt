@@ -4,17 +4,24 @@ package com.macboard.keyboard.keyboard
 import kotlin.math.abs
 
 /**
- * Pure state machine for the Swipe-Up-on-Delete-to-Clear gesture.
+ * In-place icon states rendered directly on the Delete key (`KeyCode.DELETE`).
+ */
+enum class DeleteKeyIconMode {
+    NORMAL,
+    BROOM,
+    SWEEP,
+}
+
+/**
+ * Pure state machine for the Swipe-Up-on-Delete-to-Clear gesture using immediate top-edge
+ * boundary detection (`y < deleteKeyTopY`) and in-place Delete key icon morphing.
  *
  * Separates vertical upward swipes cleanly from horizontal Delete swipe (letters/words),
- * supports sliding back down toward Delete to disarm/abort without deleting any text,
- * and ensures releasing while armed commits clear-all.
+ * supports sliding back down inside the Delete key (`y >= deleteKeyTopY`) to disarm/abort
+ * without deleting any text, and ensures releasing while armed commits clear-all.
  */
-class DeleteSwipeUpClearController(
-    private val armThresholdPx: Float,
-    private val cancelThresholdPx: Float,
-    private val verticalDominanceRatio: Float = DEFAULT_VERTICAL_DOMINANCE_RATIO,
-) {
+class DeleteSwipeUpClearController {
+
     enum class State {
         IDLE,
         ARMED,
@@ -45,12 +52,15 @@ class DeleteSwipeUpClearController(
     }
 
     /**
-     * Evaluates a pointer movement delta `(dx, dy)` relative to the `ACTION_DOWN` point on the
-     * Delete key (negative `dy` is upward).
+     * Evaluates pointer coordinates `(x, y)` against the down point `(startX, startY)` and the
+     * Delete key's top boundary `deleteKeyTopY`.
      */
     fun onMove(
-        dx: Float,
-        dy: Float,
+        x: Int,
+        y: Int,
+        startX: Int,
+        startY: Int,
+        deleteKeyTopY: Int,
         settingEnabled: Boolean,
         horizontalDeleteSwipeActive: Boolean,
     ): MoveResult {
@@ -62,9 +72,12 @@ class DeleteSwipeUpClearController(
             return MoveResult.NONE
         }
 
+        val dx = x - startX
+        val dy = y - startY
+
         return when (state) {
             State.IDLE -> {
-                if (dy <= -armThresholdPx && abs(dy) > abs(dx) * verticalDominanceRatio) {
+                if (y < deleteKeyTopY && abs(dy) > abs(dx)) {
                     state = State.ARMED
                     MoveResult.ARMED_NOW
                 } else {
@@ -72,7 +85,7 @@ class DeleteSwipeUpClearController(
                 }
             }
             State.ARMED -> {
-                if (dy > -cancelThresholdPx) {
+                if (y >= deleteKeyTopY) {
                     state = State.DISARMED
                     MoveResult.DISARMED_NOW
                 } else {
@@ -80,7 +93,7 @@ class DeleteSwipeUpClearController(
                 }
             }
             State.DISARMED -> {
-                if (dy <= -armThresholdPx && abs(dy) > abs(dx) * verticalDominanceRatio) {
+                if (y < deleteKeyTopY && abs(dy) > abs(dx)) {
                     state = State.ARMED
                     MoveResult.ARMED_NOW
                 } else {
@@ -103,8 +116,15 @@ class DeleteSwipeUpClearController(
     }
 
     companion object {
-        const val ARM_THRESHOLD_DP = 28f
-        const val CANCEL_THRESHOLD_DP = 14f
-        const val DEFAULT_VERTICAL_DOMINANCE_RATIO = 1.4f
+        @JvmStatic
+        fun resolveDeleteIconMode(
+            clearState: State,
+            horizontalDeleteSwipeActive: Boolean,
+            hasActiveDeleteSelection: Boolean,
+        ): DeleteKeyIconMode = when {
+            clearState == State.ARMED -> DeleteKeyIconMode.BROOM
+            horizontalDeleteSwipeActive && hasActiveDeleteSelection -> DeleteKeyIconMode.SWEEP
+            else -> DeleteKeyIconMode.NORMAL
+        }
     }
 }

@@ -254,6 +254,8 @@ class KeyboardActionListenerImpl(private val latinIME: LatinIME, private val inp
         onCodeInput(KeyCode.DELETE, Constants.NOT_A_COORDINATE, Constants.NOT_A_COORDINATE, false)
     }
 
+    override fun hasActiveDeleteSwipeSelection(): Boolean = connection.hasSelection()
+
     override fun onClearAllText() {
         performHapticFeedback(HapticEvent.KEY_LONG_PRESS)
         inputLogic.clearAllText()
