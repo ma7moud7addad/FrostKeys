@@ -66,6 +66,7 @@ object Defaults {
     const val PREF_SHOW_EMOJI_DESCRIPTIONS = true
     const val PREF_PERSISTENT_EMOJI_ROW = false
     const val PREF_BOTTOM_ACTION_BAR = false
+    const val PREF_BOTTOM_ACTION_BAR_HEIGHT = 44
     @JvmField
     var PREF_POPUP_ON = true
     const val PREF_AUTO_CORRECTION = true

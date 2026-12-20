@@ -115,4 +115,35 @@ class PanelLayoutMetricsTest {
             )
         )
     }
+
+    @Test
+    fun bottomActionBarHeight_clampsBoundsAndSyncsUnifiedContentHeight() {
+        assertEquals(44, com.macboard.keyboard.latin.settings.Defaults.PREF_BOTTOM_ACTION_BAR_HEIGHT)
+        assertEquals(24, BottomActionBarView.clampHeightDp(10))
+        assertEquals(24, BottomActionBarView.clampHeightDp(24))
+        assertEquals(40, BottomActionBarView.clampHeightDp(40))
+        assertEquals(64, BottomActionBarView.clampHeightDp(64))
+        assertEquals(64, BottomActionBarView.clampHeightDp(90))
+
+        // Icon safely shrinks at minimum 24dp so it never clips, stays 21dp at 44dp and 64dp
+        assertEquals(18f, BottomActionBarView.computeIconSizeDp(24), 0.001f)
+        assertEquals(21f, BottomActionBarView.computeIconSizeDp(44), 0.001f)
+        assertEquals(21f, BottomActionBarView.computeIconSizeDp(64), 0.001f)
+
+        // Changing Bottom action bar height updates H_CONTENT cleanly (e.g. 3x density)
+        val density = 3f
+        val mainKeyboardPx = 780
+        val minContent = PanelLayoutMetrics.computeCollapsedContentHeightPx(
+            mainKeyboardHeightPx = mainKeyboardPx,
+            bottomActionBarEnabled = true,
+            bottomActionBarHeightPx = (BottomActionBarView.clampHeightDp(24) * density).toInt(),
+        )
+        val maxContent = PanelLayoutMetrics.computeCollapsedContentHeightPx(
+            mainKeyboardHeightPx = mainKeyboardPx,
+            bottomActionBarEnabled = true,
+            bottomActionBarHeightPx = (BottomActionBarView.clampHeightDp(64) * density).toInt(),
+        )
+        assertEquals(780 + 72, minContent)
+        assertEquals(780 + 192, maxContent)
+    }
 }

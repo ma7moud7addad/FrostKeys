@@ -2097,6 +2097,7 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
         final boolean show = BottomActionBarView.shouldShow(enabled, mainFrameVisible, mainKeyboardVisible, inPanel);
         mBottomActionBarView.setVisibility(show ? View.VISIBLE : View.GONE);
         if (show) {
+            mBottomActionBarView.applyHeightDp(values.mBottomActionBarHeightDp);
             mBottomActionBarView.applyTheme(values.mColors);
         } else {
             mBottomActionBarView.clearStatusMessage();

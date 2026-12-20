@@ -65,6 +65,7 @@ public class SettingsValues {
     public final boolean mInlineEmojiSearch;
     public final boolean mShowEmojiDescriptions;
     public final boolean mShowBottomActionBar;
+    public final int mBottomActionBarHeightDp;
     public final boolean mKeyPreviewPopupOn;
     public final boolean mShowsVoiceInputKey;
     public final boolean mLanguageSwitchKeyToOtherImes;
@@ -200,6 +201,8 @@ public class SettingsValues {
         mInlineEmojiSearch = prefs.getBoolean(Settings.PREF_INLINE_EMOJI_SEARCH, Defaults.PREF_INLINE_EMOJI_SEARCH);
         mShowEmojiDescriptions = prefs.getBoolean(Settings.PREF_SHOW_EMOJI_DESCRIPTIONS, Defaults.PREF_SHOW_EMOJI_DESCRIPTIONS);
         mShowBottomActionBar = prefs.getBoolean(Settings.PREF_BOTTOM_ACTION_BAR, Defaults.PREF_BOTTOM_ACTION_BAR);
+        mBottomActionBarHeightDp = com.macboard.keyboard.keyboard.BottomActionBarView.clampHeightDp(
+                prefs.getInt(Settings.PREF_BOTTOM_ACTION_BAR_HEIGHT, Defaults.PREF_BOTTOM_ACTION_BAR_HEIGHT));
         mKeyPreviewPopupOn = prefs.getBoolean(Settings.PREF_POPUP_ON, Defaults.PREF_POPUP_ON);
         mSlidingKeyInputPreviewEnabled = prefs.getBoolean(
                 DebugSettings.PREF_SLIDING_KEY_INPUT_PREVIEW, Defaults.PREF_SLIDING_KEY_INPUT_PREVIEW);

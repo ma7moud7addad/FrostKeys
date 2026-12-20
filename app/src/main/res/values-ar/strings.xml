@@ -561,4 +561,5 @@
     <string name="reset_theme_confirmation">هل تريد إعادة تعيين \"%1$s\" إلى الإعدادات الافتراضية؟</string>
     <string name="prefs_bottom_action_bar">شريط الأزرار السفلي</string>
     <string name="prefs_bottom_action_bar_summary">إظهار أزرار اختصار أسفل الكيبورد</string>
+    <string name="prefs_bottom_action_bar_height">ارتفاع الشريط السفلي</string>
 </resources>

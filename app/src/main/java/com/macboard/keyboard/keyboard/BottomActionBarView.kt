@@ -58,6 +58,8 @@ class BottomActionBarView @JvmOverloads constructor(
 
     companion object {
         const val BAR_HEIGHT_DP = 44f
+        const val MIN_BAR_HEIGHT_DP = 24
+        const val MAX_BAR_HEIGHT_DP = 64
         const val STATUS_AUTO_HIDE_MS = 3500L
         private const val BUTTON_WIDTH_DP = 48f
         private const val EDGE_MARGIN_DP = 16f
@@ -66,6 +68,16 @@ class BottomActionBarView @JvmOverloads constructor(
         private const val ACTIVE_VOICE_TINT = 0xFFE53935.toInt()
         private const val STATUS_ERROR_LIGHT_BG = 0xFFC62828.toInt()
         private const val STATUS_ERROR_DARK_BG = 0xFFEF9A9A.toInt()
+
+        @JvmStatic
+        fun clampHeightDp(heightDp: Int): Int =
+            heightDp.coerceIn(MIN_BAR_HEIGHT_DP, MAX_BAR_HEIGHT_DP)
+
+        @JvmStatic
+        fun computeIconSizeDp(barHeightDp: Int): Float {
+            val clamped = clampHeightDp(barHeightDp)
+            return minOf(ICON_SIZE_DP, (clamped - 6).coerceAtLeast(14).toFloat())
+        }
 
         @JvmStatic
         fun shouldShow(
@@ -93,6 +105,7 @@ class BottomActionBarView @JvmOverloads constructor(
     private var voiceTouchListener: VoiceTouchListener? = null
     private var isVoiceActive: Boolean = false
     private var lastColors: Colors? = null
+    private var currentHeightDp: Int = BAR_HEIGHT_DP.toInt()
     private val hideStatusRunnable = Runnable {
         statusTextView.animate().cancel()
         statusTextView.animate()
@@ -112,9 +125,9 @@ class BottomActionBarView @JvmOverloads constructor(
         val buttonWidthPx = (BUTTON_WIDTH_DP * density).toInt()
         val edgeMarginPx = (EDGE_MARGIN_DP * density).toInt()
         val statusSideMarginPx = (STATUS_SIDE_MARGIN_DP * density).toInt()
-        val iconSizePx = (ICON_SIZE_DP * density).toInt()
+        val iconSizePx = (computeIconSizeDp(currentHeightDp) * density).toInt()
         val horizontalPad = ((buttonWidthPx - iconSizePx) / 2).coerceAtLeast(0)
-        val verticalPad = (((BAR_HEIGHT_DP * density).toInt() - iconSizePx) / 2).coerceAtLeast(0)
+        val verticalPad = (((currentHeightDp * density).toInt() - iconSizePx) / 2).coerceAtLeast(0)
 
         leftButton = createActionButton(
             slot = ActionSlot.ACCESS_POINT_MENU,
@@ -160,6 +173,28 @@ class BottomActionBarView @JvmOverloads constructor(
                 marginEnd = edgeMarginPx
             }
         )
+    }
+
+    fun applyHeightDp(heightDp: Int) {
+        val clamped = clampHeightDp(heightDp)
+        val density = resources.displayMetrics.density
+        val heightPx = (clamped * density).toInt()
+        val lp = layoutParams
+        if (lp != null && lp.height != heightPx) {
+            lp.height = heightPx
+            layoutParams = lp
+        }
+        if (currentHeightDp != clamped) {
+            currentHeightDp = clamped
+            val buttonWidthPx = (BUTTON_WIDTH_DP * density).toInt()
+            val iconSizePx = (computeIconSizeDp(clamped) * density).toInt()
+            val horizontalPad = ((buttonWidthPx - iconSizePx) / 2).coerceAtLeast(0)
+            val verticalPad = ((heightPx - iconSizePx) / 2).coerceAtLeast(0)
+            leftButton.setPadding(horizontalPad, verticalPad, horizontalPad, verticalPad)
+            rightButton.setPadding(horizontalPad, verticalPad, horizontalPad, verticalPad)
+            statusTextView.textSize = if (clamped < 30) 11.5f else 13f
+            requestLayout()
+        }
     }
 
     fun setActionListener(listener: ActionListener?) {

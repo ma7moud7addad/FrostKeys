@@ -56,13 +56,15 @@ object PanelLayoutMetrics {
         resources.getDimensionPixelSize(R.dimen.config_main_suggestion_strip_height)
 
     @JvmStatic
-    fun getBottomActionBarHeightPx(resources: Resources): Int =
-        (BottomActionBarView.BAR_HEIGHT_DP * resources.displayMetrics.density).toInt()
+    fun getBottomActionBarHeightPx(resources: Resources, heightDp: Int): Int {
+        val clampedDp = BottomActionBarView.clampHeightDp(heightDp)
+        return (clampedDp * resources.displayMetrics.density).toInt()
+    }
 
     @JvmStatic
     fun getCollapsedContentHeightPx(resources: Resources, settings: SettingsValues): Int {
         val mainKeyboardHeightPx = ResourceUtils.getKeyboardHeight(resources, settings)
-        val bottomActionBarHeightPx = getBottomActionBarHeightPx(resources)
+        val bottomActionBarHeightPx = getBottomActionBarHeightPx(resources, settings.mBottomActionBarHeightDp)
         return computeCollapsedContentHeightPx(
             mainKeyboardHeightPx = mainKeyboardHeightPx,
             bottomActionBarEnabled = settings.mShowBottomActionBar,

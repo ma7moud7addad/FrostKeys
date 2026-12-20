@@ -87,6 +87,8 @@ fun AppearanceScreen(
             Settings.PREF_EMOJI_SKIN_TONE else null,
         Settings.PREF_PERSISTENT_EMOJI_ROW,
         Settings.PREF_BOTTOM_ACTION_BAR,
+        if (prefs.getBoolean(Settings.PREF_BOTTOM_ACTION_BAR, Defaults.PREF_BOTTOM_ACTION_BAR))
+            Settings.PREF_BOTTOM_ACTION_BAR_HEIGHT else null,
     )
     androidx.compose.runtime.DisposableEffect(Unit) {
         onDispose {
@@ -340,6 +342,17 @@ fun createAppearanceSettings(context: Context) = listOf(
     },
     Setting(context, Settings.PREF_BOTTOM_ACTION_BAR, R.string.prefs_bottom_action_bar, R.string.prefs_bottom_action_bar_summary) {
         SwitchPreference(it, Defaults.PREF_BOTTOM_ACTION_BAR) { KeyboardSwitcher.getInstance().setThemeNeedsReload() }
+    },
+    Setting(context, Settings.PREF_BOTTOM_ACTION_BAR_HEIGHT, R.string.prefs_bottom_action_bar_height) { setting ->
+        SliderPreference(
+            name = setting.title,
+            key = setting.key,
+            default = Defaults.PREF_BOTTOM_ACTION_BAR_HEIGHT,
+            range = com.macboard.keyboard.keyboard.BottomActionBarView.MIN_BAR_HEIGHT_DP.toFloat()..
+                com.macboard.keyboard.keyboard.BottomActionBarView.MAX_BAR_HEIGHT_DP.toFloat(),
+            stepSize = 2,
+            description = { "$it dp" },
+        ) { KeyboardSwitcher.getInstance().setThemeNeedsReload() }
     },
 )
 
