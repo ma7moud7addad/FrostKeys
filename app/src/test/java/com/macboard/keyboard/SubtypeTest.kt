@@ -59,7 +59,11 @@ class SubtypeTest {
 
     @Test fun subtypeStaysEnabledOnEdits() {
         val prefs = latinIME.prefs()
-        prefs.edit().putString(Settings.PREF_ADDITIONAL_SUBTYPES, "").apply() // clear it for convenience
+        prefs.edit()
+            .putString(Settings.PREF_ADDITIONAL_SUBTYPES, "")
+            .putString(Settings.PREF_ENABLED_SUBTYPES, "")
+            .apply() // clear for test isolation (default_backup.zip pre-enables subtypes on fresh install)
+        SubtypeSettings.reloadEnabledSubtypes(latinIME)
 
         // edit enabled resource subtype
         val from = SubtypeSettings.getResourceSubtypesForLocale("es".constructLocale()).first()
