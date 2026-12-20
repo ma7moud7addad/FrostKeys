@@ -1916,8 +1916,8 @@ public final class EmojiPalettesView extends LinearLayout
         );
 
         final float density = getContext().getResources().getDisplayMetrics().density;
-        final int horizontalInset = (int) (3 * density);
-        final int verticalInset = (int) (3 * density);
+        final int horizontalInset = (int) (2 * density);
+        final int verticalInset = (int) (2 * density);
 
         final InsetDrawable content = new InsetDrawable(
             circle, horizontalInset, verticalInset, horizontalInset, verticalInset

@@ -117,8 +117,8 @@ class ClipboardHistoryView @JvmOverloads constructor(
         val abcHeight = ResourceUtils.getKeyboardHeight(resources, settings)
         val persistentEmojiEnabled = context.prefs().getBoolean(Settings.PREF_PERSISTENT_EMOJI_ROW, com.macboard.keyboard.latin.settings.Defaults.PREF_PERSISTENT_EMOJI_ROW)
         val emojiRowHeight = if (persistentEmojiEnabled) (41 * resources.displayMetrics.density).toInt() else 0
-        val toolbarHeight = resources.getDimensionPixelSize(R.dimen.config_suggestions_strip_height)
-        val collapsedHeight = abcHeight + emojiRowHeight + toolbarHeight + paddingTop + paddingBottom - (6 * resources.displayMetrics.density).toInt() + 1
+        val toolbarHeight = resources.getDimensionPixelSize(R.dimen.config_main_suggestion_strip_height)
+        val collapsedHeight = abcHeight + emojiRowHeight + toolbarHeight + paddingTop + paddingBottom + 1
         val requestedHeight = collapsedHeight + expandedExtraHeightPx
         val availableHeight = when (MeasureSpec.getMode(heightMeasureSpec)) {
             MeasureSpec.AT_MOST, MeasureSpec.EXACTLY -> MeasureSpec.getSize(heightMeasureSpec)
@@ -345,7 +345,7 @@ class ClipboardHistoryView @JvmOverloads constructor(
         val rippleColor = ColorStateList.valueOf(
             ColorUtils.setAlphaComponent(colors.get(ColorType.FUNCTIONAL_KEY_TEXT), 0x33)
         )
-        val inset = 3.dpToPx(resources)
+        val inset = 2.dpToPx(resources)
         val content = InsetDrawable(circle, inset, inset, inset, inset)
 
         val maskCircle = GradientDrawable().apply {
