@@ -121,6 +121,7 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
     // TODO: Consider extending to support multiple popup keys panels
     private PopupKeysPanel mPopupKeysPanel;
     private PopupWindow mPopupKeysWindow;
+    private PopupWindow mDeleteClearPopupWindow;
 
     // Gesture floating preview text
     private final int mGestureFloatingPreviewTextLingerTimeout;
@@ -576,6 +577,7 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
     @Override
     protected void onDetachedFromWindow() {
         onDismissPopupKeysPanel();
+        dismissDeleteClearPopup();
         super.onDetachedFromWindow();
         final ViewGroup parent = (ViewGroup) mDrawingPreviewPlacerView.getParent();
         if (parent != null) {
@@ -743,6 +745,125 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
         mDrawingPreviewPlacerView.setPopupBackdropEnabled(false);
     }
 
+    @Override
+    public void showDeleteClearPopup(@NonNull final Key key, final boolean armed) {
+        if (getWindowToken() == null) {
+            return;
+        }
+        final boolean wasShowing = mDeleteClearPopupWindow != null && mDeleteClearPopupWindow.isShowing();
+        dismissDeleteClearPopup();
+
+        final Context context = getContext();
+        final float density = context.getResources().getDisplayMetrics().density;
+        final Colors colors = Settings.getValues().mColors;
+
+        final int outerPadPx = Math.round(4f * density);
+        final int cellSizePx = Math.round(48f * density);
+        final int iconSizePx = Math.round(24f * density);
+        final float outerRadiusPx = 10f * density;
+        final float cellRadiusPx = 8f * density;
+
+        final FrameLayout outer = new FrameLayout(context);
+        final android.graphics.drawable.GradientDrawable outerBg = new android.graphics.drawable.GradientDrawable();
+        outerBg.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+        outerBg.setCornerRadius(outerRadiusPx);
+        outerBg.setColor(colors.get(ColorType.POPUP_WINDOW_BACKGROUND));
+        outer.setBackground(outerBg);
+        outer.setPadding(outerPadPx, outerPadPx, outerPadPx, outerPadPx);
+        outer.setElevation(6f * density);
+
+        final FrameLayout cell = new FrameLayout(context);
+        final android.graphics.drawable.GradientDrawable cellBg = new android.graphics.drawable.GradientDrawable();
+        cellBg.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+        cellBg.setCornerRadius(cellRadiusPx);
+        cellBg.setColor(armed
+                ? colors.get(ColorType.POPUP_KEY_SELECTED_BACKGROUND)
+                : Color.TRANSPARENT);
+        cell.setBackground(cellBg);
+
+        final android.widget.ImageView iconView = new android.widget.ImageView(context);
+        final android.graphics.drawable.Drawable broom =
+                androidx.core.content.ContextCompat.getDrawable(context, R.drawable.ic_broom);
+        if (broom != null) {
+            final android.graphics.drawable.Drawable wrapped =
+                    androidx.core.graphics.drawable.DrawableCompat.wrap(broom.mutate());
+            androidx.core.graphics.drawable.DrawableCompat.setTint(wrapped, colors.get(ColorType.POPUP_KEY_ICON));
+            iconView.setImageDrawable(wrapped);
+        }
+        iconView.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        cell.addView(iconView, new FrameLayout.LayoutParams(iconSizePx, iconSizePx, Gravity.CENTER));
+        outer.addView(cell, new FrameLayout.LayoutParams(cellSizePx, cellSizePx, Gravity.CENTER));
+
+        final int popupWidth = cellSizePx + outerPadPx * 2;
+        final int popupHeight = cellSizePx + outerPadPx * 2;
+        final int gapAboveKeyPx = Math.round(8f * density);
+
+        final int[] parentOnScreen = new int[2];
+        final int[] parentInWindow = new int[2];
+        getLocationOnScreen(parentOnScreen);
+        getLocationInWindow(parentInWindow);
+
+        final android.graphics.Rect displayFrame = new android.graphics.Rect();
+        getWindowVisibleDisplayFrame(displayFrame);
+        final int displayWidth = context.getResources().getDisplayMetrics().widthPixels;
+        final int displayLeft = Math.min(0, displayFrame.left);
+        final int displayRight = Math.max(displayWidth, displayFrame.right);
+        final int displayTop = Math.max(0, displayFrame.top);
+
+        final int keyCenterScreenX = parentOnScreen[0] + key.getX() + key.getWidth() / 2;
+        final int keyTopScreenY = parentOnScreen[1] + key.getY();
+        final int rawPopupScreenX = keyCenterScreenX - popupWidth / 2;
+        final int rawPopupScreenY = keyTopScreenY - popupHeight - gapAboveKeyPx;
+        final int clampedScreenX = Math.max(displayLeft, Math.min(displayRight - popupWidth, rawPopupScreenX));
+        final int clampedScreenY = Math.max(displayTop, rawPopupScreenY);
+
+        final WindowPopupCoords windowCoords = FloatingPopupGeometry.screenToWindowCoordinates(
+                clampedScreenX,
+                clampedScreenY,
+                parentOnScreen[0],
+                parentOnScreen[1],
+                parentInWindow[0],
+                parentInWindow[1]
+        );
+
+        final PopupWindow window = new PopupWindow(outer, popupWidth, popupHeight, false);
+        window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        window.setFocusable(false);
+        window.setClippingEnabled(false);
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.LOLLIPOP_MR1) {
+            window.setAttachedInDecor(false);
+        }
+        window.setOutsideTouchable(false);
+        window.setTouchable(false);
+        window.setInputMethodMode(PopupWindow.INPUT_METHOD_NOT_NEEDED);
+        window.setAnimationStyle(0);
+        window.setElevation(6f * density);
+        window.setOnDismissListener(() -> {
+            if (mDeleteClearPopupWindow == window) {
+                mDeleteClearPopupWindow = null;
+            }
+        });
+
+        mDeleteClearPopupWindow = window;
+        window.showAtLocation(this, Gravity.NO_GRAVITY, windowCoords.getWindowX(), windowCoords.getWindowY());
+        if (armed && !wasShowing) {
+            com.macboard.keyboard.latin.AudioAndHapticFeedbackManager.getInstance()
+                    .performHapticFeedback(this, com.macboard.keyboard.event.HapticEvent.KEY_PRESS);
+        }
+    }
+
+    @Override
+    public void dismissDeleteClearPopup() {
+        if (mDeleteClearPopupWindow != null) {
+            try {
+                mDeleteClearPopupWindow.dismiss();
+            } catch (final IllegalArgumentException ignored) {
+                // Window token may already be detached during teardown.
+            }
+            mDeleteClearPopupWindow = null;
+        }
+    }
+
     public void startDoubleTapShiftKeyTimer() {
         mTimerHandler.startDoubleTapShiftKeyTimer();
     }
@@ -793,17 +914,20 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
         mGestureFloatingTextDrawingPreview.dismissGestureFloatingPreviewText();
         mSlidingKeyInputDrawingPreview.dismissSlidingKeyInputPreview();
         PointerTracker.dismissAllPopupKeysPanels();
+        dismissDeleteClearPopup();
         PointerTracker.cancelAllPointerTrackers();
     }
 
     public void closing() {
         cancelAllOngoingEvents();
         onDismissPopupKeysPanel();
+        dismissDeleteClearPopup();
         mPopupKeysKeyboardCache.clear();
     }
 
     public void onHideWindow() {
         onDismissPopupKeysPanel();
+        dismissDeleteClearPopup();
         final MainKeyboardAccessibilityDelegate accessibilityDelegate = mAccessibilityDelegate;
         if (accessibilityDelegate != null
                 && AccessibilityUtils.Companion.getInstance().isAccessibilityEnabled()) {

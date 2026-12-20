@@ -76,6 +76,7 @@ fun AdvancedSettingsScreen(
         if (Settings.readVerticalSpaceSwipe(prefs) == KeyboardActionListener.SwipeAction.TOUCHPAD_MODE)
             Settings.PREF_TOUCHPAD_EDGE_SCROLL else null,
         Settings.PREF_DELETE_SWIPE,
+        Settings.PREF_DELETE_SWIPE_UP_CLEAR,
         Settings.PREF_SPACEBAR_LONG_PRESS_ACTION,
         Settings.PREFS_LONG_PRESS_SYMBOLS_FOR_NUMPAD,
         Settings.PREF_ENABLE_EMOJI_ALT_PHYSICAL_KEY,
@@ -175,6 +176,11 @@ fun createAdvancedSettings(context: Context) = listOf(
             description = stringResource(R.string.delete_swipe_summary),
             onDefault = { deleteSwipePrefs.edit { remove(Settings.PREF_DELETE_SWIPE) } }
         )
+    },
+    Setting(context, Settings.PREF_DELETE_SWIPE_UP_CLEAR,
+        R.string.delete_swipe_up_clear, R.string.delete_swipe_up_clear_summary)
+    {
+        SwitchPreference(it, Defaults.PREF_DELETE_SWIPE_UP_CLEAR)
     },
     Setting(context, Settings.PREF_SPACEBAR_LONG_PRESS_ACTION, R.string.space_key_long_press) {
         val items = listOf(

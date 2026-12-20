@@ -281,6 +281,8 @@
     <!-- "delete_swipe" option to delete entire words by swiping. -->
     <string name="delete_swipe_words">Words</string>
     <string name="delete_swipe_summary">Perform a swipe from the delete key to select and remove bigger portions of text at once</string>
+    <string name="delete_swipe_up_clear">Clear</string>
+    <string name="delete_swipe_up_clear_summary">Swipe up on the Delete key to clear all text</string>
     <!-- Preferences item and dialog title for backup and restore -->
     <string name="backup_restore_title">Backup and restore</string>
     <!-- Message for backup and restore dialog -->

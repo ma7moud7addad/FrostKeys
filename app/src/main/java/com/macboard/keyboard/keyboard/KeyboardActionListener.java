@@ -115,6 +115,7 @@ public interface KeyboardActionListener {
 
     void onMoveDeletePointer(int steps);
     void onUpWithDeletePointerActive();
+    default void onClearAllText() {}
     void resetMetaState();
 
     KeyboardActionListener EMPTY_LISTENER = new Adapter();

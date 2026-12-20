@@ -857,6 +857,64 @@ public final class RichInputConnection implements PrivateCommandPerformer {
         }
     }
 
+    public boolean clearAllText() {
+        if (!isConnected()) return false;
+        try {
+            final boolean cleared = ClearAllTextExecutor.clearAll(new ClearAllTextExecutor.Target() {
+                @Override
+                public void beginBatchEdit() {
+                    RichInputConnection.this.beginBatchEdit();
+                }
+
+                @Override
+                public void endBatchEdit() {
+                    RichInputConnection.this.endBatchEdit();
+                }
+
+                @Override
+                public void finishComposingText() {
+                    RichInputConnection.this.finishComposingText();
+                }
+
+                @Override
+                public boolean performSelectAll() {
+                    return mIC != null && mIC.performContextMenuAction(android.R.id.selectAll);
+                }
+
+                @Override
+                public boolean commitEmptyText() {
+                    return mIC != null && mIC.commitText("", 1);
+                }
+
+                @Override
+                public boolean hasRemainingText() {
+                    if (mIC == null) return false;
+                    final CharSequence before = mIC.getTextBeforeCursor(1, 0);
+                    if (before != null && before.length() > 0) return true;
+                    final CharSequence after = mIC.getTextAfterCursor(1, 0);
+                    return after != null && after.length() > 0;
+                }
+
+                @Override
+                public boolean deleteAllSurroundingText() {
+                    return mIC != null && mIC.deleteSurroundingText(Integer.MAX_VALUE, Integer.MAX_VALUE);
+                }
+
+                @Override
+                public boolean setSelectionAll() {
+                    return mIC != null && mIC.setSelection(0, Integer.MAX_VALUE);
+                }
+            });
+            mExpectedSelStart = 0;
+            mExpectedSelEnd = 0;
+            reloadTextCache();
+            return cleared;
+        } catch (Exception e) {
+            Log.w(TAG, "Exception in clearAllText", e);
+            return false;
+        }
+    }
+
     public void selectWord(final SpacingAndPunctuations spacingAndPunctuations, final String script) {
         if (!isConnected()) return;
         try {

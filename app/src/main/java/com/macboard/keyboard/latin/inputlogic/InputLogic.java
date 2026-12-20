@@ -245,6 +245,17 @@ public final class InputLogic {
     }
 
     /**
+     * Clear all text in the active input field and reset composing/suggestion state.
+     */
+    public void clearAllText() {
+        mConnection.clearAllText();
+        resetComposingState(true /* alsoResetLastComposedWord */);
+        mInputLogicHandler.reset();
+        mSpaceState = SpaceState.NONE;
+        mSuggestionStripViewAccessor.setNeutralSuggestionStrip();
+    }
+
+    /**
      * React to a string input.
      * <p>
      * This is triggered by keys that input many characters at once, like the ".com"

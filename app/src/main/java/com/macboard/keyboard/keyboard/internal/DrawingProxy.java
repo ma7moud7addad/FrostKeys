@@ -68,4 +68,14 @@ public interface DrawingProxy {
      * Dismiss a gesture floating preview text without delay.
      */
     void dismissGestureFloatingPreviewTextWithoutDelay();
+
+    /**
+     * Show or update the floating broom clear popup above the Delete key during swipe-up-to-clear.
+     */
+    default void showDeleteClearPopup(@NonNull Key key, boolean armed) {}
+
+    /**
+     * Dismiss the floating broom clear popup if showing.
+     */
+    default void dismissDeleteClearPopup() {}
 }

@@ -254,6 +254,12 @@ class KeyboardActionListenerImpl(private val latinIME: LatinIME, private val inp
         onCodeInput(KeyCode.DELETE, Constants.NOT_A_COORDINATE, Constants.NOT_A_COORDINATE, false)
     }
 
+    override fun onClearAllText() {
+        performHapticFeedback(HapticEvent.KEY_LONG_PRESS)
+        inputLogic.clearAllText()
+        latinIME.mHandler.postUpdateShiftState()
+    }
+
     override fun resetMetaState() {
         metaState = 0
     }
