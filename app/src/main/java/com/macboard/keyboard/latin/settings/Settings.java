@@ -200,6 +200,7 @@ public final class Settings implements SharedPreferences.OnSharedPreferenceChang
     public static final String PREF_NAVBAR_COLOR = "navbar_color";
     public static final String PREF_NARROW_KEY_GAPS = "narrow_key_gaps";
     public static final String PREF_ENABLED_SUBTYPES = "enabled_subtypes";
+    // Legacy preference key kept only for one-time migration to additional subtypes
     public static final String PREF_ARABIC_PRESET_LAYOUT = "arabic_preset_layout";
     public static final String PREF_SELECTED_SUBTYPE = "selected_subtype";
     public static final String PREF_URL_DETECTION = "url_detection";

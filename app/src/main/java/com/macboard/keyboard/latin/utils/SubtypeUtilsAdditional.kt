@@ -29,7 +29,7 @@ object SubtypeUtilsAdditional {
                                         isEmojiCapable: Boolean): InputMethodSubtype {
         val mainLayoutName = LayoutType.getMainLayoutFromExtraValue(extraValue) ?: "qwerty"
         val nameId = getNameResId(locale, mainLayoutName)
-        val fullExtraValue = extraValue + "," + getAdditionalExtraValues(locale, mainLayoutName, extraValue, isAsciiCapable, isEmojiCapable)
+        val fullExtraValue = extraValue + "," + getAdditionalExtraValues(locale, mainLayoutName, isAsciiCapable, isEmojiCapable)
         val subtypeId = getSubtypeId(locale, fullExtraValue, isAsciiCapable)
         val builder = InputMethodSubtypeBuilder()
             .setSubtypeNameResId(nameId)
@@ -74,35 +74,51 @@ object SubtypeUtilsAdditional {
         prefs.edit { putString(Settings.PREF_ADDITIONAL_SUBTYPES, newAdditionalSubtypesString) }
     }
 
+    fun normalizeSubtypeForStorage(subtype: SettingsSubtype): SettingsSubtype =
+        if (SubtypeSettings.shouldPreserveNoShiftKey(subtype.locale, subtype.mainLayoutName())
+            && !subtype.hasExtraValueOf(ExtraValue.NO_SHIFT_KEY)
+        ) {
+            subtype.with(ExtraValue.NO_SHIFT_KEY)
+        } else {
+            subtype
+        }
+
+    fun selectMainLayout(current: SettingsSubtype, layout: String, context: Context): SettingsSubtype {
+        // if the locale defaults to qwerty, use it as implicit default to avoid creating unnecessary additional subtypes
+        val updated = if (layout == SubtypeLocaleUtils.QWERTY
+            && SubtypeSettings.getResourceSubtypesForLocale(current.locale).any { it.mainLayoutName() == null }
+        ) {
+            current.withoutLayout(LayoutType.MAIN)
+        } else {
+            current.withMainLayoutAndLocaleDefaults(layout)
+        }
+        val normalized = normalizeSubtypeForStorage(updated)
+        changeAdditionalSubtype(current, normalized, context)
+        return normalized
+    }
+
     // updates additional subtypes, enabled subtypes, and selected subtype
     @SuppressLint("UseKtx") // easier to understand
     fun changeAdditionalSubtype(from: SettingsSubtype, to: SettingsSubtype, context: Context) {
         val prefs = context.prefs()
-        val isFromAdditional = from.isAdditionalSubtype(prefs)
-        val normalizedTo = if (SubtypeSettings.shouldPreserveNoShiftKey(to.locale, to.mainLayoutName())
-            && !to.hasExtraValueOf(ExtraValue.NO_SHIFT_KEY)
-        ) {
-            to.with(ExtraValue.NO_SHIFT_KEY)
-        } else {
-            to
-        }
-
-        // Switching the base Arabic language among its built-in preset layouts (arabic, arabic_pc, arabic_hijai)
-        // updates Arabic in-place instead of spawning a duplicate Custom subtype with a delete button.
-        if (!isFromAdditional
-            && from.locale.language == LayoutUtils.LANGUAGE_ARABIC
-            && SubtypeSettings.isPureArabicPresetSubtype(normalizedTo)
-        ) {
-            SubtypeSettings.setArabicPresetLayout(prefs, normalizedTo.mainLayoutName()!!)
-        }
+        val normalizedTo = normalizeSubtypeForStorage(to)
+        val isArabic = normalizedTo.locale.language == LayoutUtils.LANGUAGE_ARABIC
+            || from.locale.language == LayoutUtils.LANGUAGE_ARABIC
 
         // read now because there may be an intermediate state where the subtype is invalid and thus removed
-        val isSelected = prefs.getString(Settings.PREF_SELECTED_SUBTYPE, Defaults.PREF_SELECTED_SUBTYPE)!!.toSettingsSubtype() == from
-        val isEnabled = prefs.getString(Settings.PREF_ENABLED_SUBTYPES, Defaults.PREF_ENABLED_SUBTYPES)!!.split(Separators.SETS)
-            .any { it.toSettingsSubtype() == from }
-        val additionalSubtypes = SubtypeSettings.createSettingsSubtypes(prefs.getString(Settings.PREF_ADDITIONAL_SUBTYPES, Defaults.PREF_ADDITIONAL_SUBTYPES)!!)
-            .toMutableList()
+        val selectedRaw = prefs.getString(Settings.PREF_SELECTED_SUBTYPE, Defaults.PREF_SELECTED_SUBTYPE)!!
+        val isSelected = selectedRaw.isNotEmpty() && selectedRaw.toSettingsSubtype() == from
+        val enabledList = SubtypeSettings.createSettingsSubtypes(
+            prefs.getString(Settings.PREF_ENABLED_SUBTYPES, Defaults.PREF_ENABLED_SUBTYPES)!!
+        )
+        val isEnabled = enabledList.any { it == from }
+        val additionalSubtypes = SubtypeSettings.createSettingsSubtypes(
+            prefs.getString(Settings.PREF_ADDITIONAL_SUBTYPES, Defaults.PREF_ADDITIONAL_SUBTYPES)!!
+        ).toMutableList()
         additionalSubtypes.remove(from)
+        if (isArabic) {
+            additionalSubtypes.removeAll { it.locale.language == LayoutUtils.LANGUAGE_ARABIC }
+        }
         if (!normalizedTo.isSameAsDefault()) {
             // We only add the "to" subtype if it's not equal to a resource subtype.
             // This means we make additional subtype disappear as magically as it was added if all settings are default.
@@ -116,9 +132,11 @@ object SubtypeUtilsAdditional {
             editor.putString(Settings.PREF_SELECTED_SUBTYPE, normalizedTo.toPref())
         }
         if (isEnabled) {
-            val enabled = SubtypeSettings.createSettingsSubtypes(prefs.getString(Settings.PREF_ENABLED_SUBTYPES, Defaults.PREF_ENABLED_SUBTYPES)!!)
-                .toMutableList()
+            val enabled = enabledList.toMutableList()
             enabled.remove(from)
+            if (isArabic) {
+                enabled.removeAll { it.locale.language == LayoutUtils.LANGUAGE_ARABIC }
+            }
             enabled.add(normalizedTo)
             editor.putString(Settings.PREF_ENABLED_SUBTYPES, SubtypeSettings.createPrefSubtypes(enabled))
         }
@@ -179,15 +197,10 @@ object SubtypeUtilsAdditional {
      * @return extra value that is optimized for the running OS.
      * @see .getPlatformVersionIndependentSubtypeId
      */
-    private fun getAdditionalExtraValues(locale: Locale, mainLayoutName: String, existingExtraValue: String, isAsciiCapable: Boolean, isEmojiCapable: Boolean): String {
+    private fun getAdditionalExtraValues(locale: Locale, mainLayoutName: String, isAsciiCapable: Boolean, isEmojiCapable: Boolean): String {
         val extraValueItems = mutableListOf<String>()
         if (isAsciiCapable)
             extraValueItems.add(ExtraValue.ASCII_CAPABLE)
-        if (SubtypeSettings.shouldPreserveNoShiftKey(locale, mainLayoutName)
-            && !existingExtraValue.split(",").contains(ExtraValue.NO_SHIFT_KEY)
-        ) {
-            extraValueItems.add(ExtraValue.NO_SHIFT_KEY)
-        }
         if (isEmojiCapable)
             extraValueItems.add(ExtraValue.EMOJI_CAPABLE)
         extraValueItems.add(ExtraValue.IS_ADDITIONAL_SUBTYPE)

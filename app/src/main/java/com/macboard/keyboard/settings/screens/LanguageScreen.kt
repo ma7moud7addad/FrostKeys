@@ -118,7 +118,7 @@ private fun SubtypeRow(subtype: InputMethodSubtype, isEnabled: Boolean) {
         var showNoDictDialog by remember { mutableStateOf(false) }
         Column(modifier = Modifier.weight(1f)) {
             Text(subtype.displayName(), style = MaterialTheme.typography.bodyLarge)
-            val description = if (SubtypeSettings.isAdditionalSubtype(subtype)) {
+            val description = if (SubtypeSettings.showsAsCustomSubtype(subtype)) {
                 val secondaryLocales = subtype.getExtraValueOf(ExtraValue.SECONDARY_LOCALES)?.split(Separators.KV)
                     ?.joinToString(", ") { it.constructLocale().localizedDisplayName(ctx.resources) }
                 stringResource(R.string.custom_subtype) + (secondaryLocales?.let { "\n$it" } ?: "")
@@ -169,7 +169,7 @@ private fun getSortedSubtypes(context: Context): List<InputMethodSubtype> {
         { it !in enabledSubtypes },
         { it.locale() !in localesWithDictionary },
         { it.locale() !in systemLocales},
-        { !(SubtypeSettings.isAdditionalSubtype(it) && !isDefaultSubtype(it) ) },
+        { !(SubtypeSettings.showsAsCustomSubtype(it) && !isDefaultSubtype(it) ) },
         {
             @Suppress("DEPRECATION")
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) it.languageTag == SubtypeLocaleUtils.NO_LANGUAGE

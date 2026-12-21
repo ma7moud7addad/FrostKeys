@@ -113,8 +113,9 @@ fun SubtypeScreen(
     var currentSubtypeString by rememberSaveable { mutableStateOf(initialSubtype.toPref()) }
     val currentSubtype = currentSubtypeString.toSettingsSubtype()
     fun setCurrentSubtype(subtype: SettingsSubtype) {
-        SubtypeUtilsAdditional.changeAdditionalSubtype(currentSubtype, subtype, ctx)
-        currentSubtypeString = subtype.toPref()
+        val normalized = SubtypeUtilsAdditional.normalizeSubtypeForStorage(subtype)
+        SubtypeUtilsAdditional.changeAdditionalSubtype(currentSubtype, normalized, ctx)
+        currentSubtypeString = normalized.toPref()
     }
     LaunchedEffect(currentSubtypeString) {
         if (ScriptUtils.scriptSupportsUppercase(currentSubtype.locale)) return@LaunchedEffect
@@ -146,7 +147,7 @@ fun SubtypeScreen(
     val customMainLayouts = LayoutUtilsCustom.getLayoutFiles(LayoutType.MAIN, ctx, currentSubtype.locale).map { it.name }
     SearchScreen(
         onClickBack = onClickBack,
-        icon = { if (currentSubtype.isAdditionalSubtype(prefs)) DeleteButton {
+        icon = { if (currentSubtype.isAdditionalSubtype(prefs) && !SubtypeSettings.isArabicPresetSubtype(currentSubtype)) DeleteButton {
             SubtypeUtilsAdditional.removeAdditionalSubtype(ctx, currentSubtype.toAdditionalSubtype())
             SubtypeSettings.removeEnabledSubtype(ctx, currentSubtype.toAdditionalSubtype())
             onClickBack()
@@ -159,7 +160,14 @@ fun SubtypeScreen(
             modifier = Modifier.padding(horizontal = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-                        MainLayoutRow(currentSubtype, customMainLayouts) { setCurrentSubtype(it) }
+            MainLayoutRow(
+                currentSubtype = currentSubtype,
+                customLayouts = customMainLayouts,
+                setCurrentSubtype = { setCurrentSubtype(it) },
+                onSelectMainLayout = { layout ->
+                    currentSubtypeString = SubtypeUtilsAdditional.selectMainLayout(currentSubtype, layout, ctx).toPref()
+                }
+            )
                 if (availableLocalesForScript.size > 1) {
                     WithSmallTitle(stringResource(R.string.secondary_locale)) {
                         ActionRow(onClick = { showSecondaryLocaleDialog = true }) {
@@ -406,6 +414,7 @@ private fun MainLayoutRow(
     currentSubtype: SettingsSubtype,
     customLayouts: List<String>,
     setCurrentSubtype: (SettingsSubtype) -> Unit,
+    onSelectMainLayout: (String) -> Unit,
 ) {
     val ctx = LocalContext.current
     WithSmallTitle(stringResource(R.string.keyboard_layout_set)) {
@@ -418,13 +427,7 @@ private fun MainLayoutRow(
         DropDownField(
             items = appLayouts + customLayouts,
             selectedItem = currentSubtype.mainLayoutName() ?: SubtypeLocaleUtils.QWERTY,
-            onSelected = { layout ->
-                // if the locale defaults to qwerty, use it as implicit default to avoid creating unnecessary additional subtypes
-                if (layout == SubtypeLocaleUtils.QWERTY
-                    && SubtypeSettings.getResourceSubtypesForLocale(currentSubtype.locale).any { it.mainLayoutName() == null })
-                    setCurrentSubtype(currentSubtype.withoutLayout(LayoutType.MAIN))
-                else setCurrentSubtype(currentSubtype.withMainLayoutAndLocaleDefaults(layout))
-            },
+            onSelected = onSelectMainLayout,
             extraButton = {
                 IconButton({ showAddLayoutDialog = true })
                 { Icon(painterResource(R.drawable.ic_plus), stringResource(R.string.button_title_add_custom_layout)) }

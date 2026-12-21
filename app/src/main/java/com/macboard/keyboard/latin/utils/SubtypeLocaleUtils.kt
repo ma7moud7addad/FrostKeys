@@ -143,8 +143,10 @@ object SubtypeLocaleUtils {
                 LayoutUtilsCustom.getDisplayName(layoutName)
             )
         }
-        // if it's a default layout, we want to use the nameResId instead of explicitly showing the layout name
-        if (keyboardLayoutToDisplayName.containsKey(layoutName)
+        // if it's a default layout (or an Arabic built-in preset), use the nameResId instead of explicitly showing the layout name
+        val isArabicPreset = locale().language == LayoutUtils.LANGUAGE_ARABIC && LayoutUtils.isArabicPresetLayout(layoutName)
+        if (!isArabicPreset
+            && keyboardLayoutToDisplayName.containsKey(layoutName)
             && SubtypeSettings.getResourceSubtypesForLocale(locale()).none { it.mainLayoutName() == layoutName }) {
             return resources.getString(
                 R.string.subtype_with_layout_generic,

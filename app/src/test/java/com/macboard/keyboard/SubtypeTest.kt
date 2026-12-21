@@ -7,13 +7,13 @@ import com.macboard.keyboard.keyboard.internal.keyboard_parser.POPUP_KEYS_NORMAL
 import com.macboard.keyboard.keyboard.internal.keyboard_parser.addLocaleKeyTextsToParams
 import com.macboard.keyboard.latin.LatinIME
 import com.macboard.keyboard.latin.common.LocaleUtils.constructLocale
-import com.macboard.keyboard.latin.settings.Defaults
 import com.macboard.keyboard.latin.settings.Settings
 import com.macboard.keyboard.latin.settings.SettingsSubtype.Companion.toSettingsSubtype
 import com.macboard.keyboard.latin.utils.LayoutType
 import com.macboard.keyboard.latin.utils.LayoutUtils
 import com.macboard.keyboard.latin.utils.POPUP_KEYS_LAYOUT
 import com.macboard.keyboard.latin.utils.SubtypeLocaleUtils
+import com.macboard.keyboard.latin.utils.SubtypeLocaleUtils.displayName
 import com.macboard.keyboard.latin.utils.SubtypeSettings
 import com.macboard.keyboard.latin.utils.SubtypeUtilsAdditional
 import com.macboard.keyboard.latin.utils.locale
@@ -105,7 +105,12 @@ class SubtypeTest {
 
     @Test fun arabicConsolidatedToSingleLanguageWithAllThreeLayouts() {
         val prefs = latinIME.prefs()
-        prefs.edit().putString(Settings.PREF_ARABIC_PRESET_LAYOUT, Defaults.PREF_ARABIC_PRESET_LAYOUT).apply()
+        prefs.edit()
+            .remove(Settings.PREF_ARABIC_PRESET_LAYOUT)
+            .putString(Settings.PREF_ADDITIONAL_SUBTYPES, "")
+            .putString(Settings.PREF_ENABLED_SUBTYPES, "")
+            .putString(Settings.PREF_SELECTED_SUBTYPE, "")
+            .apply()
         SubtypeSettings.reloadEnabledSubtypes(latinIME)
 
         val arLocale = LayoutUtils.LANGUAGE_ARABIC.constructLocale()
@@ -122,54 +127,167 @@ class SubtypeTest {
         assertTrue(SubtypeLocaleUtils.getLayoutDisplayNameInSystemLocale(LayoutUtils.LAYOUT_ARABIC_HIJAI, arLocale).contains("Hija'i"))
     }
 
-    @Test fun switchingArabicPresetLayoutsUpdatesInPlaceWithoutCustomSubtypeOrShiftKey() {
+    @Test fun arabicDropdownEndToEndSwitchesLiveKeyboardAndKeepsSingleEntry() {
         val prefs = latinIME.prefs()
         val arLocale = LayoutUtils.LANGUAGE_ARABIC.constructLocale()
         prefs.edit()
-            .putString(Settings.PREF_ARABIC_PRESET_LAYOUT, LayoutUtils.LAYOUT_ARABIC)
+            .remove(Settings.PREF_ARABIC_PRESET_LAYOUT)
             .putString(Settings.PREF_ADDITIONAL_SUBTYPES, "")
             .putString(Settings.PREF_ENABLED_SUBTYPES, "")
+            .putString(Settings.PREF_SELECTED_SUBTYPE, "")
             .apply()
         SubtypeSettings.reloadEnabledSubtypes(latinIME)
 
         val initialAr = SubtypeSettings.getResourceSubtypesForLocale(arLocale).single()
+        val baseDisplayName = initialAr.displayName()
+        val initialSubtypeId = initialAr.hashCode()
         SubtypeSettings.addEnabledSubtype(prefs, initialAr)
+        SubtypeSettings.setSelectedSubtype(prefs, initialAr)
+        SubtypeSettings.reloadEnabledSubtypes(latinIME)
 
-        for (targetLayout in listOf(LayoutUtils.LAYOUT_ARABIC_HIJAI, LayoutUtils.LAYOUT_ARABIC_PC, LayoutUtils.LAYOUT_ARABIC)) {
-            val currentAr = SubtypeSettings.getResourceSubtypesForLocale(arLocale).single().toSettingsSubtype()
-            val updated = currentAr.withMainLayoutAndLocaleDefaults(targetLayout)
-            SubtypeUtilsAdditional.changeAdditionalSubtype(currentAr, updated, latinIME)
-
-            // Exactly ONE Arabic entry in Languages & Layouts — no duplicate Custom subtype, no Trash icon
-            val allArabic = SubtypeSettings.getAllAvailableSubtypes().filter { it.locale().language == LayoutUtils.LANGUAGE_ARABIC }
-            assertEquals(1, allArabic.size, "Expected single Arabic entry for $targetLayout")
-            val activeAr = allArabic.single()
-            assertEquals(targetLayout, activeAr.mainLayoutName())
-            assertTrue(!SubtypeSettings.isAdditionalSubtype(activeAr), "Built-in preset $targetLayout must not be marked Custom subtype")
-            assertTrue(!activeAr.toSettingsSubtype().isAdditionalSubtype(prefs), "Built-in preset $targetLayout must not show Trash icon")
-            assertTrue(activeAr.containsExtraValueKey(com.macboard.keyboard.latin.common.Constants.Subtype.ExtraValue.NO_SHIFT_KEY))
-
-            // Verify KeyboardParser generates ZERO Shift keys for this Arabic preset layout
+        fun assertArabicKeyboard(
+            subtype: android.view.inputmethod.InputMethodSubtype,
+            expectedLetterCount: Int,
+            expectedTopRow: List<Char>,
+            label: String,
+        ) {
             val layoutSet = KeyboardLayoutSet.Builder(latinIME, null)
                 .setKeyboardGeometry(1080, 600)
-                .setSubtype(com.macboard.keyboard.latin.RichInputMethodSubtype.get(activeAr))
+                .setSubtype(com.macboard.keyboard.latin.RichInputMethodSubtype.get(subtype))
                 .build()
             val alphabetKeyboard = layoutSet.getKeyboard(KeyboardId.ELEMENT_ALPHABET)
             val hasShiftKey = alphabetKeyboard.sortedKeys.any {
                 it.code == com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode.SHIFT
             }
-            assertTrue(!hasShiftKey, "Arabic preset $targetLayout must not render a Shift key")
+            assertTrue(!hasShiftKey, "$label must not render a Shift key")
+
+            val arabicLetters = alphabetKeyboard.sortedKeys.filter {
+                it.code > 0
+                    && Character.isLetter(it.code)
+                    && com.macboard.keyboard.latin.utils.ScriptUtils.isLetterPartOfScript(
+                        it.code,
+                        com.macboard.keyboard.latin.utils.ScriptUtils.SCRIPT_ARABIC
+                    )
+            }
+            assertEquals(expectedLetterCount, arabicLetters.size, "Unexpected Arabic letter count for $label")
+
+            val minY = arabicLetters.minOf { it.y }
+            val topRowChars = arabicLetters
+                .filter { it.y == minY }
+                .sortedBy { it.x }
+                .map { it.code.toChar() }
+            assertTrue(
+                topRowChars == expectedTopRow || topRowChars == expectedTopRow.reversed(),
+                "Unexpected top row for $label: $topRowChars (expected $expectedTopRow)"
+            )
         }
+
+        // 1. Switch from Arabic -> Arabic (PC) using exact dropdown handler
+        var current = initialAr.toSettingsSubtype()
+        current = SubtypeUtilsAdditional.selectMainLayout(current, LayoutUtils.LAYOUT_ARABIC_PC, latinIME)
+        assertEquals(LayoutUtils.LAYOUT_ARABIC_PC, current.mainLayoutName())
+        assertTrue(current.hasExtraValueOf(com.macboard.keyboard.latin.common.Constants.Subtype.ExtraValue.NO_SHIFT_KEY))
+
+        val enabledAfterPc = SubtypeSettings.getEnabledSubtypes(false).filter { it.locale().language == LayoutUtils.LANGUAGE_ARABIC }
+        assertEquals(1, enabledAfterPc.size)
+        val pcSubtype = enabledAfterPc.single()
+        assertEquals(LayoutUtils.LAYOUT_ARABIC_PC, pcSubtype.mainLayoutName())
+        assertTrue(pcSubtype.containsExtraValueKey(com.macboard.keyboard.latin.common.Constants.Subtype.ExtraValue.NO_SHIFT_KEY))
+        assertTrue(pcSubtype.hashCode() != initialSubtypeId, "arabic_pc must have distinct subtypeId to invalidate keyboard cache")
+        assertEquals(pcSubtype, SubtypeSettings.getSelectedSubtype(prefs))
+        assertArabicKeyboard(pcSubtype, 29, listOf('ض', 'ص', 'ق', 'ف', 'غ', 'ع', 'ه', 'خ', 'ح', 'ج'), "arabic_pc")
+
+        val allArabicAfterPc = SubtypeSettings.getAllAvailableSubtypes().filter { it.locale().language == LayoutUtils.LANGUAGE_ARABIC }
+        assertEquals(1, allArabicAfterPc.size)
+        assertTrue(!SubtypeSettings.showsAsCustomSubtype(allArabicAfterPc.single()))
+        assertTrue(SubtypeSettings.isArabicPresetSubtype(current))
+        assertEquals(baseDisplayName, allArabicAfterPc.single().displayName())
+
+        // 2. Switch from Arabic (PC) -> Arabic (Hija'i) using exact dropdown handler
+        current = SubtypeUtilsAdditional.selectMainLayout(current, LayoutUtils.LAYOUT_ARABIC_HIJAI, latinIME)
+        assertEquals(LayoutUtils.LAYOUT_ARABIC_HIJAI, current.mainLayoutName())
+        assertTrue(current.hasExtraValueOf(com.macboard.keyboard.latin.common.Constants.Subtype.ExtraValue.NO_SHIFT_KEY))
+
+        val enabledAfterHijai = SubtypeSettings.getEnabledSubtypes(false).filter { it.locale().language == LayoutUtils.LANGUAGE_ARABIC }
+        assertEquals(1, enabledAfterHijai.size)
+        val hijaiSubtype = enabledAfterHijai.single()
+        assertEquals(LayoutUtils.LAYOUT_ARABIC_HIJAI, hijaiSubtype.mainLayoutName())
+        assertTrue(hijaiSubtype.containsExtraValueKey(com.macboard.keyboard.latin.common.Constants.Subtype.ExtraValue.NO_SHIFT_KEY))
+        assertTrue(hijaiSubtype.hashCode() != pcSubtype.hashCode() && hijaiSubtype.hashCode() != initialSubtypeId)
+        assertEquals(hijaiSubtype, SubtypeSettings.getSelectedSubtype(prefs))
+        assertArabicKeyboard(hijaiSubtype, 32, listOf('ز', 'ر', 'ذ', 'د', 'خ', 'ح', 'ج', 'ث', 'ت', 'ب', 'ا'), "arabic_hijai")
+
+        val allArabicAfterHijai = SubtypeSettings.getAllAvailableSubtypes().filter { it.locale().language == LayoutUtils.LANGUAGE_ARABIC }
+        assertEquals(1, allArabicAfterHijai.size)
+        assertTrue(!SubtypeSettings.showsAsCustomSubtype(allArabicAfterHijai.single()))
+        assertTrue(SubtypeSettings.isArabicPresetSubtype(current))
+        assertEquals(baseDisplayName, allArabicAfterHijai.single().displayName())
+
+        // 3. Switch back from Arabic (Hija'i) -> Arabic using exact dropdown handler
+        current = SubtypeUtilsAdditional.selectMainLayout(current, LayoutUtils.LAYOUT_ARABIC, latinIME)
+        assertEquals(LayoutUtils.LAYOUT_ARABIC, current.mainLayoutName())
+        assertTrue(current.hasExtraValueOf(com.macboard.keyboard.latin.common.Constants.Subtype.ExtraValue.NO_SHIFT_KEY))
+
+        val enabledAfterDefault = SubtypeSettings.getEnabledSubtypes(false).filter { it.locale().language == LayoutUtils.LANGUAGE_ARABIC }
+        assertEquals(1, enabledAfterDefault.size)
+        val defaultSubtype = enabledAfterDefault.single()
+        assertEquals(LayoutUtils.LAYOUT_ARABIC, defaultSubtype.mainLayoutName())
+        assertTrue(defaultSubtype.containsExtraValueKey(com.macboard.keyboard.latin.common.Constants.Subtype.ExtraValue.NO_SHIFT_KEY))
+        assertEquals(emptyList(), SubtypeSettings.getAdditionalSubtypes().filter { it.locale().language == LayoutUtils.LANGUAGE_ARABIC })
+        assertArabicKeyboard(defaultSubtype, 32, listOf('ض', 'ص', 'ث', 'ق', 'ف', 'غ', 'ع', 'ه', 'خ', 'ح', 'ج'), "arabic")
+
+        val allArabicAfterDefault = SubtypeSettings.getAllAvailableSubtypes().filter { it.locale().language == LayoutUtils.LANGUAGE_ARABIC }
+        assertEquals(1, allArabicAfterDefault.size)
+        assertTrue(!SubtypeSettings.showsAsCustomSubtype(allArabicAfterDefault.single()))
+        assertEquals(baseDisplayName, allArabicAfterDefault.single().displayName())
     }
 
-    @Test fun orphanedArabicCustomSubtypeInPrefsIsCleanedUpAndFoldedInPlace() {
+    @Test fun arabicPencilCustomLayoutReplacesSingleArabicEntryWithoutDuplicate() {
         val prefs = latinIME.prefs()
         val arLocale = LayoutUtils.LANGUAGE_ARABIC.constructLocale()
-        prefs.edit().putString(Settings.PREF_ARABIC_PRESET_LAYOUT, LayoutUtils.LAYOUT_ARABIC).apply()
+        prefs.edit()
+            .remove(Settings.PREF_ARABIC_PRESET_LAYOUT)
+            .putString(Settings.PREF_ADDITIONAL_SUBTYPES, "")
+            .putString(Settings.PREF_ENABLED_SUBTYPES, "")
+            .putString(Settings.PREF_SELECTED_SUBTYPE, "")
+            .apply()
+        SubtypeSettings.reloadEnabledSubtypes(latinIME)
+
+        val initialAr = SubtypeSettings.getResourceSubtypesForLocale(arLocale).single()
+        SubtypeSettings.addEnabledSubtype(prefs, initialAr)
+        val current = initialAr.toSettingsSubtype()
+
+        val customLayoutName = "custom.arabic_test"
+        val edited = current.withLayout(LayoutType.MAIN, customLayoutName)
+        SubtypeUtilsAdditional.changeAdditionalSubtype(current, edited, latinIME)
+
+        val allArabic = SubtypeSettings.getAllAvailableSubtypes().filter { it.locale().language == LayoutUtils.LANGUAGE_ARABIC }
+        assertEquals(1, allArabic.size, "Saving an edited custom Arabic layout must replace the single Arabic row, not duplicate it")
+        assertEquals(customLayoutName, allArabic.single().mainLayoutName())
+        assertTrue(SubtypeSettings.showsAsCustomSubtype(allArabic.single()))
+
+        val enabledAr = SubtypeSettings.getEnabledSubtypes(false).filter { it.locale().language == LayoutUtils.LANGUAGE_ARABIC }
+        assertEquals(1, enabledAr.size)
+        assertEquals(customLayoutName, enabledAr.single().mainLayoutName())
+
+        // Switching back to built-in Arabic removes the custom additional subtype and keeps count == 1
+        SubtypeUtilsAdditional.selectMainLayout(edited, LayoutUtils.LAYOUT_ARABIC, latinIME)
+        assertEquals(1, SubtypeSettings.getAllAvailableSubtypes().count { it.locale().language == LayoutUtils.LANGUAGE_ARABIC })
+        assertEquals(emptyList(), SubtypeSettings.getAdditionalSubtypes().filter { it.locale().language == LayoutUtils.LANGUAGE_ARABIC })
+    }
+
+    @Test fun arabicMigrationDeduplicatesGhostAndLegacyPresetEntries() {
+        val prefs = latinIME.prefs()
+        val arLocale = LayoutUtils.LANGUAGE_ARABIC.constructLocale()
+        prefs.edit()
+            .remove(Settings.PREF_ARABIC_PRESET_LAYOUT)
+            .putString(Settings.PREF_ADDITIONAL_SUBTYPES, "")
+            .putString(Settings.PREF_ENABLED_SUBTYPES, "")
+            .putString(Settings.PREF_SELECTED_SUBTYPE, "")
+            .apply()
         SubtypeSettings.reloadEnabledSubtypes(latinIME)
 
         val canonicalAr = SubtypeSettings.getResourceSubtypesForLocale(arLocale).single().toSettingsSubtype()
-        // Simulate ghost Custom subtype spawned previously (with NoShiftKey stripped)
         val ghostHijai = canonicalAr
             .withLayout(LayoutType.MAIN, LayoutUtils.LAYOUT_ARABIC_HIJAI)
             .without(com.macboard.keyboard.latin.common.Constants.Subtype.ExtraValue.NO_SHIFT_KEY)
@@ -182,16 +300,32 @@ class SubtypeTest {
 
         SubtypeSettings.reloadEnabledSubtypes(latinIME)
 
-        val allArabic = SubtypeSettings.getAllAvailableSubtypes().filter { it.locale().language == LayoutUtils.LANGUAGE_ARABIC }
-        assertEquals(1, allArabic.size)
-        assertEquals(LayoutUtils.LAYOUT_ARABIC_HIJAI, allArabic.single().mainLayoutName())
-        assertTrue(!SubtypeSettings.isAdditionalSubtype(allArabic.single()))
-        assertTrue(allArabic.single().containsExtraValueKey(com.macboard.keyboard.latin.common.Constants.Subtype.ExtraValue.NO_SHIFT_KEY))
-        assertEquals(emptyList(), SubtypeSettings.getAdditionalSubtypes().filter { it.locale().language == LayoutUtils.LANGUAGE_ARABIC })
-
-        val enabled = SubtypeSettings.getEnabledSubtypes(false)
-        assertEquals(1, enabled.size)
-        assertEquals(LayoutUtils.LAYOUT_ARABIC_HIJAI, enabled.single().mainLayoutName())
+        val allArabic1 = SubtypeSettings.getAllAvailableSubtypes().filter { it.locale().language == LayoutUtils.LANGUAGE_ARABIC }
+        assertEquals(1, allArabic1.size)
+        assertEquals(LayoutUtils.LAYOUT_ARABIC_HIJAI, allArabic1.single().mainLayoutName())
+        assertTrue(!SubtypeSettings.showsAsCustomSubtype(allArabic1.single()))
+        assertTrue(allArabic1.single().containsExtraValueKey(com.macboard.keyboard.latin.common.Constants.Subtype.ExtraValue.NO_SHIFT_KEY))
+        assertEquals(1, SubtypeSettings.getEnabledSubtypes(false).size)
         assertEquals(LayoutUtils.LAYOUT_ARABIC_HIJAI, SubtypeSettings.getSelectedSubtype(prefs).mainLayoutName())
+
+        // Legacy PREF_ARABIC_PRESET_LAYOUT + stale enabled MAIN:arabic_pc migration
+        val stalePc = canonicalAr.withLayout(LayoutType.MAIN, LayoutUtils.LAYOUT_ARABIC_PC)
+        prefs.edit()
+            .putString(Settings.PREF_ARABIC_PRESET_LAYOUT, LayoutUtils.LAYOUT_ARABIC_PC)
+            .putString(Settings.PREF_ADDITIONAL_SUBTYPES, "")
+            .putString(Settings.PREF_ENABLED_SUBTYPES, SubtypeSettings.createPrefSubtypes(listOf(stalePc)))
+            .putString(Settings.PREF_SELECTED_SUBTYPE, canonicalAr.toPref())
+            .apply()
+
+        SubtypeSettings.reloadEnabledSubtypes(latinIME)
+
+        assertTrue(!prefs.contains(Settings.PREF_ARABIC_PRESET_LAYOUT))
+        val allArabic2 = SubtypeSettings.getAllAvailableSubtypes().filter { it.locale().language == LayoutUtils.LANGUAGE_ARABIC }
+        assertEquals(1, allArabic2.size)
+        assertEquals(LayoutUtils.LAYOUT_ARABIC_PC, allArabic2.single().mainLayoutName())
+        assertTrue(allArabic2.single().containsExtraValueKey(com.macboard.keyboard.latin.common.Constants.Subtype.ExtraValue.NO_SHIFT_KEY))
+        assertTrue(!SubtypeSettings.showsAsCustomSubtype(allArabic2.single()))
+        assertEquals(LayoutUtils.LAYOUT_ARABIC_PC, SubtypeSettings.getEnabledSubtypes(false).single().mainLayoutName())
+        assertEquals(LayoutUtils.LAYOUT_ARABIC_PC, SubtypeSettings.getSelectedSubtype(prefs).mainLayoutName())
     }
 }
