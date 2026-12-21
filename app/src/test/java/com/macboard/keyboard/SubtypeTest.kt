@@ -12,6 +12,7 @@ import com.macboard.keyboard.latin.settings.SettingsSubtype.Companion.toSettings
 import com.macboard.keyboard.latin.utils.LayoutType
 import com.macboard.keyboard.latin.utils.LayoutUtils
 import com.macboard.keyboard.latin.utils.POPUP_KEYS_LAYOUT
+import com.macboard.keyboard.latin.utils.SubtypeLocaleUtils
 import com.macboard.keyboard.latin.utils.SubtypeSettings
 import com.macboard.keyboard.latin.utils.SubtypeUtilsAdditional
 import com.macboard.keyboard.latin.utils.mainLayoutName
@@ -98,5 +99,41 @@ class SubtypeTest {
         val defaultSubtype = basicSubtype.withMainLayoutAndLocaleDefaults(LayoutUtils.LAYOUT_MYANMAR_G)
         assertEquals(LayoutUtils.LAYOUT_MYANMAR_G, defaultSubtype.mainLayoutName())
         assertEquals(null, defaultSubtype.layoutName(LayoutType.SYMBOLS))
+    }
+
+    @Test fun arabicConsolidatedToSingleLanguageWithAllThreeLayouts() {
+        val arLocale = LayoutUtils.LANGUAGE_ARABIC.constructLocale()
+        val resourceSubtypes = SubtypeSettings.getResourceSubtypesForLocale(arLocale)
+        assertEquals(1, resourceSubtypes.size)
+        assertEquals(LayoutUtils.LAYOUT_ARABIC, resourceSubtypes.single().mainLayoutName())
+
+        val layouts = LayoutUtils.getAvailableLayouts(LayoutType.MAIN, latinIME, arLocale).toList()
+        assertEquals(
+            listOf(LayoutUtils.LAYOUT_ARABIC, LayoutUtils.LAYOUT_ARABIC_PC, LayoutUtils.LAYOUT_ARABIC_HIJAI),
+            layouts
+        )
+        assertTrue(SubtypeLocaleUtils.getLayoutDisplayNameInSystemLocale(LayoutUtils.LAYOUT_ARABIC_PC, arLocale).contains("PC"))
+        assertTrue(SubtypeLocaleUtils.getLayoutDisplayNameInSystemLocale(LayoutUtils.LAYOUT_ARABIC_HIJAI, arLocale).contains("Hija'i"))
+    }
+
+    @Test fun legacyArabicPcAndHijaiEnabledSubtypesAreMigratedAndDeduplicated() {
+        val prefs = latinIME.prefs()
+        val arLocale = LayoutUtils.LANGUAGE_ARABIC.constructLocale()
+        val canonicalAr = SubtypeSettings.getResourceSubtypesForLocale(arLocale).single().toSettingsSubtype()
+        val legacyPc = canonicalAr.withLayout(LayoutType.MAIN, LayoutUtils.LAYOUT_ARABIC_PC)
+        val legacyHijai = canonicalAr.withLayout(LayoutType.MAIN, LayoutUtils.LAYOUT_ARABIC_HIJAI)
+
+        prefs.edit()
+            .putString(Settings.PREF_ADDITIONAL_SUBTYPES, "")
+            .putString(Settings.PREF_ENABLED_SUBTYPES, SubtypeSettings.createPrefSubtypes(listOf(canonicalAr, legacyPc, legacyHijai)))
+            .putString(Settings.PREF_SELECTED_SUBTYPE, legacyPc.toPref())
+            .apply()
+
+        SubtypeSettings.reloadEnabledSubtypes(latinIME)
+
+        val enabled = SubtypeSettings.getEnabledSubtypes(false)
+        assertEquals(1, enabled.size)
+        assertEquals(LayoutUtils.LAYOUT_ARABIC, enabled.single().mainLayoutName())
+        assertEquals(canonicalAr, SubtypeSettings.getSelectedSubtype(prefs).toSettingsSubtype())
     }
 }

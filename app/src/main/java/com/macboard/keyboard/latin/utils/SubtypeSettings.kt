@@ -252,6 +252,7 @@ object SubtypeSettings {
     private fun loadEnabledSubtypes(context: Context) {
         enabledSubtypes.clear()
         val prefs = context.prefs()
+        migrateConsolidatedArabicSubtypes(prefs)
         val settingsSubtypes = createSettingsSubtypes(prefs.getString(Settings.PREF_ENABLED_SUBTYPES, Defaults.PREF_ENABLED_SUBTYPES)!!)
         for (settingsSubtype in settingsSubtypes) {
             if (settingsSubtype.isAdditionalSubtype(prefs)) {
@@ -283,6 +284,56 @@ object SubtypeSettings {
             enabledSubtypes.add(subtype)
         }
     }
+
+    /**
+     * Migrates legacy built-in Arabic (PC) and Arabic (Hija'i) enabled/selected subtypes
+     * (removed from method.xml when Arabic was consolidated into a single language entry)
+     * to the canonical Arabic resource subtype, deduplicating if Arabic is already enabled.
+     * User-configured additional subtypes using arabic_pc / arabic_hijai are untouched.
+     */
+    private fun migrateConsolidatedArabicSubtypes(prefs: SharedPreferences) {
+        val enabledRaw = prefs.getString(Settings.PREF_ENABLED_SUBTYPES, Defaults.PREF_ENABLED_SUBTYPES) ?: return
+        val enabledList = createSettingsSubtypes(enabledRaw)
+        if (enabledList.isEmpty()) return
+
+        var changed = false
+        val migrated = LinkedHashSet<SettingsSubtype>(enabledList.size)
+        for (st in enabledList) {
+            if (!st.isAdditionalSubtype(prefs) && isLegacyConsolidatedArabicSubtype(st)) {
+                changed = true
+                resourceSubtypesByLocale[st.locale]?.firstOrNull()?.toSettingsSubtype()?.let { canonical ->
+                    migrated.add(canonical)
+                }
+            } else {
+                migrated.add(st)
+            }
+        }
+
+        val selectedRaw = prefs.getString(Settings.PREF_SELECTED_SUBTYPE, Defaults.PREF_SELECTED_SUBTYPE) ?: ""
+        var newSelected: String? = null
+        if (selectedRaw.isNotEmpty()) {
+            val selected = selectedRaw.toSettingsSubtype()
+            if (!selected.isAdditionalSubtype(prefs) && isLegacyConsolidatedArabicSubtype(selected)) {
+                resourceSubtypesByLocale[selected.locale]?.firstOrNull()?.toSettingsSubtype()?.let { canonical ->
+                    newSelected = canonical.toPref()
+                    changed = true
+                }
+            }
+        }
+
+        if (changed) {
+            prefs.edit {
+                putString(Settings.PREF_ENABLED_SUBTYPES, createPrefSubtypes(migrated))
+                if (newSelected != null) {
+                    putString(Settings.PREF_SELECTED_SUBTYPE, newSelected)
+                }
+            }
+        }
+    }
+
+    private fun isLegacyConsolidatedArabicSubtype(subtype: SettingsSubtype): Boolean =
+        subtype.locale.language == LayoutUtils.LANGUAGE_ARABIC &&
+            (subtype.mainLayoutName() == LayoutUtils.LAYOUT_ARABIC_PC || subtype.mainLayoutName() == LayoutUtils.LAYOUT_ARABIC_HIJAI)
 
     /** @return whether pref was changed */
     private fun removeEnabledSubtype(prefs: SharedPreferences, subtype: SettingsSubtype): Boolean {

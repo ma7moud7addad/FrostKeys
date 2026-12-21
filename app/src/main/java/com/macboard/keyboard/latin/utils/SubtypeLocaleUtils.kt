@@ -57,6 +57,8 @@ object SubtypeLocaleUtils {
             val layoutName = predefinedLayouts[i]
             keyboardLayoutToDisplayName[layoutName] = layoutDisplayNames[i]
         }
+        keyboardLayoutToDisplayName[LayoutUtils.LAYOUT_ARABIC_PC] = "PC"
+        keyboardLayoutToDisplayName[LayoutUtils.LAYOUT_ARABIC_HIJAI] = "Hija'i"
         keyboardLayoutToDisplayName[LayoutUtils.LAYOUT_MYANMAR_G] = resources.getString(R.string.layout_myanmar_g)
         keyboardLayoutToDisplayName[LayoutUtils.LAYOUT_MYANMAR_BASIC] = resources.getString(R.string.layout_myanmar_basic)
 
@@ -171,6 +173,14 @@ object SubtypeLocaleUtils {
         else keyboardLayoutToDisplayName[layoutName]
 
     fun getLayoutDisplayNameInSystemLocale(mainLayoutName: String, locale: Locale): String {
+        if (locale.language == LayoutUtils.LANGUAGE_ARABIC) {
+            val systemLocale = resources.configuration.locale()
+            val localeDisplayName = getSubtypeLocaleDisplayNameInternal(locale, systemLocale)
+            when (mainLayoutName) {
+                LayoutUtils.LAYOUT_ARABIC_PC -> return resources.getString(R.string.subtype_arabic_pc, localeDisplayName)
+                LayoutUtils.LAYOUT_ARABIC_HIJAI -> return resources.getString(R.string.subtype_arabic_hijai, localeDisplayName)
+            }
+        }
         if (locale.language == LayoutUtils.LANGUAGE_BURMESE) {
             when (mainLayoutName) {
                 LayoutUtils.LAYOUT_MYANMAR_G -> return resources.getString(R.string.layout_myanmar_g)

@@ -12,6 +12,10 @@ import java.util.Locale
 
 // for layouts provided by the app
 object LayoutUtils {
+    const val LANGUAGE_ARABIC = "ar"
+    const val LAYOUT_ARABIC = "arabic"
+    const val LAYOUT_ARABIC_PC = "arabic_pc"
+    const val LAYOUT_ARABIC_HIJAI = "arabic_hijai"
     const val LANGUAGE_BURMESE = "my"
     const val LAYOUT_MYANMAR_G = "myanmar_g"
     const val LAYOUT_MYANMAR_BASIC = "myanmar_basic"
@@ -23,8 +27,17 @@ object LayoutUtils {
         if (locale == null)
             return SubtypeSettings.getAllAvailableSubtypes()
                 .mapTo(HashSet()) { it.mainLayoutNameOrQwerty().substringBefore("+") }
-                .apply { addAll(context.resources.getStringArray(R.array.predefined_layouts)) }
+                .apply {
+                    addAll(context.resources.getStringArray(R.array.predefined_layouts))
+                    add(LAYOUT_ARABIC_PC)
+                    add(LAYOUT_ARABIC_HIJAI)
+                    add(LAYOUT_MYANMAR_BASIC)
+                }
         val layouts = SubtypeSettings.getResourceSubtypesForLocale(locale).mapNotNullTo(linkedSetOf()) { it.mainLayoutName() }
+        if (locale.language == LANGUAGE_ARABIC) {
+            layouts.add(LAYOUT_ARABIC_PC)
+            layouts.add(LAYOUT_ARABIC_HIJAI)
+        }
         if (locale.language == LANGUAGE_BURMESE)
             layouts.add(LAYOUT_MYANMAR_BASIC)
         if (locale.script() == ScriptUtils.SCRIPT_LATIN)
