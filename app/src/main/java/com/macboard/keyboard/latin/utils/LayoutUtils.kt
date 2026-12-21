@@ -16,6 +16,8 @@ object LayoutUtils {
     const val LAYOUT_ARABIC = "arabic"
     const val LAYOUT_ARABIC_PC = "arabic_pc"
     const val LAYOUT_ARABIC_HIJAI = "arabic_hijai"
+    val ARABIC_PRESET_LAYOUTS = listOf(LAYOUT_ARABIC, LAYOUT_ARABIC_PC, LAYOUT_ARABIC_HIJAI)
+    fun isArabicPresetLayout(layoutName: String?): Boolean = layoutName in ARABIC_PRESET_LAYOUTS
     const val LANGUAGE_BURMESE = "my"
     const val LAYOUT_MYANMAR_G = "myanmar_g"
     const val LAYOUT_MYANMAR_BASIC = "myanmar_basic"
@@ -29,15 +31,16 @@ object LayoutUtils {
                 .mapTo(HashSet()) { it.mainLayoutNameOrQwerty().substringBefore("+") }
                 .apply {
                     addAll(context.resources.getStringArray(R.array.predefined_layouts))
-                    add(LAYOUT_ARABIC_PC)
-                    add(LAYOUT_ARABIC_HIJAI)
+                    addAll(ARABIC_PRESET_LAYOUTS)
                     add(LAYOUT_MYANMAR_BASIC)
                 }
-        val layouts = SubtypeSettings.getResourceSubtypesForLocale(locale).mapNotNullTo(linkedSetOf()) { it.mainLayoutName() }
         if (locale.language == LANGUAGE_ARABIC) {
-            layouts.add(LAYOUT_ARABIC_PC)
-            layouts.add(LAYOUT_ARABIC_HIJAI)
+            return linkedSetOf<String>().apply {
+                addAll(ARABIC_PRESET_LAYOUTS)
+                SubtypeSettings.getResourceSubtypesForLocale(locale).mapNotNullTo(this) { it.mainLayoutName() }
+            }
         }
+        val layouts = SubtypeSettings.getResourceSubtypesForLocale(locale).mapNotNullTo(linkedSetOf()) { it.mainLayoutName() }
         if (locale.language == LANGUAGE_BURMESE)
             layouts.add(LAYOUT_MYANMAR_BASIC)
         if (locale.script() == ScriptUtils.SCRIPT_LATIN)

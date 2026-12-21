@@ -177,6 +177,7 @@ object SubtypeLocaleUtils {
             val systemLocale = resources.configuration.locale()
             val localeDisplayName = getSubtypeLocaleDisplayNameInternal(locale, systemLocale)
             when (mainLayoutName) {
+                LayoutUtils.LAYOUT_ARABIC -> return localeDisplayName
                 LayoutUtils.LAYOUT_ARABIC_PC -> return resources.getString(R.string.subtype_arabic_pc, localeDisplayName)
                 LayoutUtils.LAYOUT_ARABIC_HIJAI -> return resources.getString(R.string.subtype_arabic_hijai, localeDisplayName)
             }

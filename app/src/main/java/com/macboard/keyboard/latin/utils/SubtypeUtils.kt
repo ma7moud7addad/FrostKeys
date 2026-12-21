@@ -37,6 +37,10 @@ fun InputMethodSubtype.mainLayoutNameOrQwerty(): String = mainLayoutName() ?: Su
 
 fun SettingsSubtype.withMainLayoutAndLocaleDefaults(layoutName: String): SettingsSubtype {
     val subtype = withLayout(LayoutType.MAIN, layoutName)
+    if (locale.language == LayoutUtils.LANGUAGE_ARABIC && LayoutUtils.isArabicPresetLayout(layoutName)) {
+        return if (subtype.hasExtraValueOf(ExtraValue.NO_SHIFT_KEY)) subtype
+        else subtype.with(ExtraValue.NO_SHIFT_KEY)
+    }
     if (locale.language != LayoutUtils.LANGUAGE_BURMESE) return subtype
     return when (layoutName) {
         LayoutUtils.LAYOUT_MYANMAR_BASIC ->

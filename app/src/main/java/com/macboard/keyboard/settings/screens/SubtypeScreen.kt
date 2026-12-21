@@ -125,10 +125,11 @@ fun SubtypeScreen(
             val content = LayoutUtilsCustom.getLayoutFile(mainLayout, LayoutType.MAIN, ctx).readText()
             !content.contains("\"shift_state_selector\"")
         } else {
-            // determine from subtype with same layout
+            // determine from subtype with same layout, or preserve NoShiftKey for built-in non-shifted presets
             SubtypeSettings.getResourceSubtypesForLocale(currentSubtype.locale)
                 .firstOrNull { it.mainLayoutName() == mainLayout }
-                ?.containsExtraValueKey(ExtraValue.NO_SHIFT_KEY) ?: false
+                ?.containsExtraValueKey(ExtraValue.NO_SHIFT_KEY)
+                ?: SubtypeSettings.shouldPreserveNoShiftKey(currentSubtype.locale, mainLayout)
         }
         if (!noShiftKey && currentSubtype.hasExtraValueOf(ExtraValue.NO_SHIFT_KEY))
             setCurrentSubtype(currentSubtype.without(ExtraValue.NO_SHIFT_KEY))

@@ -6,6 +6,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.SharedPreferences
 import android.content.res.Resources
+import android.os.Build
 import android.view.inputmethod.InputMethodSubtype
 import android.widget.Toast
 import androidx.core.app.LocaleManagerCompat
@@ -14,12 +15,15 @@ import com.macboard.keyboard.compat.locale
 import com.macboard.keyboard.keyboard.KeyboardSwitcher
 import com.macboard.keyboard.latin.RichInputMethodManager
 import com.macboard.keyboard.latin.common.Constants.Separators
+import com.macboard.keyboard.latin.common.Constants.Subtype.ExtraValue
 import com.macboard.keyboard.latin.common.LocaleUtils
+import com.macboard.keyboard.latin.common.LocaleUtils.constructLocale
 import com.macboard.keyboard.latin.define.DebugFlags
 import com.macboard.keyboard.latin.settings.Defaults
 import com.macboard.keyboard.latin.settings.Settings
 import com.macboard.keyboard.latin.settings.SettingsSubtype
 import com.macboard.keyboard.latin.settings.SettingsSubtype.Companion.toSettingsSubtype
+import com.macboard.keyboard.latin.utils.LayoutType.Companion.toExtraValue
 import com.macboard.keyboard.latin.utils.ScriptUtils.script
 import java.util.Locale
 
@@ -186,8 +190,11 @@ object SubtypeSettings {
     }
 
     fun reloadEnabledSubtypes(context: Context) {
+        val prefs = context.prefs()
+        applyArabicPresetLayout(prefs)
+        migrateConsolidatedArabicSubtypes(prefs)
         enabledSubtypes.clear()
-        loadAdditionalSubtypes(context.prefs())
+        loadAdditionalSubtypes(prefs)
         loadEnabledSubtypes(context)
         if (RichInputMethodManager.isInitialized())
             RichInputMethodManager.getInstance().refreshSubtypeCaches()
@@ -210,10 +217,74 @@ object SubtypeSettings {
         // LocaleManagerCompat.getSystemLocales(context) sometimes doesn't return all system locales
         reloadSystemLocales(context)
 
+        val prefs = context.prefs()
         loadResourceSubtypes(context.resources)
-        loadAdditionalSubtypes(context.prefs())
+        applyArabicPresetLayout(prefs)
+        migrateConsolidatedArabicSubtypes(prefs)
+        loadAdditionalSubtypes(prefs)
         loadEnabledSubtypes(context)
         updateSystemSubtypes(context)
+    }
+
+    fun shouldPreserveNoShiftKey(locale: Locale, mainLayoutName: String?): Boolean {
+        if (locale.language == LayoutUtils.LANGUAGE_ARABIC && LayoutUtils.isArabicPresetLayout(mainLayoutName)) {
+            return true
+        }
+        val subtypes = resourceSubtypesByLocale[locale] ?: return false
+        subtypes.firstOrNull { it.mainLayoutName() == mainLayoutName }?.let {
+            return it.containsExtraValueKey(ExtraValue.NO_SHIFT_KEY)
+        }
+        return false
+    }
+
+    fun isPureArabicPresetSubtype(subtype: SettingsSubtype): Boolean {
+        if (subtype.locale.language != LayoutUtils.LANGUAGE_ARABIC) return false
+        val layout = subtype.mainLayoutName()
+        if (!LayoutUtils.isArabicPresetLayout(layout)) return false
+        val canonical = resourceSubtypesByLocale[subtype.locale]?.firstOrNull()?.toSettingsSubtype() ?: return false
+        val canonicalLayout = canonical.mainLayoutName() ?: LayoutUtils.LAYOUT_ARABIC
+        val normalized = subtype.withLayout(LayoutType.MAIN, canonicalLayout).let {
+            if (it.hasExtraValueOf(ExtraValue.NO_SHIFT_KEY)) it else it.with(ExtraValue.NO_SHIFT_KEY)
+        }
+        return normalized == canonical
+    }
+
+    fun setArabicPresetLayout(prefs: SharedPreferences, layoutName: String) {
+        val validLayout = layoutName.takeIf { LayoutUtils.isArabicPresetLayout(it) } ?: LayoutUtils.LAYOUT_ARABIC
+        prefs.edit { putString(Settings.PREF_ARABIC_PRESET_LAYOUT, validLayout) }
+        applyArabicPresetLayout(prefs)
+    }
+
+    private fun applyArabicPresetLayout(prefs: SharedPreferences) {
+        val arLocale = LayoutUtils.LANGUAGE_ARABIC.constructLocale()
+        val list = resourceSubtypesByLocale[arLocale] ?: return
+        val base = list.firstOrNull() ?: return
+        val preset = prefs.getString(Settings.PREF_ARABIC_PRESET_LAYOUT, Defaults.PREF_ARABIC_PRESET_LAYOUT)
+            ?.takeIf { LayoutUtils.isArabicPresetLayout(it) }
+            ?: LayoutUtils.LAYOUT_ARABIC
+        if (base.mainLayoutName() == preset && base.containsExtraValueKey(ExtraValue.NO_SHIFT_KEY)) return
+
+        val baseLayoutMap = LayoutType.getLayoutMap(base.getExtraValueOf(ExtraValue.KEYBOARD_LAYOUT_SET) ?: "")
+        baseLayoutMap[LayoutType.MAIN] = preset
+        val extraParts = base.extraValue.split(",")
+            .filterNot { it.isBlank() || it.startsWith("${ExtraValue.KEYBOARD_LAYOUT_SET}=") || it == ExtraValue.NO_SHIFT_KEY }
+            .toMutableList()
+        extraParts.add(0, "${ExtraValue.KEYBOARD_LAYOUT_SET}=${baseLayoutMap.toExtraValue()}")
+        extraParts.add(ExtraValue.NO_SHIFT_KEY)
+
+        val builder = InputMethodSubtype.InputMethodSubtypeBuilder()
+            .setSubtypeIconResId(base.iconResId)
+            .setSubtypeNameResId(base.nameResId)
+            .setSubtypeId(base.hashCode())
+            .setSubtypeLocale(base.locale)
+            .setSubtypeMode(base.mode)
+            .setSubtypeExtraValue(extraParts.joinToString(","))
+            .setIsAsciiCapable(base.isAsciiCapable)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            builder.setLanguageTag(base.languageTag)
+        }
+        list[0] = builder.build()
+        SubtypeLocaleUtils.clearSubtypeDisplayNameCache()
     }
 
     @Suppress("SameReturnValue")
@@ -252,7 +323,6 @@ object SubtypeSettings {
     private fun loadEnabledSubtypes(context: Context) {
         enabledSubtypes.clear()
         val prefs = context.prefs()
-        migrateConsolidatedArabicSubtypes(prefs)
         val settingsSubtypes = createSettingsSubtypes(prefs.getString(Settings.PREF_ENABLED_SUBTYPES, Defaults.PREF_ENABLED_SUBTYPES)!!)
         for (settingsSubtype in settingsSubtypes) {
             if (settingsSubtype.isAdditionalSubtype(prefs)) {
@@ -286,36 +356,67 @@ object SubtypeSettings {
     }
 
     /**
-     * Migrates legacy built-in Arabic (PC) and Arabic (Hija'i) enabled/selected subtypes
-     * (removed from method.xml when Arabic was consolidated into a single language entry)
-     * to the canonical Arabic resource subtype, deduplicating if Arabic is already enabled.
-     * User-configured additional subtypes using arabic_pc / arabic_hijai are untouched.
+     * Migrates legacy built-in or orphaned custom Arabic (PC) / Arabic (Hija'i) subtypes into the
+     * single canonical Arabic resource subtype (preserving the chosen preset layout and NoShiftKey),
+     * deduplicating PREF_ENABLED_SUBTYPES and removing ghost entries from PREF_ADDITIONAL_SUBTYPES.
      */
     private fun migrateConsolidatedArabicSubtypes(prefs: SharedPreferences) {
-        val enabledRaw = prefs.getString(Settings.PREF_ENABLED_SUBTYPES, Defaults.PREF_ENABLED_SUBTYPES) ?: return
+        val arLocale = LayoutUtils.LANGUAGE_ARABIC.constructLocale()
+        if (resourceSubtypesByLocale[arLocale].isNullOrEmpty()) return
+
+        val additionalRaw = prefs.getString(Settings.PREF_ADDITIONAL_SUBTYPES, Defaults.PREF_ADDITIONAL_SUBTYPES) ?: ""
+        val additionalList = createSettingsSubtypes(additionalRaw)
+        val enabledRaw = prefs.getString(Settings.PREF_ENABLED_SUBTYPES, Defaults.PREF_ENABLED_SUBTYPES) ?: ""
         val enabledList = createSettingsSubtypes(enabledRaw)
-        if (enabledList.isEmpty()) return
+        val selectedRaw = prefs.getString(Settings.PREF_SELECTED_SUBTYPE, Defaults.PREF_SELECTED_SUBTYPE) ?: ""
 
         var changed = false
-        val migrated = LinkedHashSet<SettingsSubtype>(enabledList.size)
-        for (st in enabledList) {
-            if (!st.isAdditionalSubtype(prefs) && isLegacyConsolidatedArabicSubtype(st)) {
+        var migratedPreset: String? = null
+        val cleanedAdditional = mutableListOf<SettingsSubtype>()
+        for (st in additionalList) {
+            if (isPureArabicPresetSubtype(st)) {
                 changed = true
-                resourceSubtypesByLocale[st.locale]?.firstOrNull()?.toSettingsSubtype()?.let { canonical ->
-                    migrated.add(canonical)
+                val candidate = st.mainLayoutName()
+                if (candidate != null && (migratedPreset == null || st in enabledList || st.toPref() == selectedRaw)) {
+                    migratedPreset = candidate
                 }
             } else {
-                migrated.add(st)
+                cleanedAdditional.add(st)
             }
         }
 
-        val selectedRaw = prefs.getString(Settings.PREF_SELECTED_SUBTYPE, Defaults.PREF_SELECTED_SUBTYPE) ?: ""
+        if (migratedPreset != null) {
+            setArabicPresetLayout(prefs, migratedPreset)
+        }
+
+        val canonicalAr = resourceSubtypesByLocale[arLocale]?.firstOrNull()?.toSettingsSubtype() ?: return
+
+        val migratedEnabled = LinkedHashSet<SettingsSubtype>(enabledList.size)
+        for (st in enabledList) {
+            if (isPureArabicPresetSubtype(st)) {
+                if (st != canonicalAr) changed = true
+                migratedEnabled.add(canonicalAr)
+            } else {
+                migratedEnabled.add(st)
+            }
+        }
+        if (migratedEnabled.size != enabledList.size) changed = true
+
         var newSelected: String? = null
         if (selectedRaw.isNotEmpty()) {
             val selected = selectedRaw.toSettingsSubtype()
-            if (!selected.isAdditionalSubtype(prefs) && isLegacyConsolidatedArabicSubtype(selected)) {
-                resourceSubtypesByLocale[selected.locale]?.firstOrNull()?.toSettingsSubtype()?.let { canonical ->
-                    newSelected = canonical.toPref()
+            if (isPureArabicPresetSubtype(selected) && selected != canonicalAr) {
+                newSelected = canonicalAr.toPref()
+                changed = true
+            }
+        }
+
+        val savedAppUpdates = mutableMapOf<String, String>()
+        prefs.all.forEach { (key, value) ->
+            if (key.startsWith(Settings.PREF_SAVED_APP_SUBTYPE_PREFIX) && value is String && value.isNotEmpty()) {
+                val saved = value.toSettingsSubtype()
+                if (isPureArabicPresetSubtype(saved) && saved != canonicalAr) {
+                    savedAppUpdates[key] = canonicalAr.toPref()
                     changed = true
                 }
             }
@@ -323,17 +424,15 @@ object SubtypeSettings {
 
         if (changed) {
             prefs.edit {
-                putString(Settings.PREF_ENABLED_SUBTYPES, createPrefSubtypes(migrated))
+                putString(Settings.PREF_ADDITIONAL_SUBTYPES, createPrefSubtypes(cleanedAdditional))
+                putString(Settings.PREF_ENABLED_SUBTYPES, createPrefSubtypes(migratedEnabled))
                 if (newSelected != null) {
                     putString(Settings.PREF_SELECTED_SUBTYPE, newSelected)
                 }
+                savedAppUpdates.forEach { (k, v) -> putString(k, v) }
             }
         }
     }
-
-    private fun isLegacyConsolidatedArabicSubtype(subtype: SettingsSubtype): Boolean =
-        subtype.locale.language == LayoutUtils.LANGUAGE_ARABIC &&
-            (subtype.mainLayoutName() == LayoutUtils.LAYOUT_ARABIC_PC || subtype.mainLayoutName() == LayoutUtils.LAYOUT_ARABIC_HIJAI)
 
     /** @return whether pref was changed */
     private fun removeEnabledSubtype(prefs: SharedPreferences, subtype: SettingsSubtype): Boolean {
