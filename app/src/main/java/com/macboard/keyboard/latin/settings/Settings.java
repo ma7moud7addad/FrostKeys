@@ -143,6 +143,8 @@ public final class Settings implements SharedPreferences.OnSharedPreferenceChang
     public static final String PREF_SPACE_VERTICAL_SWIPE = "vertical_space_swipe";
     public static final String PREF_DELETE_SWIPE = "delete_swipe_type";
     public static final String PREF_DELETE_SWIPE_UP_CLEAR = "delete_swipe_up_clear";
+    public static final String PREF_ENTER_SWIPE_UNDO = "enter_swipe_undo";
+    public static final String PREF_ENTER_SWIPE_UP_REDO = "enter_swipe_up_redo";
     public static final String PREF_AUTOSPACE_AFTER_PUNCTUATION = "autospace_after_punctuation";
     public static final String PREF_AUTOSPACE_AFTER_SUGGESTION = "autospace_after_suggestion";
     public static final String PREF_AUTOSPACE_AFTER_GESTURE_TYPING = "autospace_after_gesture_typing";

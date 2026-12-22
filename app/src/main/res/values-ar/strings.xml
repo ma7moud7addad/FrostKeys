@@ -116,6 +116,10 @@
     <string name="delete_swipe_summary">أجرِ سحبًا سريعًا على مفتاح الحذف لتُحدِّد وتُزيل أجزاءً كبيرة من النص دفعةً واحدة</string>
     <string name="delete_swipe_up_clear">مسح الكل</string>
     <string name="delete_swipe_up_clear_summary">اسحب للأعلى على زر الحذف لمسح كل النص</string>
+    <string name="enter_swipe_undo">تراجع بالسحب على زر الإدخال</string>
+    <string name="enter_swipe_undo_summary">اسحب للجنب على زر الإدخال للتراجع (Undo)</string>
+    <string name="enter_swipe_up_redo">إعادة بالسحب للأعلى على زر الإدخال</string>
+    <string name="enter_swipe_up_redo_summary">اسحب للأعلى على زر الإدخال للإعادة (Redo)</string>
     <string name="show_hints">أظهِر تلميحات المفاتيح</string>
     <string name="select_input_method">"اختيار أسلوب الإدخال"</string>
     <string name="show_hints_summary">أظهِر تلميحات المفاتيح عند الضغط لفترة طويلة</string>

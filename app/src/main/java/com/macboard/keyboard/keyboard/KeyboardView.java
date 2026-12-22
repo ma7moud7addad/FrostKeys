@@ -422,6 +422,71 @@ public class KeyboardView extends View {
         return defaultIcon;
     }
 
+    protected EnterKeyIconMode mEnterKeyIconMode = EnterKeyIconMode.NORMAL;
+    private Drawable mEnterUndoIcon;
+    private Drawable mEnterRedoIcon;
+
+    private boolean isEnterOrActionKey(@NonNull final Key key) {
+        final int code = key.getCode();
+        return code == Constants.CODE_ENTER || code == KeyCode.SHIFT_ENTER || key.hasActionKeyBackground();
+    }
+
+    @Nullable
+    private Key findEnterOrActionKey(@NonNull final Keyboard keyboard) {
+        final Key enterKey = keyboard.getKey(Constants.CODE_ENTER);
+        if (enterKey != null) {
+            return enterKey;
+        }
+        final Key shiftEnterKey = keyboard.getKey(KeyCode.SHIFT_ENTER);
+        if (shiftEnterKey != null) {
+            return shiftEnterKey;
+        }
+        for (final Key key : keyboard.getSortedKeys()) {
+            if (key.hasActionKeyBackground()) {
+                return key;
+            }
+        }
+        return null;
+    }
+
+    public void setEnterKeyIconMode(@NonNull final EnterKeyIconMode mode) {
+        if (mEnterKeyIconMode == mode) {
+            return;
+        }
+        mEnterKeyIconMode = mode;
+        final Keyboard keyboard = getKeyboard();
+        if (keyboard != null) {
+            final Key enterKey = findEnterOrActionKey(keyboard);
+            if (enterKey != null) {
+                invalidateKey(enterKey);
+            } else {
+                invalidateAllKeys();
+            }
+        }
+    }
+
+    @Nullable
+    private Drawable getEnterIconOverride(@NonNull final Key key, @Nullable final Drawable defaultIcon) {
+        if (!isEnterOrActionKey(key) || mEnterKeyIconMode == EnterKeyIconMode.NORMAL) {
+            return defaultIcon;
+        }
+        if (mEnterKeyIconMode == EnterKeyIconMode.UNDO) {
+            if (mEnterUndoIcon == null) {
+                final Drawable d = androidx.core.content.ContextCompat.getDrawable(getContext(), R.drawable.ic_undo_rounded);
+                mEnterUndoIcon = d != null ? d.mutate() : null;
+            }
+            return mEnterUndoIcon != null ? mEnterUndoIcon : defaultIcon;
+        }
+        if (mEnterKeyIconMode == EnterKeyIconMode.REDO) {
+            if (mEnterRedoIcon == null) {
+                final Drawable d = androidx.core.content.ContextCompat.getDrawable(getContext(), R.drawable.ic_redo_rounded);
+                mEnterRedoIcon = d != null ? d.mutate() : null;
+            }
+            return mEnterRedoIcon != null ? mEnterRedoIcon : defaultIcon;
+        }
+        return defaultIcon;
+    }
+
     /**
      * Attaches a keyboard to this view. The keyboard can be switched at any time and the
      * view will re-layout itself to accommodate the keyboard.
@@ -436,6 +501,7 @@ public class KeyboardView extends View {
         if (!isSameAlphabetFamily) {
             mDeleteKeyIconMode = DeleteKeyIconMode.NORMAL;
         }
+        mEnterKeyIconMode = EnterKeyIconMode.NORMAL;
         if (keyboard instanceof PopupKeysKeyboard) {
             mColors.setBackground(this, ColorType.POPUP_WINDOW_BACKGROUND);
         } else {
@@ -756,10 +822,13 @@ public class KeyboardView extends View {
         final Keyboard keyboard = getKeyboard();
         final Drawable defaultIcon = (keyboard == null) ? null
                 : key.getIcon(keyboard.mIconsSet, params.mAnimAlpha);
-        final Drawable icon = getDeleteIconOverride(key, defaultIcon);
+        final boolean isEnterIconOverridden = mEnterKeyIconMode != EnterKeyIconMode.NORMAL && isEnterOrActionKey(key);
+        final Drawable icon = isEnterIconOverridden
+                ? getEnterIconOverride(key, defaultIcon)
+                : getDeleteIconOverride(key, defaultIcon);
         float labelX = centerX;
         float labelBaseline = centerY;
-        final String label = key.getLabel();
+        final String label = isEnterIconOverridden ? null : key.getLabel();
         if (label != null) {
             paint.setTypeface(KeyboardTypeface.resolve(label, key.selectTypeface(params)));
             paint.setTextSize(key.selectTextSize(params) * mFontSizeMultiplier);

@@ -149,6 +149,7 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
     private boolean mInVerticalSwipe = false;
     private int mDeleteSwipeDownX = 0;
     private final DeleteSwipeUpClearController mDeleteSwipeUpClearController = new DeleteSwipeUpClearController();
+    private final EnterSwipeUndoRedoController mEnterSwipeUndoRedoController = new EnterSwipeUndoRedoController();
     private KeyboardActionListener.SpacebarLongPressAction mActiveSpacebarLongPressAction =
             KeyboardActionListener.SpacebarLongPressAction.NONE;
     private int mSpacebarLongPressLastX;
@@ -721,6 +722,8 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
             endActiveSpacebarLongPressAction();
             mDeleteSwipeUpClearController.reset();
             sDrawingProxy.setDeleteKeyIconMode(DeleteKeyIconMode.NORMAL);
+            mEnterSwipeUndoRedoController.reset();
+            sDrawingProxy.setEnterKeyIconMode(EnterKeyIconMode.NORMAL);
             Key key = onDownKey(x, y, eventTime);
             // Key selection by dragging finger is allowed when 1) key selection by dragging finger is
             // enabled by configuration, 2) this pointer starts dragging from modifier key, or 3) this
@@ -784,6 +787,7 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
             case Constants.CODE_SPACE -> sv.mSpaceSwipeHorizontal != KeyboardActionListener.SwipeAction.NONE
                     || sv.mSpaceSwipeVertical != KeyboardActionListener.SwipeAction.NONE;
             case KeyCode.DELETE -> sv.mDeleteSwipe > 0 || sv.mDeleteSwipeUpClear;
+            case Constants.CODE_ENTER, KeyCode.SHIFT_ENTER -> sv.mEnterSwipeUndo || sv.mEnterSwipeUpRedo;
             default -> false;
         };
     }
@@ -1058,6 +1062,26 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
                                     sweepActive));
                 }
             }
+        } else if ((code == Constants.CODE_ENTER || code == KeyCode.SHIFT_ENTER)
+                && mCurrentKey != null && !isShowingPopupKeysPanel()) {
+            final EnterSwipeUndoRedoController.MoveResult enterResult =
+                    mEnterSwipeUndoRedoController.onMove(
+                            x, y, mStartX, mStartY,
+                            mCurrentKey.getX(), mCurrentKey.getY(),
+                            mCurrentKey.getX() + mCurrentKey.getWidth(),
+                            mCurrentKey.getY() + mCurrentKey.getHeight(),
+                            sv.mEnterSwipeUndo, sv.mEnterSwipeUpRedo);
+            if (enterResult == EnterSwipeUndoRedoController.MoveResult.ARMED_UNDO_NOW) {
+                sTimerProxy.cancelKeyTimersOf(this);
+                mInHorizontalSwipe = true;
+                sDrawingProxy.setEnterKeyIconMode(EnterKeyIconMode.UNDO);
+            } else if (enterResult == EnterSwipeUndoRedoController.MoveResult.ARMED_REDO_NOW) {
+                sTimerProxy.cancelKeyTimersOf(this);
+                mInVerticalSwipe = true;
+                sDrawingProxy.setEnterKeyIconMode(EnterKeyIconMode.REDO);
+            } else if (enterResult == EnterSwipeUndoRedoController.MoveResult.DISARMED_NOW) {
+                sDrawingProxy.setEnterKeyIconMode(EnterKeyIconMode.NORMAL);
+            }
         }
     }
 
@@ -1157,6 +1181,28 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
             mInVerticalSwipe = false;
             if (clearUpResult == DeleteSwipeUpClearController.UpResult.COMMIT_CLEAR) {
                 sListener.onClearAllText();
+            }
+            if (currentKey != null) {
+                sListener.onReleaseKey(currentKey.getCode(), false);
+            }
+            return;
+        }
+
+        final EnterSwipeUndoRedoController.UpResult enterUpResult = mEnterSwipeUndoRedoController.onUp();
+        if (enterUpResult != EnterSwipeUndoRedoController.UpResult.NOT_ENGAGED) {
+            sDrawingProxy.setEnterKeyIconMode(EnterKeyIconMode.NORMAL);
+            if (mKeySwipeAllowed) {
+                mKeySwipeAllowed = false;
+                sInKeySwipe = false;
+            }
+            mInHorizontalSwipe = false;
+            mInVerticalSwipe = false;
+            if (enterUpResult == EnterSwipeUndoRedoController.UpResult.COMMIT_UNDO) {
+                sDrawingProxy.performEnterSwipeConfirmHaptic();
+                sListener.onCodeInput(KeyCode.UNDO, Constants.NOT_A_COORDINATE, Constants.NOT_A_COORDINATE, false);
+            } else if (enterUpResult == EnterSwipeUndoRedoController.UpResult.COMMIT_REDO) {
+                sDrawingProxy.performEnterSwipeConfirmHaptic();
+                sListener.onCodeInput(KeyCode.REDO, Constants.NOT_A_COORDINATE, Constants.NOT_A_COORDINATE, false);
             }
             if (currentKey != null) {
                 sListener.onReleaseKey(currentKey.getCode(), false);
@@ -1350,6 +1396,8 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
         endActiveSpacebarLongPressAction();
         mDeleteSwipeUpClearController.reset();
         sDrawingProxy.setDeleteKeyIconMode(DeleteKeyIconMode.NORMAL);
+        mEnterSwipeUndoRedoController.reset();
+        sDrawingProxy.setEnterKeyIconMode(EnterKeyIconMode.NORMAL);
         setReleasedKeyGraphics(mCurrentKey, true);
         resetKeySelectionByDraggingFinger();
         dismissPopupKeysPanel();

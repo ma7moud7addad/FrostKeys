@@ -73,4 +73,14 @@ public interface DrawingProxy {
      * Dynamically swap the icon drawn in-place on the Delete key (normal, broom, or delete-sweep).
      */
     default void setDeleteKeyIconMode(@NonNull com.macboard.keyboard.keyboard.DeleteKeyIconMode mode) {}
+
+    /**
+     * Dynamically swap the icon drawn in-place on the Enter / Action key (normal, undo, or redo).
+     */
+    default void setEnterKeyIconMode(@NonNull com.macboard.keyboard.keyboard.EnterKeyIconMode mode) {}
+
+    /**
+     * Fire a confirmation haptic tick when an armed Enter swipe (Undo / Redo) commits on release.
+     */
+    default void performEnterSwipeConfirmHaptic() {}
 }

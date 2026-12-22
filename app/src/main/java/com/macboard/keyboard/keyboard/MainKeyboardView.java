@@ -577,6 +577,7 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
     protected void onDetachedFromWindow() {
         onDismissPopupKeysPanel();
         setDeleteKeyIconMode(DeleteKeyIconMode.NORMAL);
+        setEnterKeyIconMode(EnterKeyIconMode.NORMAL);
         super.onDetachedFromWindow();
         final ViewGroup parent = (ViewGroup) mDrawingPreviewPlacerView.getParent();
         if (parent != null) {
@@ -754,6 +755,22 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
         }
     }
 
+    @Override
+    public void setEnterKeyIconMode(@NonNull final EnterKeyIconMode mode) {
+        final EnterKeyIconMode previous = mEnterKeyIconMode;
+        super.setEnterKeyIconMode(mode);
+        if ((mode == EnterKeyIconMode.UNDO || mode == EnterKeyIconMode.REDO) && previous != mode) {
+            com.macboard.keyboard.latin.AudioAndHapticFeedbackManager.getInstance()
+                    .performHapticFeedback(this, com.macboard.keyboard.event.HapticEvent.KEY_PRESS);
+        }
+    }
+
+    @Override
+    public void performEnterSwipeConfirmHaptic() {
+        com.macboard.keyboard.latin.AudioAndHapticFeedbackManager.getInstance()
+                .performHapticFeedback(this, com.macboard.keyboard.event.HapticEvent.KEY_PRESS);
+    }
+
     public void startDoubleTapShiftKeyTimer() {
         mTimerHandler.startDoubleTapShiftKeyTimer();
     }
@@ -805,6 +822,7 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
         mSlidingKeyInputDrawingPreview.dismissSlidingKeyInputPreview();
         PointerTracker.dismissAllPopupKeysPanels();
         setDeleteKeyIconMode(DeleteKeyIconMode.NORMAL);
+        setEnterKeyIconMode(EnterKeyIconMode.NORMAL);
         PointerTracker.cancelAllPointerTrackers();
     }
 
@@ -812,12 +830,14 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
         cancelAllOngoingEvents();
         onDismissPopupKeysPanel();
         setDeleteKeyIconMode(DeleteKeyIconMode.NORMAL);
+        setEnterKeyIconMode(EnterKeyIconMode.NORMAL);
         mPopupKeysKeyboardCache.clear();
     }
 
     public void onHideWindow() {
         onDismissPopupKeysPanel();
         setDeleteKeyIconMode(DeleteKeyIconMode.NORMAL);
+        setEnterKeyIconMode(EnterKeyIconMode.NORMAL);
         final MainKeyboardAccessibilityDelegate accessibilityDelegate = mAccessibilityDelegate;
         if (accessibilityDelegate != null
                 && AccessibilityUtils.Companion.getInstance().isAccessibilityEnabled()) {

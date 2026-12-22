@@ -120,6 +120,8 @@ object Defaults {
     val PREF_SPACE_VERTICAL_SWIPE = KeyboardActionListener.SwipeAction.NONE.name
     const val PREF_DELETE_SWIPE = 1
     const val PREF_DELETE_SWIPE_UP_CLEAR = false
+    const val PREF_ENTER_SWIPE_UNDO = false
+    const val PREF_ENTER_SWIPE_UP_REDO = false
     const val PREF_AUTOSPACE_AFTER_PUNCTUATION = false
     const val PREF_AUTOSPACE_AFTER_SUGGESTION = true
     const val PREF_AUTOSPACE_AFTER_GESTURE_TYPING = true
