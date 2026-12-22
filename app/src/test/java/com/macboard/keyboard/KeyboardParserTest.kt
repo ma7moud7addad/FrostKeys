@@ -714,6 +714,49 @@ f""", // no newline at the end
         @Suppress("UNCHECKED_CAST")
         return builder.build() to keysInRowsField.get(builder) as ArrayList<ArrayList<KeyParams>>
     }
+
+    @Test fun dpadBottomRowSpansFullWidthAndExpandsSpaceKey() {
+        val subtype = SubtypeUtilsAdditional.createEmojiCapableAdditionalSubtype(Locale.US, "qwerty", true)
+        val (dpadKeyboard, dpadRows) = buildKeyboard(EditorInfo(), subtype, KeyboardId.ELEMENT_DPAD)
+        assertEquals(4, dpadRows.size)
+
+        val bottomRow = dpadRows.last().filterNot { it.isSpacer }
+        val totalRelativeWidth = bottomRow.sumOf { it.mWidth.toDouble() }.toFloat()
+        assertTrue(
+            abs(totalRelativeWidth - 1f) < 0.01f,
+            "D-pad bottom row must span ~100% width, got $totalRelativeWidth"
+        )
+
+        val spaceKey = bottomRow.single { it.mCode == com.macboard.keyboard.latin.common.Constants.CODE_SPACE }
+        val normalKey = bottomRow.first { it.mCode != com.macboard.keyboard.latin.common.Constants.CODE_SPACE && it.mWidth <= 0.11f }
+        assertTrue(
+            spaceKey.mWidth > normalKey.mWidth * 2.5f,
+            "D-pad space key should expand to fill remaining width (space=${spaceKey.mWidth}, normal=${normalKey.mWidth})"
+        )
+
+        val rightmostKey = bottomRow.maxBy { it.xPos + it.mAbsoluteWidth }
+        assertTrue(
+            rightmostKey.xPos + rightmostKey.mAbsoluteWidth >= dpadKeyboard.mOccupiedWidth - 2f,
+            "D-pad right-most bottom key must reach right edge (${rightmostKey.xPos + rightmostKey.mAbsoluteWidth} vs ${dpadKeyboard.mOccupiedWidth})"
+        )
+
+        // Verify secondary layouts' bottom rows also span full keyboard width
+        for (elementId in listOf(
+            KeyboardId.ELEMENT_SYMBOLS,
+            KeyboardId.ELEMENT_SYMBOLS_SHIFTED,
+            KeyboardId.ELEMENT_NUMBER,
+            KeyboardId.ELEMENT_NUMPAD,
+            KeyboardId.ELEMENT_PHONE,
+            KeyboardId.ELEMENT_PHONE_SYMBOLS
+        )) {
+            val (_, rows) = buildKeyboard(EditorInfo(), subtype, elementId)
+            val rowWidth = rows.last().filterNot { it.isSpacer }.sumOf { it.mWidth.toDouble() }.toFloat()
+            assertTrue(
+                abs(rowWidth - 1f) < 0.02f,
+                "Secondary layout $elementId bottom row should span ~100% width, got $rowWidth"
+            )
+        }
+    }
 }
 
 @Implements(ProximityInfo::class)

@@ -79,7 +79,7 @@ class KeyboardParser(private val params: KeyboardParams, private val context: Co
             keysInRows.forEach { row -> row.forEach { it.mHeight *= heightRescale } }
         }
         // rescale without changing keyboard height
-        if (params.mId.isAlphaOrSymbolKeyboard) {
+        if (params.mId.takesFunctionalKeys()) {
             val bottomRowScale = Settings.getValues().mBottomRowScale
             val otherRowScale = (keysInRows.size - bottomRowScale) / (keysInRows.size - 1)
             keysInRows.forEachIndexed { i, row ->
