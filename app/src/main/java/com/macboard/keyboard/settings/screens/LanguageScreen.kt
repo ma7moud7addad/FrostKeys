@@ -55,10 +55,10 @@ fun LanguageScreen(
     onClickBack: () -> Unit,
 ) {
     val ctx = LocalContext.current
+    val sortedSubtypes by remember { mutableStateOf(getSortedSubtypes(ctx)) }
     val b = (LocalContext.current.getActivity() as? SettingsActivity)?.prefChanged?.collectAsState()
     if ((b?.value ?: 0) < 0)
         Log.v("irrelevant", "stupid way to trigger recomposition on preference change")
-    val sortedSubtypes = remember(b?.value) { getSortedSubtypes(ctx) }
     val enabledSubtypes = remember(b?.value) { SubtypeSettings.getEnabledSubtypes() }
     SearchScreen(
         onClickBack = onClickBack,
@@ -118,7 +118,11 @@ private fun SubtypeRow(subtype: InputMethodSubtype, isEnabled: Boolean) {
         var showNoDictDialog by remember { mutableStateOf(false) }
         Column(modifier = Modifier.weight(1f)) {
             Text(subtype.displayName(), style = MaterialTheme.typography.bodyLarge)
-            val description = subtypeRowSubtitle(subtype, ctx.resources)
+            val description = if (SubtypeSettings.isAdditionalSubtype(subtype)) {
+                val secondaryLocales = subtype.getExtraValueOf(ExtraValue.SECONDARY_LOCALES)?.split(Separators.KV)
+                    ?.joinToString(", ") { it.constructLocale().localizedDisplayName(ctx.resources) }
+                stringResource(R.string.custom_subtype) + (secondaryLocales?.let { "\n$it" } ?: "")
+            } else null
             if (description != null)
                 Text(
                     text = description,
@@ -139,13 +143,6 @@ private fun SubtypeRow(subtype: InputMethodSubtype, isEnabled: Boolean) {
             MissingDictionaryDialog({ showNoDictDialog = false }, subtype.locale())
     }
 }
-
-internal fun subtypeRowSubtitle(subtype: InputMethodSubtype, resources: android.content.res.Resources): String? =
-    subtype.getExtraValueOf(ExtraValue.SECONDARY_LOCALES)
-        ?.split(Separators.KV)
-        ?.filter { it.isNotBlank() }
-        ?.takeIf { it.isNotEmpty() }
-        ?.joinToString(", ") { it.constructLocale().localizedDisplayName(resources) }
 
 private fun dictsAvailable(locale: Locale, context: Context): Boolean {
     val (dicts, internalTypes) = getUserAndInternalDictionaries(context, locale)
@@ -172,7 +169,7 @@ private fun getSortedSubtypes(context: Context): List<InputMethodSubtype> {
         { it !in enabledSubtypes },
         { it.locale() !in localesWithDictionary },
         { it.locale() !in systemLocales},
-        { !(SubtypeSettings.showsAsCustomSubtype(it) && !isDefaultSubtype(it) ) },
+        { !(SubtypeSettings.isAdditionalSubtype(it) && !isDefaultSubtype(it) ) },
         {
             @Suppress("DEPRECATION")
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) it.languageTag == SubtypeLocaleUtils.NO_LANGUAGE

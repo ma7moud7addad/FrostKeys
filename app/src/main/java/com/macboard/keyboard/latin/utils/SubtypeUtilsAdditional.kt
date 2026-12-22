@@ -74,74 +74,38 @@ object SubtypeUtilsAdditional {
         prefs.edit { putString(Settings.PREF_ADDITIONAL_SUBTYPES, newAdditionalSubtypesString) }
     }
 
-    fun normalizeSubtypeForStorage(subtype: SettingsSubtype): SettingsSubtype =
-        if (SubtypeSettings.shouldPreserveNoShiftKey(subtype.locale, subtype.mainLayoutName())
-            && !subtype.hasExtraValueOf(ExtraValue.NO_SHIFT_KEY)
-        ) {
-            subtype.with(ExtraValue.NO_SHIFT_KEY)
-        } else {
-            subtype
-        }
-
-    fun selectMainLayout(current: SettingsSubtype, layout: String, context: Context): SettingsSubtype {
-        // if the locale defaults to qwerty, use it as implicit default to avoid creating unnecessary additional subtypes
-        val updated = if (layout == SubtypeLocaleUtils.QWERTY
-            && SubtypeSettings.getResourceSubtypesForLocale(current.locale).any { it.mainLayoutName() == null }
-        ) {
-            current.withoutLayout(LayoutType.MAIN)
-        } else {
-            current.withMainLayoutAndLocaleDefaults(layout)
-        }
-        val normalized = normalizeSubtypeForStorage(updated)
-        changeAdditionalSubtype(current, normalized, context)
-        return normalized
-    }
-
     // updates additional subtypes, enabled subtypes, and selected subtype
     @SuppressLint("UseKtx") // easier to understand
     fun changeAdditionalSubtype(from: SettingsSubtype, to: SettingsSubtype, context: Context) {
         val prefs = context.prefs()
-        val normalizedTo = normalizeSubtypeForStorage(to)
-        val isArabic = normalizedTo.locale.language == LayoutUtils.LANGUAGE_ARABIC
-            || from.locale.language == LayoutUtils.LANGUAGE_ARABIC
-
         // read now because there may be an intermediate state where the subtype is invalid and thus removed
-        val selectedRaw = prefs.getString(Settings.PREF_SELECTED_SUBTYPE, Defaults.PREF_SELECTED_SUBTYPE)!!
-        val isSelected = selectedRaw.isNotEmpty() && selectedRaw.toSettingsSubtype() == from
-        val enabledList = SubtypeSettings.createSettingsSubtypes(
-            prefs.getString(Settings.PREF_ENABLED_SUBTYPES, Defaults.PREF_ENABLED_SUBTYPES)!!
-        )
-        val isEnabled = enabledList.any { it == from }
-        val additionalSubtypes = SubtypeSettings.createSettingsSubtypes(
-            prefs.getString(Settings.PREF_ADDITIONAL_SUBTYPES, Defaults.PREF_ADDITIONAL_SUBTYPES)!!
-        ).toMutableList()
+        val isSelected = prefs.getString(Settings.PREF_SELECTED_SUBTYPE, Defaults.PREF_SELECTED_SUBTYPE)!!.toSettingsSubtype() == from
+        val isEnabled = prefs.getString(Settings.PREF_ENABLED_SUBTYPES, Defaults.PREF_ENABLED_SUBTYPES)!!.split(Separators.SETS)
+            .any { it.toSettingsSubtype() == from }
+        val additionalSubtypes = SubtypeSettings.createSettingsSubtypes(prefs.getString(Settings.PREF_ADDITIONAL_SUBTYPES, Defaults.PREF_ADDITIONAL_SUBTYPES)!!)
+            .toMutableList()
         additionalSubtypes.remove(from)
-        if (isArabic) {
-            additionalSubtypes.removeAll { it.locale.language == LayoutUtils.LANGUAGE_ARABIC }
-        }
-        if (!normalizedTo.isSameAsDefault()) {
+        if (!to.isSameAsDefault()) {
             // We only add the "to" subtype if it's not equal to a resource subtype.
             // This means we make additional subtype disappear as magically as it was added if all settings are default.
             // If we don't do this, enabling the base subtype will result in the additional subtype being enabled,
             // as both have the same settingsSubtype.
-            additionalSubtypes.add(normalizedTo)
+            additionalSubtypes.add(to)
         }
         val editor = prefs.edit()
         editor.putString(Settings.PREF_ADDITIONAL_SUBTYPES, SubtypeSettings.createPrefSubtypes(additionalSubtypes))
         if (isSelected) {
-            editor.putString(Settings.PREF_SELECTED_SUBTYPE, normalizedTo.toPref())
+            editor.putString(Settings.PREF_SELECTED_SUBTYPE, to.toPref())
         }
         if (isEnabled) {
-            val enabled = enabledList.toMutableList()
+            val enabled = SubtypeSettings.createSettingsSubtypes(prefs.getString(Settings.PREF_ENABLED_SUBTYPES, Defaults.PREF_ENABLED_SUBTYPES)!!)
+                .toMutableList()
             enabled.remove(from)
-            if (isArabic) {
-                enabled.removeAll { it.locale.language == LayoutUtils.LANGUAGE_ARABIC }
-            }
-            enabled.add(normalizedTo)
+            enabled.add(to)
             editor.putString(Settings.PREF_ENABLED_SUBTYPES, SubtypeSettings.createPrefSubtypes(enabled))
         }
         prefs.all.filterKeys { it.startsWith(Settings.PREF_SAVED_APP_SUBTYPE_PREFIX) }
-            .filterValues { it.toString().toSettingsSubtype() == from }.forEach { editor.putString(it.key, normalizedTo.toPref()) }
+            .filterValues { it.toString().toSettingsSubtype() == from }.forEach { editor.putString(it.key, to.toPref()) }
         editor.apply()
         SubtypeSettings.reloadEnabledSubtypes(context)
     }
@@ -201,6 +165,17 @@ object SubtypeUtilsAdditional {
         val extraValueItems = mutableListOf<String>()
         if (isAsciiCapable)
             extraValueItems.add(ExtraValue.ASCII_CAPABLE)
+/*        if (SubtypeLocaleUtils.isExceptionalLocale(locale)) {
+            // this seems to be for shorter names (e.g. English (US) instead English (United States))
+            // but is now also used for languages that are not known by Android (at least older versions)
+            // todo: actually this should never contain a custom layout name, because it may contain any
+            //  characters including , and = which may break extra values
+            // todo: disabled for now, not necessary with the more generic subtype name
+            //  might become necessary again when exposing subtypes to the system
+            extraValueItems.add(
+                ExtraValue.UNTRANSLATABLE_STRING_IN_SUBTYPE_NAME + "=" + SubtypeLocaleUtils.getMainLayoutDisplayName(mainLayoutName)
+            )
+        }*/
         if (isEmojiCapable)
             extraValueItems.add(ExtraValue.EMOJI_CAPABLE)
         extraValueItems.add(ExtraValue.IS_ADDITIONAL_SUBTYPE)

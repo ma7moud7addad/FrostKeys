@@ -113,9 +113,8 @@ fun SubtypeScreen(
     var currentSubtypeString by rememberSaveable { mutableStateOf(initialSubtype.toPref()) }
     val currentSubtype = currentSubtypeString.toSettingsSubtype()
     fun setCurrentSubtype(subtype: SettingsSubtype) {
-        val normalized = SubtypeUtilsAdditional.normalizeSubtypeForStorage(subtype)
-        SubtypeUtilsAdditional.changeAdditionalSubtype(currentSubtype, normalized, ctx)
-        currentSubtypeString = normalized.toPref()
+        SubtypeUtilsAdditional.changeAdditionalSubtype(currentSubtype, subtype, ctx)
+        currentSubtypeString = subtype.toPref()
     }
     LaunchedEffect(currentSubtypeString) {
         if (ScriptUtils.scriptSupportsUppercase(currentSubtype.locale)) return@LaunchedEffect
@@ -126,11 +125,10 @@ fun SubtypeScreen(
             val content = LayoutUtilsCustom.getLayoutFile(mainLayout, LayoutType.MAIN, ctx).readText()
             !content.contains("\"shift_state_selector\"")
         } else {
-            // determine from subtype with same layout, or preserve NoShiftKey for built-in non-shifted presets
+            // determine from subtype with same layout
             SubtypeSettings.getResourceSubtypesForLocale(currentSubtype.locale)
                 .firstOrNull { it.mainLayoutName() == mainLayout }
-                ?.containsExtraValueKey(ExtraValue.NO_SHIFT_KEY)
-                ?: SubtypeSettings.shouldPreserveNoShiftKey(currentSubtype.locale, mainLayout)
+                ?.containsExtraValueKey(ExtraValue.NO_SHIFT_KEY) ?: false
         }
         if (!noShiftKey && currentSubtype.hasExtraValueOf(ExtraValue.NO_SHIFT_KEY))
             setCurrentSubtype(currentSubtype.without(ExtraValue.NO_SHIFT_KEY))
@@ -147,7 +145,7 @@ fun SubtypeScreen(
     val customMainLayouts = LayoutUtilsCustom.getLayoutFiles(LayoutType.MAIN, ctx, currentSubtype.locale).map { it.name }
     SearchScreen(
         onClickBack = onClickBack,
-        icon = { if (currentSubtype.isAdditionalSubtype(prefs) && !SubtypeSettings.isArabicPresetSubtype(currentSubtype)) DeleteButton {
+        icon = { if (currentSubtype.isAdditionalSubtype(prefs)) DeleteButton {
             SubtypeUtilsAdditional.removeAdditionalSubtype(ctx, currentSubtype.toAdditionalSubtype())
             SubtypeSettings.removeEnabledSubtype(ctx, currentSubtype.toAdditionalSubtype())
             onClickBack()
@@ -160,14 +158,7 @@ fun SubtypeScreen(
             modifier = Modifier.padding(horizontal = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            MainLayoutRow(
-                currentSubtype = currentSubtype,
-                customLayouts = customMainLayouts,
-                setCurrentSubtype = { setCurrentSubtype(it) },
-                onSelectMainLayout = { layout ->
-                    currentSubtypeString = SubtypeUtilsAdditional.selectMainLayout(currentSubtype, layout, ctx).toPref()
-                }
-            )
+                        MainLayoutRow(currentSubtype, customMainLayouts) { setCurrentSubtype(it) }
                 if (availableLocalesForScript.size > 1) {
                     WithSmallTitle(stringResource(R.string.secondary_locale)) {
                         ActionRow(onClick = { showSecondaryLocaleDialog = true }) {
@@ -414,7 +405,6 @@ private fun MainLayoutRow(
     currentSubtype: SettingsSubtype,
     customLayouts: List<String>,
     setCurrentSubtype: (SettingsSubtype) -> Unit,
-    onSelectMainLayout: (String) -> Unit,
 ) {
     val ctx = LocalContext.current
     WithSmallTitle(stringResource(R.string.keyboard_layout_set)) {
@@ -427,7 +417,13 @@ private fun MainLayoutRow(
         DropDownField(
             items = appLayouts + customLayouts,
             selectedItem = currentSubtype.mainLayoutName() ?: SubtypeLocaleUtils.QWERTY,
-            onSelected = onSelectMainLayout,
+            onSelected = { layout ->
+                // if the locale defaults to qwerty, use it as implicit default to avoid creating unnecessary additional subtypes
+                if (layout == SubtypeLocaleUtils.QWERTY
+                    && SubtypeSettings.getResourceSubtypesForLocale(currentSubtype.locale).any { it.mainLayoutName() == null })
+                    setCurrentSubtype(currentSubtype.withoutLayout(LayoutType.MAIN))
+                else setCurrentSubtype(currentSubtype.withMainLayoutAndLocaleDefaults(layout))
+            },
             extraButton = {
                 IconButton({ showAddLayoutDialog = true })
                 { Icon(painterResource(R.drawable.ic_plus), stringResource(R.string.button_title_add_custom_layout)) }
