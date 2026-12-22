@@ -118,11 +118,7 @@ private fun SubtypeRow(subtype: InputMethodSubtype, isEnabled: Boolean) {
         var showNoDictDialog by remember { mutableStateOf(false) }
         Column(modifier = Modifier.weight(1f)) {
             Text(subtype.displayName(), style = MaterialTheme.typography.bodyLarge)
-            val description = if (SubtypeSettings.showsAsCustomSubtype(subtype)) {
-                val secondaryLocales = subtype.getExtraValueOf(ExtraValue.SECONDARY_LOCALES)?.split(Separators.KV)
-                    ?.joinToString(", ") { it.constructLocale().localizedDisplayName(ctx.resources) }
-                stringResource(R.string.custom_subtype) + (secondaryLocales?.let { "\n$it" } ?: "")
-            } else null
+            val description = subtypeRowSubtitle(subtype, ctx.resources)
             if (description != null)
                 Text(
                     text = description,
@@ -143,6 +139,13 @@ private fun SubtypeRow(subtype: InputMethodSubtype, isEnabled: Boolean) {
             MissingDictionaryDialog({ showNoDictDialog = false }, subtype.locale())
     }
 }
+
+internal fun subtypeRowSubtitle(subtype: InputMethodSubtype, resources: android.content.res.Resources): String? =
+    subtype.getExtraValueOf(ExtraValue.SECONDARY_LOCALES)
+        ?.split(Separators.KV)
+        ?.filter { it.isNotBlank() }
+        ?.takeIf { it.isNotEmpty() }
+        ?.joinToString(", ") { it.constructLocale().localizedDisplayName(resources) }
 
 private fun dictsAvailable(locale: Locale, context: Context): Boolean {
     val (dicts, internalTypes) = getUserAndInternalDictionaries(context, locale)

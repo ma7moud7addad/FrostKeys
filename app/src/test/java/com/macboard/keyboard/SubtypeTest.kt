@@ -201,7 +201,7 @@ class SubtypeTest {
         assertEquals(1, allArabicAfterPc.size)
         assertTrue(!SubtypeSettings.showsAsCustomSubtype(allArabicAfterPc.single()))
         assertTrue(SubtypeSettings.isArabicPresetSubtype(current))
-        assertEquals(baseDisplayName, allArabicAfterPc.single().displayName())
+        assertEquals("$baseDisplayName (PC)", allArabicAfterPc.single().displayName())
 
         // 2. Switch from Arabic (PC) -> Arabic (Hija'i) using exact dropdown handler
         current = SubtypeUtilsAdditional.selectMainLayout(current, LayoutUtils.LAYOUT_ARABIC_HIJAI, latinIME)
@@ -221,7 +221,7 @@ class SubtypeTest {
         assertEquals(1, allArabicAfterHijai.size)
         assertTrue(!SubtypeSettings.showsAsCustomSubtype(allArabicAfterHijai.single()))
         assertTrue(SubtypeSettings.isArabicPresetSubtype(current))
-        assertEquals(baseDisplayName, allArabicAfterHijai.single().displayName())
+        assertEquals("$baseDisplayName (Hija'i)", allArabicAfterHijai.single().displayName())
 
         // 3. Switch back from Arabic (Hija'i) -> Arabic using exact dropdown handler
         current = SubtypeUtilsAdditional.selectMainLayout(current, LayoutUtils.LAYOUT_ARABIC, latinIME)
@@ -327,5 +327,36 @@ class SubtypeTest {
         assertTrue(!SubtypeSettings.showsAsCustomSubtype(allArabic2.single()))
         assertEquals(LayoutUtils.LAYOUT_ARABIC_PC, SubtypeSettings.getEnabledSubtypes(false).single().mainLayoutName())
         assertEquals(LayoutUtils.LAYOUT_ARABIC_PC, SubtypeSettings.getSelectedSubtype(prefs).mainLayoutName())
+    }
+
+    @Test fun universalLanguageLayoutDisplayNameAndNoCustomSubtitle() {
+        val arLocale = LayoutUtils.LANGUAGE_ARABIC.constructLocale()
+        val arBase = SubtypeSettings.getResourceSubtypesForLocale(arLocale).single()
+        val arPc = arBase.toSettingsSubtype().withMainLayoutAndLocaleDefaults(LayoutUtils.LAYOUT_ARABIC_PC).toAdditionalSubtype()
+        val arHijai = arBase.toSettingsSubtype().withMainLayoutAndLocaleDefaults(LayoutUtils.LAYOUT_ARABIC_HIJAI).toAdditionalSubtype()
+        val customLayoutName = com.macboard.keyboard.latin.utils.LayoutUtilsCustom.getLayoutName("new lay out", LayoutType.MAIN, arLocale)
+        val arCustom = arBase.toSettingsSubtype().withLayout(LayoutType.MAIN, customLayoutName).toAdditionalSubtype()
+
+        val enGb = SubtypeSettings.getResourceSubtypesForLocale("en_GB".constructLocale()).single()
+        val enGbDvorak = enGb.toSettingsSubtype().withLayout(LayoutType.MAIN, "dvorak").toAdditionalSubtype()
+        val fr = SubtypeSettings.getResourceSubtypesForLocale("fr".constructLocale()).single()
+        val es = SubtypeSettings.getResourceSubtypesForLocale("es".constructLocale()).single()
+
+        // 1. Arabic display names: no redundant "Arabic (Arabic)" and no double-wrapping "Arabic (Arabic (PC))"
+        assertEquals("Arabic", arBase.displayName(java.util.Locale.US))
+        assertEquals("Arabic (PC)", arPc.displayName(java.util.Locale.US))
+        assertEquals("Arabic (Hija'i)", arHijai.displayName(java.util.Locale.US))
+        assertEquals("Arabic (new lay out)", arCustom.displayName(java.util.Locale.US))
+
+        // 2. Other languages consistently use "<Language> (<Layout>)"
+        assertTrue(enGb.displayName(java.util.Locale.US).endsWith(" (QWERTY)"))
+        assertTrue(enGbDvorak.displayName(java.util.Locale.US).endsWith(" (Dvorak)"))
+        assertEquals("French (AZERTY)", fr.displayName(java.util.Locale.US))
+        assertEquals("Spanish (QWERTY+)", es.displayName(java.util.Locale.US))
+
+        // 3. "Custom subtype" subtitle is never shown for preset or custom layouts
+        for (st in listOf(arBase, arPc, arHijai, arCustom, enGb, enGbDvorak, fr, es)) {
+            assertEquals(null, com.macboard.keyboard.settings.screens.subtypeRowSubtitle(st, latinIME.resources))
+        }
     }
 }

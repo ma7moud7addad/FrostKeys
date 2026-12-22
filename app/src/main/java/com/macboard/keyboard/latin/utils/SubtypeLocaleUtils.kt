@@ -129,50 +129,42 @@ object SubtypeLocaleUtils {
     }
 
     /**
-     *  Subtype display name is <Locale> when using the default layout, or <Locale> (<Layout>) otherwise
+     *  Subtype display name is consistently formatted as `<Language> (<Layout>)` for both
+     *  built-in preset layouts and custom layouts, avoiding redundant doubling when the layout's
+     *  name already equals or starts with `<Language> (`.
      *  [displayLocale] defaults to system locale
      */
     fun InputMethodSubtype.displayName(displayLocale: Locale? = null): String {
         if (displayLocale == null) resourceSubtypeDisplayNameCache[hashCode()]?.let { return it }
 
-        val layoutName = mainLayoutName()
-        if (layoutName != null && LayoutUtilsCustom.isCustomLayout(layoutName)) {
-            return resources.getString(
-                R.string.subtype_with_layout_generic,
-                locale().localizedDisplayName(resources, displayLocale),
-                LayoutUtilsCustom.getDisplayName(layoutName)
-            )
-        }
-        // if it's a default layout (or an Arabic built-in preset), use the nameResId instead of explicitly showing the layout name
-        val isArabicPreset = locale().language == LayoutUtils.LANGUAGE_ARABIC && LayoutUtils.isArabicPresetLayout(layoutName)
-        if (!isArabicPreset
-            && keyboardLayoutToDisplayName.containsKey(layoutName)
-            && SubtypeSettings.getResourceSubtypesForLocale(locale()).none { it.mainLayoutName() == layoutName }) {
-            return resources.getString(
-                R.string.subtype_with_layout_generic,
-                locale().localizedDisplayName(resources, displayLocale),
-                keyboardLayoutToDisplayName[layoutName]
-            )
-        }
-
         val actualDisplayLocale = displayLocale ?: resources.configuration.locale()
-        // replacement for %s in nameResId, which now always is the locale
-        // not read from ExtraValue.UNTRANSLATABLE_STRING_IN_SUBTYPE_NAME any more
-        val replacementString = getSubtypeLocaleDisplayNameInternal(locale(), actualDisplayLocale)
+        val languageName = getSubtypeLocaleDisplayNameInternal(locale(), actualDisplayLocale)
+        val layoutName = mainLayoutNameOrQwerty()
+        val layoutDisplayName = getMainLayoutDisplayName(layoutName)
 
-        val name = runCatching {
-            if (displayLocale == null) resources.getString(nameResId, replacementString)
-            else runInLocale(resources, displayLocale) { resources.getString(nameResId, replacementString) }
-        }.getOrNull() ?: locale().localizedDisplayName(resources, displayLocale)
+        val name = when {
+            layoutDisplayName == null -> {
+                runCatching {
+                    if (displayLocale == null) resources.getString(nameResId, languageName)
+                    else runInLocale(resources, displayLocale) { resources.getString(nameResId, languageName) }
+                }.getOrNull() ?: locale().localizedDisplayName(resources, displayLocale)
+            }
+            layoutDisplayName.equals(languageName, ignoreCase = true) -> languageName
+            layoutDisplayName.startsWith("$languageName (", ignoreCase = true) -> layoutDisplayName
+            else -> resources.getString(R.string.subtype_with_layout_generic, languageName, layoutDisplayName)
+        }
         val displayName = StringUtils.capitalizeFirstCodePoint(name, actualDisplayLocale)
         if (displayLocale == null && !containsExtraValueKey(ExtraValue.IS_ADDITIONAL_SUBTYPE))
             resourceSubtypeDisplayNameCache[hashCode()] = displayName
         return displayName
     }
 
-    fun getMainLayoutDisplayName(layoutName: String): String? =
-        if (LayoutUtilsCustom.isCustomLayout(layoutName)) LayoutUtilsCustom.getDisplayName(layoutName)
-        else keyboardLayoutToDisplayName[layoutName]
+    fun getMainLayoutDisplayName(layoutName: String): String? = when {
+        LayoutUtilsCustom.isCustomLayout(layoutName) -> LayoutUtilsCustom.getDisplayName(layoutName)
+        keyboardLayoutToDisplayName.containsKey(layoutName) -> keyboardLayoutToDisplayName[layoutName]
+        layoutName.endsWith("+") -> keyboardLayoutToDisplayName[layoutName.removeSuffix("+")]?.let { "$it+" }
+        else -> null
+    }
 
     fun getLayoutDisplayNameInSystemLocale(mainLayoutName: String, locale: Locale): String {
         if (locale.language == LayoutUtils.LANGUAGE_ARABIC) {
