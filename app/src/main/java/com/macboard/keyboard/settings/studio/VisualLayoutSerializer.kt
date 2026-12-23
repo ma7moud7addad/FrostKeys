@@ -30,7 +30,7 @@ import kotlin.math.roundToInt
  */
 object VisualLayoutSerializer {
     const val DEFAULT_KEY_WIDTH_FRACTION = 0.1f
-    const val MIN_RELATIVE_WIDTH = 0.5f
+    const val MIN_RELATIVE_WIDTH = 0.2f
     const val MAX_RELATIVE_WIDTH = 3.0f
 
     /**
@@ -131,10 +131,15 @@ object VisualLayoutSerializer {
             val base = extractPrimaryKeyData(node.lower) ?: extractPrimaryKeyData(node.upper)
             if (base != null) keyDataToVisualKey(base, rawNode = node, rowIndex, colIndex, popupResolver) else null
         }
+        is com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.VariationSelector -> {
+            val base = extractPrimaryKeyData(node.default) ?: extractPrimaryKeyData(node.uri) ?: extractPrimaryKeyData(node.email)
+            if (base != null) keyDataToVisualKey(base, rawNode = node, rowIndex, colIndex, popupResolver) else null
+        }
         else -> null
     }
 
     private fun classifyType(label: String): VisualKeyType = when {
+        label == StudioToolPresets.PLACEHOLDER_LABEL -> VisualKeyType.PLACEHOLDER
         StudioToolPresets.byJsonLabel(label) != null -> VisualKeyType.ACTION
         isEmoji(label) -> VisualKeyType.EMOJI
         label.codePointCount(0, label.length) > 1 -> VisualKeyType.PHRASE
@@ -145,6 +150,8 @@ object VisualLayoutSerializer {
         is KeyData -> node
         is ShiftStateSelector -> extractPrimaryKeyData(node.default) ?: extractPrimaryKeyData(node.manualOrLocked)
         is CaseSelector -> extractPrimaryKeyData(node.lower) ?: extractPrimaryKeyData(node.upper)
+        is com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.VariationSelector ->
+            extractPrimaryKeyData(node.default) ?: extractPrimaryKeyData(node.uri) ?: extractPrimaryKeyData(node.email)
         else -> null
     }
 
@@ -180,6 +187,14 @@ object VisualLayoutSerializer {
         colIndex: Int,
         popupResolver: PopupSourceResolver?,
     ): VisualKey {
+        if (key.type == KeyType.PLACEHOLDER) {
+            return VisualKey(
+                label = StudioToolPresets.PLACEHOLDER_LABEL,
+                width = jsonFractionToRelativeWidth(key.width),
+                keyType = VisualKeyType.PLACEHOLDER,
+                contentEdited = false,
+            )
+        }
         val rawLabel = key.label
         val splitIdx = if (!rawLabel.startsWith("!")) rawLabel.indexOf('|') else -1
         val displayLabel = if (splitIdx > 0) rawLabel.substring(0, splitIdx) else rawLabel
@@ -230,12 +245,14 @@ object VisualLayoutSerializer {
     private fun compileVisualKeyToJson(key: VisualKey): JsonElement {
         val widthFraction = relativeWidthToJsonFraction(key.width)
 
-        // Preserve selector nodes (e.g. ShiftStateSelector in urdu.json) untouched if user didn't overwrite content, shift, or popups
+        // Preserve selector nodes (e.g. ShiftStateSelector in urdu.json, VariationSelector in number.json) untouched if user didn't overwrite
         if (!key.contentEdited && !key.shiftEdited && !key.popups.isExplicit && key.preservedRawNode != null) {
             when (val raw = key.preservedRawNode) {
                 is ShiftStateSelector -> return serializeShiftStateSelector(raw, widthFraction)
                 is CaseSelector -> return serializeCaseSelector(raw, widthFraction)
                 is MultiTextKeyData -> return serializeMultiTextKey(raw, widthFraction)
+                is com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.VariationSelector ->
+                    return serializeVariationSelector(raw, widthFraction)
                 else -> {}
             }
         }
@@ -243,7 +260,7 @@ object VisualLayoutSerializer {
         val baseJson = compileSingleKeyObject(key, widthFraction)
 
         // If key has a shifted character layer (e.g. edited ShiftStateSelector in urdu.json), emit shift_state_selector
-        if (key.shiftLabel != null) {
+        if (key.shiftLabel != null && key.keyType != VisualKeyType.PLACEHOLDER) {
             return buildJsonObject {
                 put("$", JsonPrimitive("shift_state_selector"))
                 put("manualOrLocked", buildJsonObject {
@@ -262,7 +279,29 @@ object VisualLayoutSerializer {
         return baseJson
     }
 
+    private fun serializeVariationSelector(
+        sel: com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.VariationSelector,
+        widthFraction: Float?,
+    ): JsonObject = buildJsonObject {
+        put("$", JsonPrimitive("variation_selector"))
+        sel.default?.let { put("default", serializeAbstractNode(it, widthFraction)) }
+        sel.email?.let { put("email", serializeAbstractNode(it, widthFraction)) }
+        sel.uri?.let { put("uri", serializeAbstractNode(it, widthFraction)) }
+        sel.normal?.let { put("normal", serializeAbstractNode(it, widthFraction)) }
+        sel.password?.let { put("password", serializeAbstractNode(it, widthFraction)) }
+        sel.date?.let { put("date", serializeAbstractNode(it, widthFraction)) }
+        sel.time?.let { put("time", serializeAbstractNode(it, widthFraction)) }
+        sel.datetime?.let { put("datetime", serializeAbstractNode(it, widthFraction)) }
+    }
+
     private fun compileSingleKeyObject(key: VisualKey, widthFraction: Float?): JsonObject {
+        if (key.keyType == VisualKeyType.PLACEHOLDER) {
+            val spacerWidth = widthFraction ?: DEFAULT_KEY_WIDTH_FRACTION
+            return buildJsonObject {
+                put("type", JsonPrimitive("placeholder"))
+                put("width", JsonPrimitive(spacerWidth))
+            }
+        }
         val jsonLabel = when {
             key.keyType == VisualKeyType.ACTION -> key.label
             !key.outputText.isNullOrEmpty() && key.outputText != key.label -> "${key.label}|${key.outputText}"

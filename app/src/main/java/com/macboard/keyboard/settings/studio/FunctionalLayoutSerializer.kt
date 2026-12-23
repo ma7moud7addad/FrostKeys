@@ -28,7 +28,8 @@ object FunctionalLayoutSerializer {
 
     /**
      * Parses a functional layout JSON (built-in `functional_keys.json` or custom) into the list
-     * of interactive [VisualBottomKey] items displayed in the Studio's bottom row.
+     * of interactive [VisualBottomKey] items — including both Row 0 (`SHIFT_SIDE`, `DELETE_SIDE`)
+     * and Row 1 (`SYMBOL_ALPHA`, `COMMA`, `SPACE`, `ZWNJ`, `PERIOD`, `ACTION`).
      */
     fun loadBottomRow(
         functionalContent: String,
@@ -38,14 +39,35 @@ object FunctionalLayoutSerializer {
             LayoutParser.parseJsonString(functionalContent, strict = false)
         }.getOrDefault(emptyList())
 
-        val bottomAbstractRow = parsedRows.lastOrNull().orEmpty()
         val result = mutableListOf<VisualBottomKey>()
+
+        // Row 0: Side functional keys (Shift on left, Delete on right of last main/symbols row)
+        if (parsedRows.size >= 2) {
+            val row0 = parsedRows[parsedRows.lastIndex - 1]
+            for (node in row0) {
+                if (node is KeyboardStateSelector) continue
+                if ((node as? KeyData)?.type == KeyType.PLACEHOLDER) continue
+                val sideKey = nodeToSideFunctionalKey(node) ?: continue
+                result.add(sideKey)
+            }
+        }
+        if (result.none { it.role == BottomKeyRole.SHIFT_SIDE }) {
+            result.add(createDefaultShiftSideKey())
+        }
+        if (result.none { it.role == BottomKeyRole.DELETE_SIDE }) {
+            result.add(createDefaultDeleteSideKey())
+        }
+
+        // Row 1: Bottom Functional Row
+        val bottomAbstractRow = parsedRows.lastOrNull().orEmpty()
         val hasZwnj = popupResolver?.hasZwnjKey == true
+        var addedRow1 = 0
 
         for (node in bottomAbstractRow) {
             if (node is KeyboardStateSelector) continue // conditional keys (emoji/lang/numpad/dpad) preserved automatically
             val bottomKey = nodeToVisualBottomKey(node, popupResolver) ?: continue
             result.add(bottomKey)
+            addedRow1++
             if (bottomKey.role == BottomKeyRole.SPACE && hasZwnj &&
                 bottomAbstractRow.none { (it as? KeyData)?.label == KeyLabel.ZWNJ }
             ) {
@@ -53,16 +75,16 @@ object FunctionalLayoutSerializer {
             }
         }
 
-        if (result.isEmpty()) {
-            return createFallbackBottomRow(popupResolver)
+        if (addedRow1 == 0) {
+            result.addAll(createFallbackBottomRow(popupResolver))
         }
         return result
     }
 
     /**
-     * Compiles [bottomKeys] back into a complete, valid HeliBoard `LayoutType.FUNCTIONAL` JSON,
-     * preserving Row 0 (`shift` / `placeholder` / `delete`) and all conditional
-     * `keyboard_state_selector` nodes from [originalFunctionalContent].
+     * Compiles [bottomKeys] (both Row 0 side keys and Row 1 bottom row keys) back into a complete,
+     * valid HeliBoard `LayoutType.FUNCTIONAL` JSON, preserving `{ "type": "placeholder" }` in Row 0
+     * and all conditional `keyboard_state_selector` nodes from [originalFunctionalContent].
      */
     fun compileFunctionalJson(
         originalFunctionalContent: String,
@@ -77,21 +99,35 @@ object FunctionalLayoutSerializer {
 
         val rootArray = buildJsonArray {
             if (originalRows.isEmpty()) {
-                // Fallback Row 0: shift / placeholder / delete
+                val shiftKey = byRole[BottomKeyRole.SHIFT_SIDE]
+                val delKey = byRole[BottomKeyRole.DELETE_SIDE]
                 add(buildJsonArray {
-                    add(buildJsonObject { put("label", JsonPrimitive(KeyLabel.SHIFT)); put("width", JsonPrimitive(0.15f)) })
+                    if (shiftKey != null) add(compileBottomKeyToJson(shiftKey))
+                    else add(buildJsonObject { put("label", JsonPrimitive(KeyLabel.SHIFT)); put("width", JsonPrimitive(0.15f)) })
                     add(buildJsonObject { put("type", JsonPrimitive("placeholder")) })
-                    add(buildJsonObject { put("label", JsonPrimitive(KeyLabel.DELETE)); put("width", JsonPrimitive(0.15f)) })
+                    if (delKey != null) add(compileBottomKeyToJson(delKey))
+                    else add(buildJsonObject { put("label", JsonPrimitive(KeyLabel.DELETE)); put("width", JsonPrimitive(0.15f)) })
                 })
                 add(buildJsonArray {
-                    bottomKeys.forEach { add(compileBottomKeyToJson(it)) }
+                    bottomKeys.filter { it.functionalRow == 1 }.forEach { add(compileBottomKeyToJson(it)) }
                 })
             } else {
-                // Keep all non-bottom rows (e.g., Row 0: shift / placeholder / delete) intact
+                // Keep non-last rows, compiling Row 0 side keys (`shift`, `delete`) if edited while preserving `placeholder`
                 for (rIdx in 0 until originalRows.lastIndex) {
+                    val isSideRow = rIdx == originalRows.lastIndex - 1
                     add(buildJsonArray {
                         originalRows[rIdx].forEach { node ->
-                            add(serializeOriginalNode(node))
+                            if (isSideRow && (node as? KeyData)?.type != KeyType.PLACEHOLDER) {
+                                val role = detectSideRole(node)
+                                val sideKey = role?.let { byRole[it] }
+                                if (sideKey != null && consumedRoles.add(role)) {
+                                    add(compileBottomKeyToJson(sideKey))
+                                } else {
+                                    add(serializeOriginalNode(node))
+                                }
+                            } else {
+                                add(serializeOriginalNode(node))
+                            }
                         }
                     })
                 }
@@ -107,7 +143,6 @@ object FunctionalLayoutSerializer {
                         val editedKey = byRole[role]
                         if (editedKey != null && consumedRoles.add(role)) {
                             add(compileBottomKeyToJson(editedKey))
-                            // If user explicitly edited an auto-injected ZWNJ key, emit it right after space
                             if (role == BottomKeyRole.SPACE) {
                                 val zwnj = byRole[BottomKeyRole.ZWNJ]
                                 if (zwnj != null && zwnj.isEdited() && consumedRoles.add(BottomKeyRole.ZWNJ)) {
@@ -123,6 +158,77 @@ object FunctionalLayoutSerializer {
         }
         return formatJsonPretty(rootArray)
     }
+
+    private fun detectSideRole(node: AbstractKeyData): BottomKeyRole? {
+        val kd = node as? KeyData ?: return null
+        return when (kd.label) {
+            KeyLabel.SHIFT -> BottomKeyRole.SHIFT_SIDE
+            KeyLabel.DELETE -> BottomKeyRole.DELETE_SIDE
+            else -> null
+        }
+    }
+
+    private fun nodeToSideFunctionalKey(node: AbstractKeyData): VisualBottomKey? {
+        val kd = node as? KeyData ?: return null
+        val role = detectSideRole(node) ?: return null
+        val defLabel = if (role == BottomKeyRole.SHIFT_SIDE) KeyLabel.SHIFT else KeyLabel.DELETE
+        val defW = 1.5f
+        val w = kd.width.takeIf { it != 0f }?.let { VisualLayoutSerializer.jsonFractionToRelativeWidth(it) } ?: defW
+        val explicitPopups = kd.takeIf { it.explicitPopup }?.let { extractPopupItems(it.popup) }
+        return VisualBottomKey(
+            role = role,
+            functionalRow = 0,
+            width = w,
+            defaultWidth = defW,
+            widthEdited = w != defW,
+            supportsContexts = false,
+            contexts = mapOf(
+                BottomRowContext.NORMAL to BottomRowContextConfig(
+                    label = kd.label.ifEmpty { defLabel },
+                    keyType = VisualKeyType.ACTION,
+                    labelEdited = kd.label.isNotEmpty() && kd.label != defLabel,
+                    popups = explicitPopups ?: emptyList(),
+                    popupsEdited = explicitPopups != null,
+                    defaultLabel = defLabel,
+                    defaultKeyType = VisualKeyType.ACTION,
+                    defaultPopups = emptyList(),
+                )
+            ),
+            originalJsonNode = node,
+        )
+    }
+
+    private fun createDefaultShiftSideKey(): VisualBottomKey = VisualBottomKey(
+        role = BottomKeyRole.SHIFT_SIDE,
+        functionalRow = 0,
+        width = 1.5f,
+        defaultWidth = 1.5f,
+        supportsContexts = false,
+        contexts = mapOf(
+            BottomRowContext.NORMAL to BottomRowContextConfig(
+                label = KeyLabel.SHIFT,
+                keyType = VisualKeyType.ACTION,
+                defaultLabel = KeyLabel.SHIFT,
+                defaultKeyType = VisualKeyType.ACTION,
+            )
+        ),
+    )
+
+    private fun createDefaultDeleteSideKey(): VisualBottomKey = VisualBottomKey(
+        role = BottomKeyRole.DELETE_SIDE,
+        functionalRow = 0,
+        width = 1.5f,
+        defaultWidth = 1.5f,
+        supportsContexts = false,
+        contexts = mapOf(
+            BottomRowContext.NORMAL to BottomRowContextConfig(
+                label = KeyLabel.DELETE,
+                keyType = VisualKeyType.ACTION,
+                defaultLabel = KeyLabel.DELETE,
+                defaultKeyType = VisualKeyType.ACTION,
+            )
+        ),
+    )
 
     private fun detectRole(node: AbstractKeyData): BottomKeyRole {
         val primary = when (node) {
@@ -347,7 +453,7 @@ object FunctionalLayoutSerializer {
                     originalJsonNode = node,
                 )
             }
-            BottomKeyRole.OTHER -> null
+            BottomKeyRole.SHIFT_SIDE, BottomKeyRole.DELETE_SIDE, BottomKeyRole.OTHER -> null
         }
     }
 
@@ -409,6 +515,8 @@ object FunctionalLayoutSerializer {
         val cfg = key.configFor(BottomRowContext.NORMAL)
         val effectiveLabel = if (!cfg.labelEdited) {
             when (key.role) {
+                BottomKeyRole.SHIFT_SIDE -> KeyLabel.SHIFT
+                BottomKeyRole.DELETE_SIDE -> KeyLabel.DELETE
                 BottomKeyRole.SYMBOL_ALPHA -> KeyLabel.SYMBOL_ALPHA
                 BottomKeyRole.SPACE -> KeyLabel.SPACE
                 BottomKeyRole.ZWNJ -> KeyLabel.ZWNJ

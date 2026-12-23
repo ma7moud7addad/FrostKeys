@@ -341,6 +341,7 @@ class VisualLayoutStudioTest {
             com.macboard.keyboard.latin.R.drawable.ic_redo_rounded,
             com.macboard.keyboard.latin.R.drawable.ic_bin_rounded,
             com.macboard.keyboard.latin.R.drawable.ic_dpad_left_rounded,
+            com.macboard.keyboard.latin.R.drawable.ic_studio_placeholder,
         )
         for (resId in studioDirectDrawables + StudioToolPresets.all.mapNotNull { it.iconResId }) {
             val drawable = androidx.core.content.ContextCompat.getDrawable(latinIME, resId)
@@ -514,5 +515,108 @@ class VisualLayoutStudioTest {
         }
         assertEquals(originalBaseLabel, parsedUrdu[0][0].compute(params)?.label)
         assertEquals("★", parsedUrdu[0][0].compute(shiftedParams)?.label)
+    }
+
+    @Test fun functionalRow0AndRow1FidelityAcrossPagesAndSubtypes() {
+        val rawFunc = LayoutUtils.getContent(LayoutType.FUNCTIONAL, "functional_keys", latinIME)
+
+        // English (qwerty): has Shift key on Main
+        val enSubtype = com.macboard.keyboard.latin.utils.SubtypeSettings
+            .getResourceSubtypesForLocale(Locale.US).first()
+        val enResolver = PopupSourceResolver.create(latinIME, Locale.US, enSubtype.toSettingsSubtype())
+        assertFalse(enResolver.hasNoShiftKey, "English qwerty must show Shift key on Main")
+        assertEquals("$", enResolver.currencySymbol)
+
+        // Arabic (arabic): has NoShiftKey -> Shift omitted on Main, Delete kept!
+        val arLocale = "ar".constructLocale()
+        val arSubtype = com.macboard.keyboard.latin.utils.SubtypeSettings
+            .getResourceSubtypesForLocale(arLocale).first { it.mainLayoutName() == "arabic" }
+        val arResolver = PopupSourceResolver.create(latinIME, arLocale, arSubtype.toSettingsSubtype())
+        assertTrue(arResolver.hasNoShiftKey, "Arabic must omit Shift key on Main")
+        assertTrue(arResolver.currencySymbol != "$$$", "Currency symbol must be resolved, not literal $$$")
+
+        val funcKeys = FunctionalLayoutSerializer.loadBottomRow(rawFunc, enResolver)
+        val shiftSide = funcKeys.firstOrNull { it.functionalRow == 0 && it.role == BottomKeyRole.SHIFT_SIDE }
+        val deleteSide = funcKeys.firstOrNull { it.functionalRow == 0 && it.role == BottomKeyRole.DELETE_SIDE }
+        val symbolAlpha = funcKeys.firstOrNull { it.functionalRow == 1 && it.role == BottomKeyRole.SYMBOL_ALPHA }
+        assertTrue(shiftSide != null && deleteSide != null && symbolAlpha != null)
+
+        // Verify page-aware display labels (Main vs Symbols vs More Symbols vs D-Pad)
+        assertEquals("= \\ <", shiftSide.displayCapLabel(BottomRowContext.NORMAL, StudioPage.SYMBOLS, enResolver))
+        assertEquals("?123", shiftSide.displayCapLabel(BottomRowContext.NORMAL, StudioPage.MORE_SYMBOLS, enResolver))
+        assertEquals("?123", symbolAlpha.displayCapLabel(BottomRowContext.NORMAL, StudioPage.MAIN, enResolver))
+        assertEquals("ABC", symbolAlpha.displayCapLabel(BottomRowContext.NORMAL, StudioPage.SYMBOLS, enResolver))
+        assertEquals("ABC", symbolAlpha.displayCapLabel(BottomRowContext.NORMAL, StudioPage.MORE_SYMBOLS, enResolver))
+        assertEquals("ABC", symbolAlpha.displayCapLabel(BottomRowContext.NORMAL, StudioPage.DPAD, enResolver))
+
+        // Verify editing Delete side key width compiles into Row 0 while preserving middle placeholder
+        val rawMain = LayoutUtils.getContent(LayoutType.MAIN, "qwerty", latinIME)
+        val controller = VisualLayoutStudioController(
+            VisualLayoutSerializer.loadFromLayout(rawMain, Locale.US, enResolver, funcKeys),
+            enResolver,
+        )
+        controller.selectBottomKey(deleteSide.id)
+        controller.setSelectedBottomKeyWidth(2.0f)
+        val compiledFunc = FunctionalLayoutSerializer.compileFunctionalJson(rawFunc, controller.state.bottomKeys)
+        assertTrue(LayoutUtilsCustom.checkLayout(compiledFunc, latinIME))
+        val parsedRows = LayoutParser.parseJsonString(compiledFunc, strict = true)
+        assertEquals(2, parsedRows.size)
+        assertEquals(3, parsedRows[0].size) // shift, placeholder, delete
+        val compiledDelete = parsedRows[0][2].compute(params)!!
+        assertTrue(abs(compiledDelete.width - 0.2f) < 0.001f, "Expected Delete width 0.2f, got ${compiledDelete.width}")
+    }
+
+    @Test fun placeholderKeyCompilesAndParsesAsNativeSpacer() {
+        val rawMain = LayoutUtils.getContent(LayoutType.MAIN, "qwerty", latinIME)
+        val controller = VisualLayoutStudioController(VisualLayoutSerializer.loadFromLayout(rawMain, Locale.US))
+        val placeholderPreset = StudioToolPresets.byJsonLabel(StudioToolPresets.PLACEHOLDER_LABEL)!!
+
+        // Insert a key and assign Placeholder with fine width 0.4x
+        assertTrue(controller.addKeyAfterSelected())
+        controller.assignTool(placeholderPreset)
+        controller.setSelectedKeyWidth(0.4f)
+
+        val selected = controller.state.selectedKey()!!
+        assertEquals(VisualKeyType.PLACEHOLDER, selected.keyType)
+        assertEquals(0.4f, selected.width)
+
+        val compiled = VisualLayoutSerializer.compileToHeliBoardJson(controller.state)
+        assertTrue(compiled.contains("\"type\":\"placeholder\""), "Compiled JSON must contain native placeholder type")
+        assertTrue(compiled.contains("\"width\":0.04"), "Compiled JSON must contain width 0.04 for 0.4x spacer")
+        assertTrue(LayoutUtilsCustom.checkLayout(compiled, latinIME), "Layout with Placeholder spacer must pass checkLayout")
+
+        // Verify real LayoutParser + KeyParams builds a spacer with exact width 0.04f
+        val parsedRows = LayoutParser.parseJsonString(compiled, strict = true)
+        val spacerKeyParams = parsedRows[0][1].compute(params)!!.toKeyParams(params)
+        assertTrue(spacerKeyParams.isSpacer, "Compiled placeholder must produce a real KeyParams spacer")
+        assertTrue(abs(spacerKeyParams.mWidth - 0.04f) < 0.001f)
+
+        // Verify round-trip reload preserves VisualKeyType.PLACEHOLDER and 0.4f width
+        val reloaded = VisualLayoutSerializer.loadFromLayout(compiled, Locale.US)
+        assertEquals(VisualKeyType.PLACEHOLDER, reloaded.rows[0].keys[1].keyType)
+        assertEquals(0.4f, reloaded.rows[0].keys[1].width)
+    }
+
+    @Test fun allSecondaryKeyboardPagesRoundTripCleanly() {
+        val secondaryLayouts = listOf(
+            LayoutType.NUMBER_ROW to "number_row_basic",
+            LayoutType.NUMBER to "number",
+            LayoutType.NUMPAD to "numpad",
+            LayoutType.PHONE to "phone",
+            LayoutType.PHONE_SYMBOLS to "phone_symbols",
+            LayoutType.DPAD to "dpad",
+        )
+        for ((type, layoutName) in secondaryLayouts) {
+            val raw = LayoutUtils.getContent(type, layoutName, latinIME)
+            val initial = VisualLayoutSerializer.loadFromLayout(raw, Locale.US)
+            assertTrue(initial.rows.isNotEmpty(), "$type/$layoutName should load non-empty rows")
+            val controller = VisualLayoutStudioController(initial)
+            // Edit first key width slightly and verify clean compilation + strict JSON parsing
+            controller.setSelectedKeyWidth(1.2f)
+            val compiled = VisualLayoutSerializer.compileToHeliBoardJson(controller.state)
+            assertTrue(LayoutUtilsCustom.checkLayout(compiled, latinIME), "$type/$layoutName compiled JSON must pass checkLayout")
+            val parsed = LayoutParser.parseJsonString(compiled, strict = true)
+            assertEquals(initial.rows.size, parsed.size, "$type/$layoutName row count must round-trip")
+        }
     }
 }

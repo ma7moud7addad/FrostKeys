@@ -246,7 +246,17 @@ fun SubtypeScreen(
                 )
                 LayoutType.entries.forEach { type ->
                     if (type == LayoutType.MAIN) return@forEach
-                    val supportsStudio = type == LayoutType.SYMBOLS || type == LayoutType.MORE_SYMBOLS || type == LayoutType.FUNCTIONAL
+                    val supportsStudio = type in setOf(
+                        LayoutType.SYMBOLS,
+                        LayoutType.MORE_SYMBOLS,
+                        LayoutType.FUNCTIONAL,
+                        LayoutType.NUMBER_ROW,
+                        LayoutType.NUMBER,
+                        LayoutType.NUMPAD,
+                        LayoutType.PHONE,
+                        LayoutType.PHONE_SYMBOLS,
+                        LayoutType.DPAD,
+                    )
                     WithSmallTitle(stringResource(type.displayNameId)) {
                         val explicitLayout = currentSubtype.layoutName(type)
                         val layout = explicitLayout ?: Settings.readDefaultLayoutName(type, prefs)
@@ -295,6 +305,12 @@ fun SubtypeScreen(
                             val startPage = when (type) {
                                 LayoutType.SYMBOLS -> StudioPage.SYMBOLS
                                 LayoutType.MORE_SYMBOLS -> StudioPage.MORE_SYMBOLS
+                                LayoutType.NUMBER_ROW -> StudioPage.NUMBER_ROW
+                                LayoutType.NUMBER -> StudioPage.NUMBER
+                                LayoutType.NUMPAD -> StudioPage.NUMPAD
+                                LayoutType.PHONE -> StudioPage.PHONE
+                                LayoutType.PHONE_SYMBOLS -> StudioPage.PHONE_SYMBOLS
+                                LayoutType.DPAD -> StudioPage.DPAD
                                 else -> StudioPage.MAIN
                             }
                             VisualLayoutStudioDialog(

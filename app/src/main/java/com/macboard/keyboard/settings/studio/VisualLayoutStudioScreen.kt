@@ -27,10 +27,12 @@ import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -65,11 +67,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -108,16 +115,27 @@ private enum class InspectorMode {
     POPUPS,
 }
 
+private val STUDIO_SECONDARY_TYPES: List<LayoutType> = listOf(
+    LayoutType.SYMBOLS,
+    LayoutType.MORE_SYMBOLS,
+    LayoutType.NUMBER_ROW,
+    LayoutType.NUMBER,
+    LayoutType.NUMPAD,
+    LayoutType.PHONE,
+    LayoutType.PHONE_SYMBOLS,
+    LayoutType.DPAD,
+)
+
 /**
- * Full-screen Keys Cafe-style Visual Layout Studio dialog (Phases 1, 2, and 3 Final).
+ * Full-screen Keys Cafe-style Visual Layout Studio dialog with true 1:1 real-keyboard preview:
  *
- * - Top App Bar: Close, Layout Name (tap to rename), live `Test`, `</>` Code Editor escape hatch, `Save`.
- * - Page Switcher: `Main` | `Shift` (auto-shown for ShiftStateSelector layouts) | `Symbols` | `More`.
- * - Top Palette: 3-tab picker (`Tools`, `Emojis`, `Unicodes` + Custom Phrase) using pure VectorDrawables.
- * - Middle Inspector:
- *   - For Main/Shift/Symbols/More keys: `Main Key` (Width slider) | `Popups` (4-source editor).
- *   - For Bottom Functional Row keys: `Normal` | `URL` | `Email` context switcher + `Main Key` (Width / Auto Fill) | `Popups`.
- * - Bottom Canvas: Taller (`54dp`/row) WYSIWYG drag-and-drop canvas + interactive Bottom Functional Row.
+ * - Horizontally scrollable `LazyRow` page switcher covering all keyboard pages:
+ *   `Main`, `Shift` (auto-shown for ShiftStateSelector layouts), `Symbols`, `More`,
+ *   `Number Row`, `Number`, `Numpad`, `Phone`, `Phone Symbols`, and `D-Pad`.
+ * - 1:1 Functional Row 0 (`Shift`/`=\<`/`?123` + `Delete`) and Row 1 (Bottom Functional Row)
+ *   rendered inline on `Main`, `Symbols`, `More Symbols`, and `D-Pad` (respecting `NoShiftKey`).
+ * - Native `Placeholder` dashed-outline spacer key (`0.2×..3.0×`), multi-source popup editor,
+ *   per-context `Normal`/`URL`/`Email` bottom-row editor, live `Test` dialog, and `</>` escape hatch.
  */
 @Composable
 fun VisualLayoutStudioDialog(
@@ -135,29 +153,23 @@ fun VisualLayoutStudioDialog(
     val ctx = LocalContext.current
     val prefs = ctx.prefs()
 
-    val mainLayoutName = remember(initialLayoutName, initialPage, subtype) {
-        if (initialPage == StudioPage.MAIN && !initialSelectBottomRow) initialLayoutName
+    val primaryLayoutType = if (initialSelectBottomRow) LayoutType.FUNCTIONAL else initialPage.toLayoutType()
+
+    val mainLayoutName = remember(initialLayoutName, primaryLayoutType, subtype) {
+        if (primaryLayoutType == LayoutType.MAIN) initialLayoutName
         else subtype?.mainLayoutName() ?: SubtypeLocaleUtils.QWERTY
     }
-    val functionalLayoutName = remember(initialLayoutName, initialSelectBottomRow, subtype) {
-        if (initialSelectBottomRow) initialLayoutName
+    val functionalLayoutName = remember(initialLayoutName, primaryLayoutType, subtype) {
+        if (primaryLayoutType == LayoutType.FUNCTIONAL) initialLayoutName
         else subtype?.layoutName(LayoutType.FUNCTIONAL) ?: Settings.readDefaultLayoutName(LayoutType.FUNCTIONAL, prefs)
     }
-    val symbolsLayoutName = remember(initialLayoutName, initialPage, subtype) {
-        if (initialPage == StudioPage.SYMBOLS) initialLayoutName
-        else subtype?.layoutName(LayoutType.SYMBOLS) ?: Settings.readDefaultLayoutName(LayoutType.SYMBOLS, prefs)
-    }
-    val moreSymbolsLayoutName = remember(initialLayoutName, initialPage, subtype) {
-        if (initialPage == StudioPage.MORE_SYMBOLS) initialLayoutName
-        else subtype?.layoutName(LayoutType.MORE_SYMBOLS) ?: Settings.readDefaultLayoutName(LayoutType.MORE_SYMBOLS, prefs)
+    val secondaryNames = remember(initialLayoutName, primaryLayoutType, subtype) {
+        STUDIO_SECONDARY_TYPES.associateWith { type ->
+            if (primaryLayoutType == type) initialLayoutName
+            else subtype?.layoutName(type) ?: Settings.readDefaultLayoutName(type, prefs)
+        }
     }
 
-    val primaryLayoutType = when {
-        initialSelectBottomRow -> LayoutType.FUNCTIONAL
-        initialPage == StudioPage.SYMBOLS -> LayoutType.SYMBOLS
-        initialPage == StudioPage.MORE_SYMBOLS -> LayoutType.MORE_SYMBOLS
-        else -> LayoutType.MAIN
-    }
     val startIsCustom = LayoutUtilsCustom.isCustomLayout(initialLayoutName)
     val initialDisplayName = remember(initialLayoutName) {
         if (startIsCustom) LayoutUtilsCustom.getDisplayName(initialLayoutName)
@@ -175,6 +187,8 @@ fun VisualLayoutStudioDialog(
     val popupResolver = remember(locale, subtype) {
         runCatching { PopupSourceResolver.create(ctx, locale, subtype) }.getOrNull()
     }
+    val currencySymbol = popupResolver?.currencySymbol ?: "$"
+    val hasNoShiftKey = popupResolver?.hasNoShiftKey == true
 
     val rawMainContent = remember(startContent, mainLayoutName, primaryLayoutType) {
         if (primaryLayoutType == LayoutType.MAIN) startContent
@@ -192,53 +206,44 @@ fun VisualLayoutStudioDialog(
             LayoutUtils.getContent(LayoutType.FUNCTIONAL, functionalLayoutName, ctx)
         }.getOrDefault("")
     }
-    val rawSymbolsContent = remember(startContent, symbolsLayoutName, primaryLayoutType) {
-        if (primaryLayoutType == LayoutType.SYMBOLS) startContent
-        else runCatching {
-            LayoutUtils.getContent(LayoutType.SYMBOLS, symbolsLayoutName, ctx)
-        }.getOrDefault("")
-    }
-    val rawMoreSymbolsContent = remember(startContent, moreSymbolsLayoutName, primaryLayoutType) {
-        if (primaryLayoutType == LayoutType.MORE_SYMBOLS) startContent
-        else runCatching {
-            LayoutUtils.getContent(LayoutType.MORE_SYMBOLS, moreSymbolsLayoutName, ctx)
-        }.getOrDefault("")
-    }
 
     val mainController = remember(rawMainContent, rawFunctionalContent, popupResolver) {
-        val bottomKeys = FunctionalLayoutSerializer.loadBottomRow(rawFunctionalContent, popupResolver)
-        val initial = VisualLayoutSerializer.loadFromLayout(rawMainContent, locale, popupResolver, bottomKeys)
-        val adjusted = if (initialSelectBottomRow && bottomKeys.isNotEmpty()) {
-            val preferred = bottomKeys.firstOrNull { it.role == BottomKeyRole.COMMA } ?: bottomKeys.first()
+        val functionalKeys = FunctionalLayoutSerializer.loadBottomRow(rawFunctionalContent, popupResolver)
+        val initial = VisualLayoutSerializer.loadFromLayout(rawMainContent, locale, popupResolver, functionalKeys)
+        val adjusted = if (initialSelectBottomRow && functionalKeys.isNotEmpty()) {
+            val preferred = functionalKeys.firstOrNull { it.role == BottomKeyRole.COMMA } ?: functionalKeys.first()
             initial.copy(selectedKeyId = null, selectedBottomKeyId = preferred.id)
         } else initial
         VisualLayoutStudioController(initialState = adjusted, popupResolver = popupResolver)
     }
-    val symbolsController = remember(rawSymbolsContent) {
-        VisualLayoutStudioController(
-            initialState = VisualLayoutSerializer.loadFromLayout(rawSymbolsContent, locale, popupResolver = null),
-            popupResolver = null,
-        )
-    }
-    val moreSymbolsController = remember(rawMoreSymbolsContent) {
-        VisualLayoutStudioController(
-            initialState = VisualLayoutSerializer.loadFromLayout(rawMoreSymbolsContent, locale, popupResolver = null),
-            popupResolver = null,
-        )
+
+    val secondaryControllers = remember(secondaryNames, startContent, primaryLayoutType) {
+        STUDIO_SECONDARY_TYPES.associateWith { type ->
+            val raw = if (primaryLayoutType == type) startContent
+            else runCatching {
+                LayoutUtils.getContent(type, secondaryNames[type]!!, ctx)
+            }.getOrDefault("")
+            VisualLayoutStudioController(
+                initialState = VisualLayoutSerializer.loadFromLayout(raw, locale, popupResolver = null),
+                popupResolver = null,
+            )
+        }
     }
 
     var revision by remember { mutableIntStateOf(0) }
-    val activeController = when (activePage) {
+    val pageController = when (activePage) {
         StudioPage.MAIN, StudioPage.SHIFT -> mainController
-        StudioPage.SYMBOLS -> symbolsController
-        StudioPage.MORE_SYMBOLS -> moreSymbolsController
+        else -> secondaryControllers[activePage.toLayoutType()] ?: mainController
     }
-    val studioState = remember(revision, activePage) { activeController.state }
-    val selectedKey = studioState.selectedKey()
-    val selectedBottomKey = if (activePage == StudioPage.MAIN) studioState.selectedBottomKey() else null
+    val pageState = remember(revision, activePage) { pageController.state }
+    val functionalState = remember(revision) { mainController.state }
+    val selectedFunctionalKey = if (activePage.takesBottomFunctionalRow()) functionalState.selectedBottomKey() else null
+    val selectedKey = if (selectedFunctionalKey == null) pageState.selectedKey() else null
+    val effectiveController = if (selectedFunctionalKey != null) mainController else pageController
+
     val hasShiftLayer = remember(revision) { mainController.state.hasShiftLayer() }
     val isAnyDirty = remember(revision) {
-        mainController.isDirty || symbolsController.isDirty || moreSymbolsController.isDirty
+        mainController.isDirty || secondaryControllers.values.any { it.isDirty }
     }
 
     fun applyChange(action: () -> Unit) {
@@ -284,36 +289,34 @@ fun VisualLayoutStudioDialog(
     fun saveAllLayouts(dismissAfter: Boolean): Boolean {
         val saved = LinkedHashMap<LayoutType, String>()
         val baseLabel = layoutDisplayName.trim().ifEmpty { initialDisplayName }
+        val anySecondaryDirty = secondaryControllers.values.any { it.isDirty }
 
         // 1. Main layout
-        if (mainController.isMainDirty || (primaryLayoutType == LayoutType.MAIN && !mainController.isBottomRowDirty && !symbolsController.isDirty && !moreSymbolsController.isDirty)) {
+        if (mainController.isMainDirty || (primaryLayoutType == LayoutType.MAIN && !mainController.isBottomRowDirty && !anySecondaryDirty)) {
             val compiledMain = VisualLayoutSerializer.compileToHeliBoardJson(mainController.state)
             val savedMain = saveSingleLayout(LayoutType.MAIN, compiledMain, mainLayoutName, baseLabel) ?: return false
             saved[LayoutType.MAIN] = savedMain
         }
 
-        // 2. Functional layout (ONLY when user actually edited bottom-row keys!)
+        // 2. Functional layout (ONLY when user actually edited Row 0 or Row 1 functional keys!)
         if (mainController.state.hasBottomRowEdits()) {
             val compiledFunc = FunctionalLayoutSerializer.compileFunctionalJson(rawFunctionalContent, mainController.state.bottomKeys)
-            val funcDisplay = if (primaryLayoutType == LayoutType.FUNCTIONAL) baseLabel else "${baseLabel}_bottom"
+            val funcDisplay = if (primaryLayoutType == LayoutType.FUNCTIONAL) baseLabel else "${baseLabel}_functional"
             val savedFunc = saveSingleLayout(LayoutType.FUNCTIONAL, compiledFunc, functionalLayoutName, funcDisplay) ?: return false
             saved[LayoutType.FUNCTIONAL] = savedFunc
         }
 
-        // 3. Symbols layout
-        if (symbolsController.isDirty || (primaryLayoutType == LayoutType.SYMBOLS && saved.isEmpty())) {
-            val compiledSym = VisualLayoutSerializer.compileToHeliBoardJson(symbolsController.state)
-            val symDisplay = if (primaryLayoutType == LayoutType.SYMBOLS) baseLabel else "${baseLabel}_symbols"
-            val savedSym = saveSingleLayout(LayoutType.SYMBOLS, compiledSym, symbolsLayoutName, symDisplay) ?: return false
-            saved[LayoutType.SYMBOLS] = savedSym
-        }
-
-        // 4. More Symbols layout
-        if (moreSymbolsController.isDirty || (primaryLayoutType == LayoutType.MORE_SYMBOLS && saved.isEmpty())) {
-            val compiledMore = VisualLayoutSerializer.compileToHeliBoardJson(moreSymbolsController.state)
-            val moreDisplay = if (primaryLayoutType == LayoutType.MORE_SYMBOLS) baseLabel else "${baseLabel}_more"
-            val savedMore = saveSingleLayout(LayoutType.MORE_SYMBOLS, compiledMore, moreSymbolsLayoutName, moreDisplay) ?: return false
-            saved[LayoutType.MORE_SYMBOLS] = savedMore
+        // 3. Secondary layouts (save ONLY modified pages, or primary page if opened directly and saved)
+        for (type in STUDIO_SECONDARY_TYPES) {
+            val ctrl = secondaryControllers[type] ?: continue
+            if (ctrl.isDirty || (primaryLayoutType == type && saved.isEmpty())) {
+                val compiled = VisualLayoutSerializer.compileToHeliBoardJson(ctrl.state)
+                val suffix = type.name.lowercase(Locale.US)
+                val display = if (primaryLayoutType == type) baseLabel else "${baseLabel}_$suffix"
+                val origName = secondaryNames[type] ?: ""
+                val savedName = saveSingleLayout(type, compiled, origName, display) ?: return false
+                saved[type] = savedName
+            }
         }
 
         if (saved.isNotEmpty()) {
@@ -357,42 +360,38 @@ fun VisualLayoutStudioDialog(
                     onTestClick = { showTestDialog = true },
                     onCodeEditorClick = {
                         val (codeType, codeName, compiled) = when {
-                            activePage == StudioPage.MAIN && selectedBottomKey != null -> Triple(
+                            selectedFunctionalKey != null -> Triple(
                                 LayoutType.FUNCTIONAL,
                                 functionalLayoutName,
                                 FunctionalLayoutSerializer.compileFunctionalJson(rawFunctionalContent, mainController.state.bottomKeys)
                             )
-                            activePage == StudioPage.SYMBOLS -> Triple(
-                                LayoutType.SYMBOLS,
-                                symbolsLayoutName,
-                                VisualLayoutSerializer.compileToHeliBoardJson(symbolsController.state)
-                            )
-                            activePage == StudioPage.MORE_SYMBOLS -> Triple(
-                                LayoutType.MORE_SYMBOLS,
-                                moreSymbolsLayoutName,
-                                VisualLayoutSerializer.compileToHeliBoardJson(moreSymbolsController.state)
-                            )
-                            else -> Triple(
+                            activePage == StudioPage.MAIN || activePage == StudioPage.SHIFT -> Triple(
                                 LayoutType.MAIN,
                                 mainLayoutName,
                                 VisualLayoutSerializer.compileToHeliBoardJson(mainController.state)
                             )
+                            else -> {
+                                val t = activePage.toLayoutType()
+                                Triple(
+                                    t,
+                                    secondaryNames[t] ?: initialLayoutName,
+                                    VisualLayoutSerializer.compileToHeliBoardJson(pageController.state)
+                                )
+                            }
                         }
                         onOpenCodeEditor(codeType, codeName, compiled, layoutDisplayName)
                     },
                     onSaveClick = { saveAllLayouts(dismissAfter = true) },
                 )
 
-                // ── Compact Studio Page Switcher (Main | Shift | Symbols | More) ──
+                // ── Horizontally Scrollable All-Pages Switcher (LazyRow) ────
                 StudioPageSwitcherRow(
                     activePage = activePage,
                     showShiftPage = hasShiftLayer,
                     onSelectPage = { page ->
                         activePage = page
-                        if (page == StudioPage.SHIFT && mainController.state.selectedBottomKeyId != null) {
-                            mainController.state.rows.firstOrNull()?.keys?.firstOrNull()?.id?.let {
-                                applyChange { mainController.selectKey(it) }
-                            }
+                        if (!page.takesBottomFunctionalRow() || page == StudioPage.SHIFT) {
+                            applyChange { mainController.clearBottomKeySelection() }
                         }
                     },
                 )
@@ -409,56 +408,56 @@ fun VisualLayoutStudioDialog(
                     onPickTool = { preset ->
                         applyChange {
                             when {
-                                selectedBottomKey != null && inspectorMode == InspectorMode.POPUPS ->
-                                    activeController.addPopupToSelectedBottomKey(preset.jsonLabel, VisualKeyType.ACTION)
-                                selectedBottomKey != null ->
-                                    activeController.assignTool(preset)
+                                selectedFunctionalKey != null && inspectorMode == InspectorMode.POPUPS ->
+                                    mainController.addPopupToSelectedBottomKey(preset.jsonLabel, VisualKeyType.ACTION)
+                                selectedFunctionalKey != null ->
+                                    mainController.assignTool(preset)
                                 inspectorMode == InspectorMode.POPUPS ->
-                                    activeController.addToolPopupToSelected(preset)
+                                    pageController.addToolPopupToSelected(preset)
                                 else ->
-                                    activeController.assignTool(preset, shiftLayer = isShiftPage)
+                                    pageController.assignTool(preset, shiftLayer = isShiftPage)
                             }
                         }
                     },
                     onPickEmoji = { emoji ->
                         applyChange {
                             when {
-                                selectedBottomKey != null && inspectorMode == InspectorMode.POPUPS ->
-                                    activeController.addPopupToSelectedBottomKey(emoji, VisualKeyType.EMOJI)
-                                selectedBottomKey != null ->
-                                    activeController.assignEmoji(emoji)
+                                selectedFunctionalKey != null && inspectorMode == InspectorMode.POPUPS ->
+                                    mainController.addPopupToSelectedBottomKey(emoji, VisualKeyType.EMOJI)
+                                selectedFunctionalKey != null ->
+                                    mainController.assignEmoji(emoji)
                                 inspectorMode == InspectorMode.POPUPS ->
-                                    activeController.addPopupToSelected(emoji, VisualKeyType.EMOJI, activePopupSource)
+                                    pageController.addPopupToSelected(emoji, VisualKeyType.EMOJI, activePopupSource)
                                 else ->
-                                    activeController.assignEmoji(emoji, shiftLayer = isShiftPage)
+                                    pageController.assignEmoji(emoji, shiftLayer = isShiftPage)
                             }
                         }
                     },
                     onPickChar = { ch ->
                         applyChange {
                             when {
-                                selectedBottomKey != null && inspectorMode == InspectorMode.POPUPS ->
-                                    activeController.addPopupToSelectedBottomKey(ch, VisualKeyType.CHARACTER)
-                                selectedBottomKey != null ->
-                                    activeController.assignCharacter(ch)
+                                selectedFunctionalKey != null && inspectorMode == InspectorMode.POPUPS ->
+                                    mainController.addPopupToSelectedBottomKey(ch, VisualKeyType.CHARACTER)
+                                selectedFunctionalKey != null ->
+                                    mainController.assignCharacter(ch)
                                 inspectorMode == InspectorMode.POPUPS ->
-                                    activeController.addPopupToSelected(ch, VisualKeyType.CHARACTER, activePopupSource)
+                                    pageController.addPopupToSelected(ch, VisualKeyType.CHARACTER, activePopupSource)
                                 else ->
-                                    activeController.assignCharacter(ch, shiftLayer = isShiftPage)
+                                    pageController.assignCharacter(ch, shiftLayer = isShiftPage)
                             }
                         }
                     },
                     onApplyPhrase = { phrase ->
                         applyChange {
                             when {
-                                selectedBottomKey != null && inspectorMode == InspectorMode.POPUPS ->
-                                    activeController.addPopupToSelectedBottomKey(phrase, VisualKeyType.PHRASE)
-                                selectedBottomKey != null ->
-                                    activeController.assignPhrase(phrase)
+                                selectedFunctionalKey != null && inspectorMode == InspectorMode.POPUPS ->
+                                    mainController.addPopupToSelectedBottomKey(phrase, VisualKeyType.PHRASE)
+                                selectedFunctionalKey != null ->
+                                    mainController.assignPhrase(phrase)
                                 inspectorMode == InspectorMode.POPUPS ->
-                                    activeController.addPopupToSelected(phrase, VisualKeyType.PHRASE, activePopupSource)
+                                    pageController.addPopupToSelected(phrase, VisualKeyType.PHRASE, activePopupSource)
                                 else ->
-                                    activeController.assignPhrase(phrase, shiftLayer = isShiftPage)
+                                    pageController.assignPhrase(phrase, shiftLayer = isShiftPage)
                             }
                         }
                     },
@@ -466,71 +465,89 @@ fun VisualLayoutStudioDialog(
 
                 HorizontalDivider()
 
-                // ── Middle Section: Key / Bottom-Row Inspector ──────────────
-                if (selectedBottomKey != null) {
+                // ── Middle Section: Key / Functional-Key Inspector ──────────
+                if (selectedFunctionalKey != null) {
                     BottomKeyInspectorPanel(
                         mode = inspectorMode,
-                        selectedBottomKey = selectedBottomKey,
-                        activeContext = studioState.activeBottomContext,
+                        selectedBottomKey = selectedFunctionalKey,
+                        activeContext = functionalState.activeBottomContext,
+                        activePage = activePage,
+                        popupResolver = popupResolver,
                         onModeChange = { inspectorMode = it },
-                        onContextChange = { c -> applyChange { activeController.setBottomContext(c) } },
-                        onWidthChange = { w -> applyChange { activeController.setSelectedBottomKeyWidth(w) } },
-                        onSetAutoWidth = { applyChange { activeController.setSelectedBottomKeyAutoWidth() } },
-                        onResetWidth = { applyChange { activeController.resetSelectedBottomKeyWidth() } },
-                        onRemovePopup = { id -> applyChange { activeController.removePopupFromSelectedBottomKey(id) } },
-                        onReorderPopup = { id, delta -> applyChange { activeController.reorderPopupInSelectedBottomKey(id, delta) } },
-                        onResetContext = { applyChange { activeController.resetSelectedBottomContext() } },
-                        onResetKey = { applyChange { activeController.resetSelectedBottomKey() } },
+                        onContextChange = { c -> applyChange { mainController.setBottomContext(c) } },
+                        onWidthChange = { w -> applyChange { mainController.setSelectedBottomKeyWidth(w) } },
+                        onSetAutoWidth = { applyChange { mainController.setSelectedBottomKeyAutoWidth() } },
+                        onResetWidth = { applyChange { mainController.resetSelectedBottomKeyWidth() } },
+                        onRemovePopup = { id -> applyChange { mainController.removePopupFromSelectedBottomKey(id) } },
+                        onReorderPopup = { id, delta -> applyChange { mainController.reorderPopupInSelectedBottomKey(id, delta) } },
+                        onResetContext = { applyChange { mainController.resetSelectedBottomContext() } },
+                        onResetKey = { applyChange { mainController.resetSelectedBottomKey() } },
                     )
                 } else {
                     StudioInspectorPanel(
                         mode = inspectorMode,
                         selectedKey = selectedKey,
                         isShiftLayer = isShiftPage,
+                        currencySymbol = currencySymbol,
                         activePopupSource = activePopupSource,
                         onModeChange = { inspectorMode = it },
                         onActivePopupSourceChange = { activePopupSource = it },
-                        onWidthChange = { w -> applyChange { activeController.setSelectedKeyWidth(w) } },
-                        onResetWidth = { applyChange { activeController.resetSelectedKeyWidth() } },
-                        onRemovePopup = { src, id -> applyChange { activeController.removePopupFromSelected(src, id) } },
-                        onReorderPopup = { src, id, delta -> applyChange { activeController.reorderPopupInSelected(src, id, delta) } },
-                        onSetPrimaryHint = { id -> applyChange { activeController.setPrimaryHintPopupOnSelected(id) } },
-                        onResetPopups = { applyChange { activeController.resetSelectedKeyPopups() } },
+                        onWidthChange = { w -> applyChange { pageController.setSelectedKeyWidth(w) } },
+                        onResetWidth = { applyChange { pageController.resetSelectedKeyWidth() } },
+                        onRemovePopup = { src, id -> applyChange { pageController.removePopupFromSelected(src, id) } },
+                        onReorderPopup = { src, id, delta -> applyChange { pageController.reorderPopupInSelected(src, id, delta) } },
+                        onSetPrimaryHint = { id -> applyChange { pageController.setPrimaryHintPopupOnSelected(id) } },
+                        onResetPopups = { applyChange { pageController.resetSelectedKeyPopups() } },
                     )
                 }
 
                 // ── Compact Editor Action Bar ───────────────────────────────
-                val isPrimaryKeySelected = selectedBottomKey == null
+                val isPrimaryKeySelected = selectedFunctionalKey == null
                 StudioActionBar(
-                    canUndo = activeController.canUndo,
-                    canRedo = activeController.canRedo,
+                    canUndo = effectiveController.canUndo,
+                    canRedo = effectiveController.canRedo,
                     canAddKey = isPrimaryKeySelected,
-                    canDeleteKey = isPrimaryKeySelected && studioState.totalKeyCount() > 1,
-                    canAddRow = isPrimaryKeySelected && studioState.rows.size < VisualLayoutStudioController.MAX_ROWS,
-                    canDeleteRow = isPrimaryKeySelected && studioState.rows.size > 1,
+                    canDeleteKey = isPrimaryKeySelected && pageState.totalKeyCount() > 1,
+                    canAddRow = isPrimaryKeySelected && pageState.rows.size < VisualLayoutStudioController.MAX_ROWS,
+                    canDeleteRow = isPrimaryKeySelected && pageState.rows.size > 1,
                     canMove = isPrimaryKeySelected,
-                    onUndo = { applyChange { activeController.undo() } },
-                    onRedo = { applyChange { activeController.redo() } },
-                    onAddKey = { applyChange { activeController.addKeyAfterSelected() } },
-                    onDeleteKey = { applyChange { activeController.deleteSelectedKey() } },
-                    onAddRow = { applyChange { activeController.addRow() } },
-                    onDeleteRow = { applyChange { activeController.deleteSelectedRow() } },
-                    onReset = { applyChange { activeController.reset() } },
-                    onMoveLeft = { applyChange { activeController.moveSelectedKey(-1, 0) } },
-                    onMoveRight = { applyChange { activeController.moveSelectedKey(1, 0) } },
-                    onMoveUp = { applyChange { activeController.moveSelectedKey(0, -1) } },
-                    onMoveDown = { applyChange { activeController.moveSelectedKey(0, 1) } },
+                    onUndo = { applyChange { effectiveController.undo() } },
+                    onRedo = { applyChange { effectiveController.redo() } },
+                    onAddKey = { applyChange { pageController.addKeyAfterSelected() } },
+                    onDeleteKey = { applyChange { pageController.deleteSelectedKey() } },
+                    onAddRow = { applyChange { pageController.addRow() } },
+                    onDeleteRow = { applyChange { pageController.deleteSelectedRow() } },
+                    onReset = { applyChange { effectiveController.reset() } },
+                    onMoveLeft = { applyChange { pageController.moveSelectedKey(-1, 0) } },
+                    onMoveRight = { applyChange { pageController.moveSelectedKey(1, 0) } },
+                    onMoveUp = { applyChange { pageController.moveSelectedKey(0, -1) } },
+                    onMoveDown = { applyChange { pageController.moveSelectedKey(0, 1) } },
                 )
 
-                // ── Bottom Section: Taller Interactive WYSIWYG Keyboard Canvas ──
+                // ── Bottom Section: 1:1 Interactive WYSIWYG Keyboard Canvas ──
                 StudioKeyboardCanvas(
-                    state = studioState,
-                    isShiftLayer = isShiftPage,
-                    showInteractiveBottomRow = activePage == StudioPage.MAIN && studioState.bottomKeys.isNotEmpty(),
-                    onSelectKey = { id -> applyChange { activeController.selectKey(id) } },
-                    onSelectBottomKey = { id -> applyChange { activeController.selectBottomKey(id) } },
+                    state = pageState,
+                    functionalKeys = functionalState.bottomKeys,
+                    selectedFunctionalKeyId = selectedFunctionalKey?.id,
+                    activeBottomContext = functionalState.activeBottomContext,
+                    activePage = activePage,
+                    hasNoShiftKey = hasNoShiftKey,
+                    currencySymbol = currencySymbol,
+                    popupResolver = popupResolver,
+                    onSelectKey = { id ->
+                        applyChange {
+                            mainController.clearBottomKeySelection()
+                            pageController.selectKey(id)
+                        }
+                    },
+                    onSelectFunctionalKey = { id ->
+                        applyChange { mainController.selectBottomKey(id) }
+                    },
                     onMoveKeyTo = { srcId, dstRow, dstIdx ->
-                        applyChange { activeController.moveKeyTo(srcId, dstRow, dstIdx) }
+                        applyChange {
+                            mainController.clearBottomKeySelection()
+                            pageController.moveKeyTo(srcId, dstRow, dstIdx)
+                        }
                     },
                 )
             }
@@ -675,21 +692,27 @@ private fun StudioPageSwitcherRow(
     showShiftPage: Boolean,
     onSelectPage: (StudioPage) -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 10.dp, vertical = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        val pages = buildList {
+    val pages = remember(showShiftPage) {
+        buildList {
             add(StudioPage.MAIN to R.string.visual_studio_page_main)
             if (showShiftPage) add(StudioPage.SHIFT to R.string.visual_studio_page_shift)
             add(StudioPage.SYMBOLS to R.string.visual_studio_page_symbols)
             add(StudioPage.MORE_SYMBOLS to R.string.visual_studio_page_more_symbols)
+            add(StudioPage.NUMBER_ROW to R.string.visual_studio_page_number_row)
+            add(StudioPage.NUMBER to R.string.visual_studio_page_number)
+            add(StudioPage.NUMPAD to R.string.visual_studio_page_numpad)
+            add(StudioPage.PHONE to R.string.visual_studio_page_phone)
+            add(StudioPage.PHONE_SYMBOLS to R.string.visual_studio_page_phone_symbols)
+            add(StudioPage.DPAD to R.string.visual_studio_page_dpad)
         }
-        pages.forEach { (page, labelRes) ->
+    }
+    LazyRow(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        items(pages, key = { it.first.name }) { (page, labelRes) ->
             FilterChip(
                 selected = activePage == page,
                 onClick = { onSelectPage(page) },
@@ -824,6 +847,9 @@ private fun StudioPickerPalette(
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     items(StudioToolPresets.all, key = { it.jsonLabel }) { preset ->
+                        val title = if (preset.jsonLabel == StudioToolPresets.PLACEHOLDER_LABEL) {
+                            stringResource(R.string.visual_studio_placeholder)
+                        } else preset.title
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant,
@@ -839,7 +865,7 @@ private fun StudioPickerPalette(
                                 if (preset.iconResId != null) {
                                     Icon(
                                         painter = painterResource(preset.iconResId),
-                                        contentDescription = preset.title,
+                                        contentDescription = title,
                                         tint = MaterialTheme.colorScheme.onSurface,
                                         modifier = Modifier
                                             .size(20.dp)
@@ -855,7 +881,7 @@ private fun StudioPickerPalette(
                                 }
                                 Spacer(Modifier.height(3.dp))
                                 Text(
-                                    text = preset.title,
+                                    text = title,
                                     fontSize = 11.sp,
                                     lineHeight = 13.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -978,6 +1004,8 @@ private fun BottomKeyInspectorPanel(
     mode: InspectorMode,
     selectedBottomKey: VisualBottomKey,
     activeContext: BottomRowContext,
+    activePage: StudioPage,
+    popupResolver: PopupSourceResolver?,
     onModeChange: (InspectorMode) -> Unit,
     onContextChange: (BottomRowContext) -> Unit,
     onWidthChange: (Float) -> Unit,
@@ -1001,7 +1029,6 @@ private fun BottomKeyInspectorPanel(
             .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        // Context pills (Normal | URL | Email) when supported
         if (selectedBottomKey.supportsContexts) {
             Row(
                 modifier = Modifier
@@ -1033,7 +1060,6 @@ private fun BottomKeyInspectorPanel(
             }
         }
 
-        // Mode switcher: [Main Key] [Popups (N)] + [Reset key]
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -1067,7 +1093,6 @@ private fun BottomKeyInspectorPanel(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                // Bottom key preview card
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = MaterialTheme.colorScheme.primaryContainer,
@@ -1077,7 +1102,7 @@ private fun BottomKeyInspectorPanel(
                         .height(44.dp),
                 ) {
                     Box(modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp)) {
-                        val iconRes = selectedBottomKey.displayIconResId(effectiveContext)
+                        val iconRes = selectedBottomKey.displayIconResId(effectiveContext, activePage)
                         if (iconRes != null) {
                             Icon(
                                 painter = painterResource(iconRes),
@@ -1085,12 +1110,12 @@ private fun BottomKeyInspectorPanel(
                                 tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                 modifier = Modifier
                                     .size(20.dp)
-                                    .rotate(selectedBottomKey.displayIconRotationDegrees(effectiveContext))
+                                    .rotate(selectedBottomKey.displayIconRotationDegrees(effectiveContext, activePage))
                                     .align(Alignment.Center),
                             )
                         } else {
                             Text(
-                                text = selectedBottomKey.displayCapLabel(effectiveContext),
+                                text = selectedBottomKey.displayCapLabel(effectiveContext, activePage, popupResolver),
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -1102,7 +1127,6 @@ private fun BottomKeyInspectorPanel(
                     }
                 }
 
-                // Width slider + Auto (Fill) toggle for Space / bottom keys
                 Column(modifier = Modifier.weight(1f)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1162,7 +1186,7 @@ private fun BottomKeyInspectorPanel(
                                 onWidthChange(snapped)
                             },
                             valueRange = VisualLayoutSerializer.MIN_RELATIVE_WIDTH..VisualLayoutSerializer.MAX_RELATIVE_WIDTH,
-                            steps = 24,
+                            steps = 27,
                             modifier = Modifier
                                 .weight(1f)
                                 .height(28.dp),
@@ -1184,7 +1208,6 @@ private fun BottomKeyInspectorPanel(
                 }
             }
         } else {
-            // Per-context popups row
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     text = stringResource(R.string.visual_studio_popup_tap_hint),
@@ -1231,7 +1254,7 @@ private fun BottomKeyInspectorPanel(
                                         )
                                     }
                                     Text(
-                                        text = item.displayLabel(),
+                                        text = item.displayLabel(popupResolver?.currencySymbol ?: "$"),
                                         fontSize = 13.sp,
                                         fontWeight = if (idx == 0) FontWeight.Bold else FontWeight.Medium,
                                         color = if (idx == 0) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
@@ -1271,6 +1294,7 @@ private fun StudioInspectorPanel(
     mode: InspectorMode,
     selectedKey: VisualKey?,
     isShiftLayer: Boolean,
+    currencySymbol: String,
     activePopupSource: VisualPopupSource,
     onModeChange: (InspectorMode) -> Unit,
     onActivePopupSourceChange: (VisualPopupSource) -> Unit,
@@ -1282,6 +1306,7 @@ private fun StudioInspectorPanel(
     onResetPopups: () -> Unit,
 ) {
     val popupCount = selectedKey?.popups?.totalCount() ?: 0
+    val isPlaceholder = selectedKey?.keyType == VisualKeyType.PLACEHOLDER
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1294,19 +1319,19 @@ private fun StudioInspectorPanel(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             FilterChip(
-                selected = mode == InspectorMode.MAIN_KEY,
+                selected = mode == InspectorMode.MAIN_KEY || isPlaceholder,
                 onClick = { onModeChange(InspectorMode.MAIN_KEY) },
                 label = { Text(stringResource(R.string.visual_studio_mode_main), fontSize = 12.sp) },
                 modifier = Modifier.height(30.dp),
             )
-            if (!isShiftLayer) {
+            if (!isShiftLayer && !isPlaceholder) {
                 FilterChip(
                     selected = mode == InspectorMode.POPUPS,
                     onClick = { onModeChange(InspectorMode.POPUPS) },
                     label = { Text("${stringResource(R.string.visual_studio_mode_popups)} ($popupCount)", fontSize = 12.sp) },
                     modifier = Modifier.height(30.dp),
                 )
-            } else {
+            } else if (isShiftLayer) {
                 Text(
                     text = stringResource(R.string.visual_studio_shift_layer_hint),
                     style = MaterialTheme.typography.labelSmall,
@@ -1314,7 +1339,7 @@ private fun StudioInspectorPanel(
                 )
             }
             Spacer(Modifier.weight(1f))
-            if (!isShiftLayer && mode == InspectorMode.POPUPS && selectedKey != null) {
+            if (!isShiftLayer && !isPlaceholder && mode == InspectorMode.POPUPS && selectedKey != null) {
                 TextButton(
                     onClick = onResetPopups,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
@@ -1327,16 +1352,18 @@ private fun StudioInspectorPanel(
 
         Spacer(Modifier.height(4.dp))
 
-        if (isShiftLayer || mode == InspectorMode.MAIN_KEY) {
+        if (isShiftLayer || isPlaceholder || mode == InspectorMode.MAIN_KEY) {
             MainKeyWidthInspector(
                 selectedKey = selectedKey,
                 isShiftLayer = isShiftLayer,
+                currencySymbol = currencySymbol,
                 onWidthChange = onWidthChange,
                 onResetWidth = onResetWidth,
             )
         } else {
             MultiSourcePopupInspector(
                 selectedKey = selectedKey,
+                currencySymbol = currencySymbol,
                 activePopupSource = activePopupSource,
                 onActivePopupSourceChange = onActivePopupSourceChange,
                 onRemovePopup = onRemovePopup,
@@ -1351,6 +1378,7 @@ private fun StudioInspectorPanel(
 private fun MainKeyWidthInspector(
     selectedKey: VisualKey?,
     isShiftLayer: Boolean,
+    currencySymbol: String,
     onWidthChange: (Float) -> Unit,
     onResetWidth: () -> Unit,
 ) {
@@ -1371,37 +1399,46 @@ private fun MainKeyWidthInspector(
                 .height(44.dp),
         ) {
             Box(modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp)) {
-                val hint = if (isShiftLayer) selectedKey?.label else selectedKey?.popups?.primaryHintLabel()
-                if (hint != null) {
-                    Text(
-                        text = hint,
-                        fontSize = 9.sp,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f),
-                        maxLines = 1,
-                        modifier = Modifier.align(Alignment.TopEnd).padding(top = 2.dp),
-                    )
-                }
-                val iconRes = selectedKey?.displayIconResId(isShiftLayer)
-                if (iconRes != null) {
+                if (selectedKey?.keyType == VisualKeyType.PLACEHOLDER) {
                     Icon(
-                        painter = painterResource(iconRes),
-                        contentDescription = selectedKey.label,
+                        painter = painterResource(R.drawable.ic_studio_placeholder),
+                        contentDescription = stringResource(R.string.visual_studio_placeholder),
                         tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier
-                            .size(20.dp)
-                            .rotate(selectedKey.displayIconRotationDegrees(isShiftLayer))
-                            .align(Alignment.Center),
+                        modifier = Modifier.size(20.dp).align(Alignment.Center),
                     )
                 } else {
-                    Text(
-                        text = selectedKey?.displayCapLabel(isShiftLayer) ?: "—",
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.align(Alignment.Center),
-                    )
+                    val hint = if (isShiftLayer) selectedKey?.label else selectedKey?.popups?.primaryHintLabel(currencySymbol)
+                    if (hint != null) {
+                        Text(
+                            text = hint,
+                            fontSize = 9.sp,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f),
+                            maxLines = 1,
+                            modifier = Modifier.align(Alignment.TopEnd).padding(top = 2.dp),
+                        )
+                    }
+                    val iconRes = selectedKey?.displayIconResId(isShiftLayer)
+                    if (iconRes != null) {
+                        Icon(
+                            painter = painterResource(iconRes),
+                            contentDescription = selectedKey.label,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier
+                                .size(20.dp)
+                                .rotate(selectedKey.displayIconRotationDegrees(isShiftLayer))
+                                .align(Alignment.Center),
+                        )
+                    } else {
+                        Text(
+                            text = selectedKey?.displayCapLabel(isShiftLayer, currencySymbol) ?: "—",
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.align(Alignment.Center),
+                        )
+                    }
                 }
             }
         }
@@ -1453,7 +1490,7 @@ private fun MainKeyWidthInspector(
                         onWidthChange(snapped)
                     },
                     valueRange = VisualLayoutSerializer.MIN_RELATIVE_WIDTH..VisualLayoutSerializer.MAX_RELATIVE_WIDTH,
-                    steps = 24,
+                    steps = 27,
                     enabled = selectedKey != null,
                     modifier = Modifier
                         .weight(1f)
@@ -1480,6 +1517,7 @@ private fun MainKeyWidthInspector(
 @Composable
 private fun MultiSourcePopupInspector(
     selectedKey: VisualKey?,
+    currencySymbol: String,
     activePopupSource: VisualPopupSource,
     onActivePopupSourceChange: (VisualPopupSource) -> Unit,
     onRemovePopup: (VisualPopupSource, String) -> Unit,
@@ -1507,6 +1545,7 @@ private fun MultiSourcePopupInspector(
             title = stringResource(R.string.visual_studio_popup_source_layout),
             source = VisualPopupSource.LAYOUT,
             items = popups.layoutPopups,
+            currencySymbol = currencySymbol,
             primaryHintId = primaryId,
             isActiveTarget = activePopupSource == VisualPopupSource.LAYOUT,
             canReorder = true,
@@ -1521,6 +1560,7 @@ private fun MultiSourcePopupInspector(
             title = stringResource(R.string.visual_studio_popup_source_language),
             source = VisualPopupSource.LANGUAGE,
             items = popups.languagePopups,
+            currencySymbol = currencySymbol,
             primaryHintId = primaryId,
             isActiveTarget = activePopupSource == VisualPopupSource.LANGUAGE,
             canReorder = true,
@@ -1535,6 +1575,7 @@ private fun MultiSourcePopupInspector(
             title = stringResource(R.string.visual_studio_popup_source_number),
             source = VisualPopupSource.NUMBER_ROW,
             items = listOfNotNull(popups.numberPopup),
+            currencySymbol = currencySymbol,
             primaryHintId = primaryId,
             isActiveTarget = activePopupSource == VisualPopupSource.NUMBER_ROW,
             canReorder = false,
@@ -1549,6 +1590,7 @@ private fun MultiSourcePopupInspector(
             title = stringResource(R.string.visual_studio_popup_source_symbols),
             source = VisualPopupSource.SYMBOLS,
             items = listOfNotNull(popups.symbolPopup),
+            currencySymbol = currencySymbol,
             primaryHintId = primaryId,
             isActiveTarget = activePopupSource == VisualPopupSource.SYMBOLS,
             canReorder = false,
@@ -1566,6 +1608,7 @@ private fun PopupSourceRow(
     title: String,
     @Suppress("UNUSED_PARAMETER") source: VisualPopupSource,
     items: List<VisualPopupItem>,
+    currencySymbol: String,
     primaryHintId: String?,
     isActiveTarget: Boolean,
     canReorder: Boolean,
@@ -1631,7 +1674,7 @@ private fun PopupSourceRow(
                             )
                         }
                         Text(
-                            text = if (isPrimary) "★ ${item.displayLabel()}" else item.displayLabel(),
+                            text = if (isPrimary) "★ ${item.displayLabel(currencySymbol)}" else item.displayLabel(currencySymbol),
                             fontSize = 13.sp,
                             fontWeight = if (isPrimary) FontWeight.Bold else FontWeight.Medium,
                             color = if (isPrimary) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
@@ -1754,12 +1797,18 @@ private fun ActionChipButton(
 @Composable
 private fun StudioKeyboardCanvas(
     state: VisualLayoutState,
-    isShiftLayer: Boolean,
-    showInteractiveBottomRow: Boolean,
+    functionalKeys: List<VisualBottomKey>,
+    selectedFunctionalKeyId: String?,
+    activeBottomContext: BottomRowContext,
+    activePage: StudioPage,
+    hasNoShiftKey: Boolean,
+    currencySymbol: String,
+    popupResolver: PopupSourceResolver?,
     onSelectKey: (String) -> Unit,
-    onSelectBottomKey: (String) -> Unit,
+    onSelectFunctionalKey: (String) -> Unit,
     onMoveKeyTo: (sourceKeyId: String, targetRowIndex: Int, targetKeyIndex: Int) -> Unit,
 ) {
+    val isShiftLayer = activePage == StudioPage.SHIFT
     val rowBounds = remember { mutableStateMapOf<Int, Rect>() }
     val keyBounds = remember { mutableStateMapOf<String, Rect>() }
     var canvasOrigin by remember { mutableStateOf(Offset.Zero) }
@@ -1767,6 +1816,16 @@ private fun StudioKeyboardCanvas(
     var draggingKeyId by remember { mutableStateOf<String?>(null) }
     var dragFingerRoot by remember { mutableStateOf(Offset.Zero) }
     var dropTarget by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+
+    val shiftSideKey = functionalKeys.firstOrNull { it.functionalRow == 0 && it.role == BottomKeyRole.SHIFT_SIDE }
+    val deleteSideKey = functionalKeys.firstOrNull { it.functionalRow == 0 && it.role == BottomKeyRole.DELETE_SIDE }
+    val bottomRowKeys = functionalKeys.filter { it.functionalRow == 1 }
+
+    val showLeftShiftOnLastRow = activePage.takesSideFunctionalKeys() && shiftSideKey != null && (
+        activePage == StudioPage.SYMBOLS || activePage == StudioPage.MORE_SYMBOLS || !hasNoShiftKey
+    )
+    val showRightDeleteOnLastRow = activePage.takesSideFunctionalKeys() && deleteSideKey != null
+    val showBottomRow = activePage.takesBottomFunctionalRow() && bottomRowKeys.isNotEmpty()
 
     fun resolveDropTarget(fingerRoot: Offset): Pair<Int, Int>? {
         val targetRow = rowBounds.entries.minByOrNull { (_, rect) ->
@@ -1801,6 +1860,7 @@ private fun StudioKeyboardCanvas(
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             state.rows.forEachIndexed { rowIdx, row ->
+                val isLastRow = rowIdx == state.rows.lastIndex
                 val isDropRow = dropTarget?.first == rowIdx
                 Row(
                     modifier = Modifier
@@ -1818,22 +1878,41 @@ private fun StudioKeyboardCanvas(
                     horizontalArrangement = Arrangement.spacedBy(3.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    // Functional Row 0 Left Edge: Shift (Main if !NoShiftKey) / =\< (Symbols) / ?123 (More Symbols)
+                    if (isLastRow && showLeftShiftOnLastRow && shiftSideKey != null) {
+                        FunctionalKeyCap(
+                            bk = shiftSideKey,
+                            isSelected = shiftSideKey.id == selectedFunctionalKeyId,
+                            activeContext = activeBottomContext,
+                            activePage = activePage,
+                            popupResolver = popupResolver,
+                            modifier = Modifier
+                                .weight(shiftSideKey.width.coerceIn(0.5f, 3.0f))
+                                .fillMaxSize(),
+                            onClick = { onSelectFunctionalKey(shiftSideKey.id) },
+                        )
+                    }
+
                     row.keys.forEachIndexed { keyIdx, key ->
-                        val isSelected = key.id == state.selectedKeyId
+                        val isSelected = selectedFunctionalKeyId == null && key.id == state.selectedKeyId
                         val isDragging = key.id == draggingKeyId
-                        val weight = key.width.let { if (it <= 0f) 1.0f else it }.coerceIn(0.5f, 3.0f)
+                        val weight = key.width.let { if (it <= 0f) 1.0f else it }.coerceIn(VisualLayoutSerializer.MIN_RELATIVE_WIDTH, VisualLayoutSerializer.MAX_RELATIVE_WIDTH)
                         val isDropSlot = dropTarget?.first == rowIdx && dropTarget?.second == keyIdx
-                        val cornerHint = if (isShiftLayer) key.label else key.popups.primaryHintLabel()
+                        val isPlaceholder = key.keyType == VisualKeyType.PLACEHOLDER
+                        val cornerHint = if (isShiftLayer) key.label else key.popups.primaryHintLabel(currencySymbol)
                         val iconRes = key.displayIconResId(isShiftLayer)
+                        val dashColor = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
 
                         Surface(
                             shape = RoundedCornerShape(8.dp),
                             color = when {
+                                isPlaceholder -> if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f) else Color.Transparent
                                 isSelected -> MaterialTheme.colorScheme.primaryContainer
                                 key.keyType == VisualKeyType.ACTION -> MaterialTheme.colorScheme.secondaryContainer
                                 else -> MaterialTheme.colorScheme.surfaceContainerHighest
                             },
                             border = when {
+                                isPlaceholder -> null
                                 isDropSlot -> BorderStroke(2.dp, MaterialTheme.colorScheme.tertiary)
                                 isSelected -> BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
                                 else -> BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
@@ -1842,6 +1921,18 @@ private fun StudioKeyboardCanvas(
                                 .weight(weight)
                                 .fillMaxSize()
                                 .alpha(if (isDragging) 0.35f else 1f)
+                                .then(
+                                    if (isPlaceholder) Modifier.drawBehind {
+                                        drawRoundRect(
+                                            color = dashColor,
+                                            cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx()),
+                                            style = Stroke(
+                                                width = if (isSelected) 2.dp.toPx() else 1.25.dp.toPx(),
+                                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f),
+                                            ),
+                                        )
+                                    } else Modifier
+                                )
                                 .onGloballyPositioned { coords -> keyBounds[key.id] = coords.boundsInRoot() }
                                 .clickable { onSelectKey(key.id) }
                                 .pointerInput(key.id, state.rows.size) {
@@ -1875,52 +1966,76 @@ private fun StudioKeyboardCanvas(
                                 },
                         ) {
                             Box(modifier = Modifier.fillMaxSize().padding(horizontal = 2.dp)) {
-                                if (cornerHint != null) {
-                                    Text(
-                                        text = cornerHint,
-                                        fontSize = 10.sp,
-                                        lineHeight = 11.sp,
-                                        color = (if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
-                                        else MaterialTheme.colorScheme.onSurfaceVariant).copy(alpha = 0.78f),
-                                        maxLines = 1,
-                                        modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .padding(top = 2.dp, end = 2.dp),
-                                    )
-                                }
-                                if (iconRes != null) {
+                                if (isPlaceholder) {
                                     Icon(
-                                        painter = painterResource(iconRes),
-                                        contentDescription = key.label,
-                                        tint = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
-                                        else MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier
-                                            .size(20.dp)
-                                            .rotate(key.displayIconRotationDegrees(isShiftLayer))
-                                            .align(Alignment.Center),
+                                        painter = painterResource(R.drawable.ic_studio_placeholder),
+                                        contentDescription = stringResource(R.string.visual_studio_placeholder),
+                                        tint = dashColor.copy(alpha = 0.65f),
+                                        modifier = Modifier.size(16.dp).align(Alignment.Center),
                                     )
                                 } else {
-                                    val cap = key.displayCapLabel(isShiftLayer)
-                                    Text(
-                                        text = cap,
-                                        fontSize = if (cap.length > 3) 11.sp else 19.sp,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
-                                        else MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        textAlign = TextAlign.Center,
-                                        modifier = Modifier.align(Alignment.Center),
-                                    )
+                                    if (cornerHint != null) {
+                                        Text(
+                                            text = cornerHint,
+                                            fontSize = 10.sp,
+                                            lineHeight = 11.sp,
+                                            color = (if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
+                                            else MaterialTheme.colorScheme.onSurfaceVariant).copy(alpha = 0.78f),
+                                            maxLines = 1,
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(top = 2.dp, end = 2.dp),
+                                        )
+                                    }
+                                    if (iconRes != null) {
+                                        Icon(
+                                            painter = painterResource(iconRes),
+                                            contentDescription = key.label,
+                                            tint = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
+                                            else MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier
+                                                .size(20.dp)
+                                                .rotate(key.displayIconRotationDegrees(isShiftLayer))
+                                                .align(Alignment.Center),
+                                        )
+                                    } else {
+                                        val cap = key.displayCapLabel(isShiftLayer, currencySymbol)
+                                        Text(
+                                            text = cap,
+                                            fontSize = if (cap.length > 3) 11.sp else 19.sp,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
+                                            else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.align(Alignment.Center),
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
+
+                    // Functional Row 0 Right Edge: Delete (⌫)
+                    if (isLastRow && showRightDeleteOnLastRow && deleteSideKey != null) {
+                        FunctionalKeyCap(
+                            bk = deleteSideKey,
+                            isSelected = deleteSideKey.id == selectedFunctionalKeyId,
+                            activeContext = activeBottomContext,
+                            activePage = activePage,
+                            popupResolver = popupResolver,
+                            modifier = Modifier
+                                .weight(deleteSideKey.width.coerceIn(0.5f, 3.0f))
+                                .fillMaxSize(),
+                            onClick = { onSelectFunctionalKey(deleteSideKey.id) },
+                        )
+                    }
                 }
             }
 
-            // Phase 3: Interactive Bottom Functional Row (selectable with per-context Normal/URL/Email editing)
-            if (showInteractiveBottomRow) {
+            // Functional Row 1: Bottom Functional Row (Main, Shift, Symbols, More Symbols, D-Pad)
+            if (showBottomRow) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1928,75 +2043,22 @@ private fun StudioKeyboardCanvas(
                     horizontalArrangement = Arrangement.spacedBy(3.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    state.bottomKeys.forEach { bk ->
-                        val isSelected = bk.id == state.selectedBottomKeyId
+                    bottomRowKeys.forEach { bk ->
                         val weight = when {
                             bk.width < 0f -> 3.6f // Auto/Fill spacebar visual proportion
-                            else -> bk.width.coerceIn(0.5f, 3.0f)
+                            else -> bk.width.coerceIn(VisualLayoutSerializer.MIN_RELATIVE_WIDTH, VisualLayoutSerializer.MAX_RELATIVE_WIDTH)
                         }
-                        val cfg = bk.configFor(state.activeBottomContext)
-                        val hint = cfg.primaryHintLabel()
-                        val iconRes = bk.displayIconResId(state.activeBottomContext)
-
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = when {
-                                isSelected -> MaterialTheme.colorScheme.primaryContainer
-                                bk.role == BottomKeyRole.ACTION -> MaterialTheme.colorScheme.tertiaryContainer
-                                bk.role == BottomKeyRole.SPACE -> MaterialTheme.colorScheme.surfaceContainerHighest
-                                else -> MaterialTheme.colorScheme.secondaryContainer
-                            },
-                            border = when {
-                                isSelected -> BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
-                                bk.isEdited() -> BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f))
-                                else -> BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
-                            },
+                        FunctionalKeyCap(
+                            bk = bk,
+                            isSelected = bk.id == selectedFunctionalKeyId,
+                            activeContext = activeBottomContext,
+                            activePage = activePage,
+                            popupResolver = popupResolver,
                             modifier = Modifier
                                 .weight(weight)
-                                .fillMaxSize()
-                                .clickable { onSelectBottomKey(bk.id) },
-                        ) {
-                            Box(modifier = Modifier.fillMaxSize().padding(horizontal = 3.dp)) {
-                                if (hint != null) {
-                                    Text(
-                                        text = hint,
-                                        fontSize = 9.sp,
-                                        lineHeight = 10.sp,
-                                        color = (if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
-                                        else MaterialTheme.colorScheme.onSurfaceVariant).copy(alpha = 0.75f),
-                                        maxLines = 1,
-                                        modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .padding(top = 2.dp, end = 2.dp),
-                                    )
-                                }
-                                if (iconRes != null) {
-                                    Icon(
-                                        painter = painterResource(iconRes),
-                                        contentDescription = cfg.label,
-                                        tint = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
-                                        else MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier
-                                            .size(19.dp)
-                                            .rotate(bk.displayIconRotationDegrees(state.activeBottomContext))
-                                            .align(Alignment.Center),
-                                    )
-                                } else {
-                                    val cap = bk.displayCapLabel(state.activeBottomContext)
-                                    Text(
-                                        text = cap,
-                                        fontSize = if (cap.length > 3) 11.sp else 16.sp,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
-                                        else MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        textAlign = TextAlign.Center,
-                                        modifier = Modifier.align(Alignment.Center),
-                                    )
-                                }
-                            }
-                        }
+                                .fillMaxSize(),
+                            onClick = { onSelectFunctionalKey(bk.id) },
+                        )
                     }
                 }
             }
@@ -2015,7 +2077,8 @@ private fun StudioKeyboardCanvas(
                     .size(width = 58.dp, height = 46.dp),
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    val dragIcon = draggedKey.displayIconResId(isShiftLayer)
+                    val dragIcon = if (draggedKey.keyType == VisualKeyType.PLACEHOLDER) R.drawable.ic_studio_placeholder
+                    else draggedKey.displayIconResId(isShiftLayer)
                     if (dragIcon != null) {
                         Icon(
                             painter = painterResource(dragIcon),
@@ -2027,7 +2090,7 @@ private fun StudioKeyboardCanvas(
                         )
                     } else {
                         Text(
-                            text = draggedKey.displayCapLabel(isShiftLayer),
+                            text = draggedKey.displayCapLabel(isShiftLayer, currencySymbol),
                             color = MaterialTheme.colorScheme.onPrimary,
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold,
@@ -2035,6 +2098,78 @@ private fun StudioKeyboardCanvas(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FunctionalKeyCap(
+    bk: VisualBottomKey,
+    isSelected: Boolean,
+    activeContext: BottomRowContext,
+    activePage: StudioPage,
+    popupResolver: PopupSourceResolver?,
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
+    val cfg = bk.configFor(activeContext)
+    val hint = cfg.primaryHintLabel()
+    val iconRes = bk.displayIconResId(activeContext, activePage)
+
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = when {
+            isSelected -> MaterialTheme.colorScheme.primaryContainer
+            bk.role == BottomKeyRole.ACTION -> MaterialTheme.colorScheme.tertiaryContainer
+            bk.role == BottomKeyRole.SPACE -> MaterialTheme.colorScheme.surfaceContainerHighest
+            else -> MaterialTheme.colorScheme.secondaryContainer
+        },
+        border = when {
+            isSelected -> BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+            bk.isEdited() -> BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f))
+            else -> BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
+        },
+        modifier = modifier.clickable(onClick = onClick),
+    ) {
+        Box(modifier = Modifier.fillMaxSize().padding(horizontal = 3.dp)) {
+            if (hint != null) {
+                Text(
+                    text = hint,
+                    fontSize = 9.sp,
+                    lineHeight = 10.sp,
+                    color = (if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
+                    else MaterialTheme.colorScheme.onSurfaceVariant).copy(alpha = 0.75f),
+                    maxLines = 1,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 2.dp, end = 2.dp),
+                )
+            }
+            if (iconRes != null) {
+                Icon(
+                    painter = painterResource(iconRes),
+                    contentDescription = cfg.label,
+                    tint = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
+                    else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier
+                        .size(19.dp)
+                        .rotate(bk.displayIconRotationDegrees(activeContext, activePage))
+                        .align(Alignment.Center),
+                )
+            } else {
+                val cap = bk.displayCapLabel(activeContext, activePage, popupResolver)
+                Text(
+                    text = cap,
+                    fontSize = if (cap.length > 3) 11.sp else 16.sp,
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                    color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
+                    else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.align(Alignment.Center),
+                )
             }
         }
     }

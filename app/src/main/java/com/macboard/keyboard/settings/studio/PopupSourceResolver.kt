@@ -52,14 +52,31 @@ class PopupSourceResolver private constructor(
     }
 
     fun resolveSymbolPopup(rowIndex: Int, colIndex: Int): VisualPopupItem? {
-        val sym = symbolsRows.getOrNull(rowIndex)?.getOrNull(colIndex) ?: return null
+        val raw = symbolsRows.getOrNull(rowIndex)?.getOrNull(colIndex) ?: return null
+        val sym = resolveCurrencyLabel(raw)
         return if (sym.isNotEmpty()) VisualPopupItem(label = sym, keyType = VisualKeyType.CHARACTER) else null
     }
 
     val labelSymbol: String get() = params.mLocaleKeyboardInfos.labelSymbol.replace("\\?", "?")
+    val labelAlphabet: String get() = params.mLocaleKeyboardInfos.labelAlphabet
+    val labelShiftSymbol: String get() = params.mLocaleKeyboardInfos.getShiftSymbolLabel(false).replace("\\\\", "\\")
     val labelComma: String get() = params.mLocaleKeyboardInfos.labelComma
     val labelPeriod: String get() = params.mLocaleKeyboardInfos.labelPeriod
+    val currencySymbol: String get() = params.mLocaleKeyboardInfos.currencyKey.first
     val hasZwnjKey: Boolean get() = params.mLocaleKeyboardInfos.hasZwnjKey
+    val hasNoShiftKey: Boolean get() = params.mId.mSubtype.hasExtraValue(
+        com.macboard.keyboard.latin.common.Constants.Subtype.ExtraValue.NO_SHIFT_KEY
+    )
+
+    fun resolveCurrencyLabel(raw: String): String = when (raw) {
+        com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyLabel.CURRENCY -> currencySymbol
+        com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyLabel.CURRENCY1 -> params.mLocaleKeyboardInfos.currencyKey.second.getOrElse(0) { currencySymbol }
+        com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyLabel.CURRENCY2 -> params.mLocaleKeyboardInfos.currencyKey.second.getOrElse(1) { currencySymbol }
+        com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyLabel.CURRENCY3 -> params.mLocaleKeyboardInfos.currencyKey.second.getOrElse(2) { currencySymbol }
+        com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyLabel.CURRENCY4 -> params.mLocaleKeyboardInfos.currencyKey.second.getOrElse(3) { currencySymbol }
+        com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyLabel.CURRENCY5 -> params.mLocaleKeyboardInfos.currencyKey.second.getOrElse(4) { currencySymbol }
+        else -> raw
+    }
 
     fun resolvePunctuationPopups(): List<VisualPopupItem> {
         val raw = params.mLocaleKeyboardInfos.getPopupKeys("punctuation").orEmpty()

@@ -45,6 +45,12 @@ class VisualLayoutStudioController(
         }
     }
 
+    fun clearBottomKeySelection() {
+        if (state.selectedBottomKeyId != null) {
+            state = state.copy(selectedBottomKeyId = null)
+        }
+    }
+
     fun setBottomContext(context: BottomRowContext) {
         if (state.activeBottomContext != context) {
             state = state.copy(activeBottomContext = context)
@@ -134,6 +140,22 @@ class VisualLayoutStudioController(
     }
 
     fun assignTool(preset: ToolKeyPreset, shiftLayer: Boolean = false) {
+        if (preset.jsonLabel == StudioToolPresets.PLACEHOLDER_LABEL) {
+            if (state.selectedBottomKeyId != null) return
+            mutateSelectedKey { key ->
+                key.copy(
+                    label = StudioToolPresets.PLACEHOLDER_LABEL,
+                    outputText = null,
+                    keyCode = null,
+                    keyType = VisualKeyType.PLACEHOLDER,
+                    preservedRawNode = null,
+                    preservedPopup = null,
+                    popups = VisualKeyPopups(),
+                    contentEdited = true,
+                )
+            }
+            return
+        }
         if (state.selectedBottomKeyId != null) {
             assignBottomKeyLabel(preset.jsonLabel, VisualKeyType.ACTION)
             return

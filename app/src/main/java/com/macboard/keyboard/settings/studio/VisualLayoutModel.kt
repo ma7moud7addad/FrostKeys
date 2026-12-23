@@ -15,6 +15,7 @@ enum class VisualKeyType {
     ACTION,
     PHRASE,
     EMOJI,
+    PLACEHOLDER,
 }
 
 enum class VisualPopupSource {
@@ -32,10 +33,11 @@ data class VisualPopupItem(
     val label: String,
     val keyType: VisualKeyType = VisualKeyType.CHARACTER,
 ) {
-    fun displayLabel(): String {
+    fun displayLabel(currencySymbol: String = "$"): String {
         if (keyType == VisualKeyType.ACTION) {
             StudioToolPresets.byJsonLabel(label)?.shortCapLabel?.let { return it }
         }
+        if (label == KeyLabel.CURRENCY) return currencySymbol
         return label
     }
 }
@@ -82,10 +84,11 @@ data class VisualKeyPopups(
     }
 
     /** Top-right corner hint label displayed on the keycap preview. */
-    fun primaryHintLabel(): String? {
+    fun primaryHintLabel(currencySymbol: String = "$"): String? {
         val first = allItemsInOrder().firstOrNull() ?: return null
-        if (first.keyType == VisualKeyType.ACTION) return first.displayLabel()
-        return first.label.takeIf { it.isNotEmpty() }
+        if (first.keyType == VisualKeyType.ACTION) return first.displayLabel(currencySymbol)
+        val lbl = first.displayLabel(currencySymbol)
+        return lbl.takeIf { it.isNotEmpty() }
     }
 
     fun totalCount(): Int = allItemsInOrder().size
@@ -96,6 +99,30 @@ enum class StudioPage {
     SHIFT,
     SYMBOLS,
     MORE_SYMBOLS,
+    NUMBER_ROW,
+    NUMBER,
+    NUMPAD,
+    PHONE,
+    PHONE_SYMBOLS,
+    DPAD;
+
+    fun toLayoutType(): com.macboard.keyboard.latin.utils.LayoutType = when (this) {
+        MAIN, SHIFT -> com.macboard.keyboard.latin.utils.LayoutType.MAIN
+        SYMBOLS -> com.macboard.keyboard.latin.utils.LayoutType.SYMBOLS
+        MORE_SYMBOLS -> com.macboard.keyboard.latin.utils.LayoutType.MORE_SYMBOLS
+        NUMBER_ROW -> com.macboard.keyboard.latin.utils.LayoutType.NUMBER_ROW
+        NUMBER -> com.macboard.keyboard.latin.utils.LayoutType.NUMBER
+        NUMPAD -> com.macboard.keyboard.latin.utils.LayoutType.NUMPAD
+        PHONE -> com.macboard.keyboard.latin.utils.LayoutType.PHONE
+        PHONE_SYMBOLS -> com.macboard.keyboard.latin.utils.LayoutType.PHONE_SYMBOLS
+        DPAD -> com.macboard.keyboard.latin.utils.LayoutType.DPAD
+    }
+
+    fun takesSideFunctionalKeys(): Boolean =
+        this == MAIN || this == SHIFT || this == SYMBOLS || this == MORE_SYMBOLS
+
+    fun takesBottomFunctionalRow(): Boolean =
+        this == MAIN || this == SHIFT || this == SYMBOLS || this == MORE_SYMBOLS || this == DPAD
 }
 
 enum class BottomRowContext(val jsonField: String) {
@@ -105,6 +132,8 @@ enum class BottomRowContext(val jsonField: String) {
 }
 
 enum class BottomKeyRole {
+    SHIFT_SIDE,
+    DELETE_SIDE,
     SYMBOL_ALPHA,
     COMMA,
     SPACE,
@@ -115,7 +144,7 @@ enum class BottomKeyRole {
 }
 
 /**
- * Per-context (`Normal` / `URL` / `Email`) configuration of a single Bottom Functional Row key.
+ * Per-context (`Normal` / `URL` / `Email`) configuration of a single Functional key.
  */
 data class BottomRowContextConfig(
     val label: String,
@@ -145,12 +174,15 @@ data class BottomRowContextConfig(
 }
 
 /**
- * Editable key in the Bottom Functional Row (`?123`, Comma, Space, ZWNJ, Period, Enter/Action).
+ * Editable key in `LayoutType.FUNCTIONAL`:
+ * - [functionalRow] == 0: Row 0 side keys (`SHIFT_SIDE` on left of last row, `DELETE_SIDE` on right)
+ * - [functionalRow] == 1: Row 1 bottom functional row (`?123`/`ABC`, Comma, Space, ZWNJ, Period, Enter)
  */
 data class VisualBottomKey(
     val id: String = nextVisualId("bk"),
     val role: BottomKeyRole,
-    val width: Float, // -1f = Auto/Fill (Space), or 0.5f..3.0f
+    val functionalRow: Int = 1,
+    val width: Float, // -1f = Auto/Fill (Space), or 0.2f..3.0f
     val defaultWidth: Float,
     val widthEdited: Boolean = false,
     val supportsContexts: Boolean,
@@ -166,13 +198,32 @@ data class VisualBottomKey(
 
     fun isEdited(): Boolean = widthEdited || contexts.values.any { it.isEdited }
 
-    fun displayCapLabel(context: BottomRowContext): String {
+    fun displayCapLabel(
+        context: BottomRowContext,
+        page: StudioPage = StudioPage.MAIN,
+        resolver: PopupSourceResolver? = null,
+    ): String {
         val cfg = configFor(context)
+        if (!cfg.labelEdited) {
+            if (role == BottomKeyRole.SHIFT_SIDE) {
+                return when (page) {
+                    StudioPage.SYMBOLS -> resolver?.labelShiftSymbol ?: "=\\<"
+                    StudioPage.MORE_SYMBOLS -> resolver?.labelSymbol ?: "?123"
+                    else -> "⇧"
+                }
+            }
+            if (role == BottomKeyRole.SYMBOL_ALPHA) {
+                return when (page) {
+                    StudioPage.MAIN, StudioPage.SHIFT -> resolver?.labelSymbol ?: "?123"
+                    else -> resolver?.labelAlphabet ?: "ABC"
+                }
+            }
+        }
         if (cfg.keyType == VisualKeyType.ACTION) {
             StudioToolPresets.byJsonLabel(cfg.label)?.shortCapLabel?.let { return it }
         }
         return when (cfg.label) {
-            KeyLabel.SYMBOL_ALPHA -> "?123"
+            KeyLabel.SYMBOL_ALPHA -> if (page == StudioPage.MAIN || page == StudioPage.SHIFT) resolver?.labelSymbol ?: "?123" else resolver?.labelAlphabet ?: "ABC"
             KeyLabel.SPACE -> "␣"
             KeyLabel.ACTION -> "↵"
             KeyLabel.ZWNJ -> "ZWNJ"
@@ -181,14 +232,24 @@ data class VisualBottomKey(
     }
 
     @DrawableRes
-    fun displayIconResId(context: BottomRowContext): Int? {
+    fun displayIconResId(
+        context: BottomRowContext,
+        page: StudioPage = StudioPage.MAIN,
+    ): Int? {
         val cfg = configFor(context)
+        if (!cfg.labelEdited && role == BottomKeyRole.SHIFT_SIDE && (page == StudioPage.SYMBOLS || page == StudioPage.MORE_SYMBOLS)) {
+            return null // Show text label `=\<` or `?123` on Symbols / More Symbols
+        }
         return if (cfg.keyType == VisualKeyType.ACTION) {
             StudioToolPresets.byJsonLabel(cfg.label)?.iconResId
         } else null
     }
 
-    fun displayIconRotationDegrees(context: BottomRowContext): Float {
+    fun displayIconRotationDegrees(
+        context: BottomRowContext,
+        page: StudioPage = StudioPage.MAIN,
+    ): Float {
+        if (displayIconResId(context, page) == null) return 0f
         val cfg = configFor(context)
         return if (cfg.keyType == VisualKeyType.ACTION) {
             StudioToolPresets.byJsonLabel(cfg.label)?.iconRotationDegrees ?: 0f
@@ -206,7 +267,7 @@ data class VisualBottomKey(
  * Immutable representation of a single key inside the Visual Layout Studio.
  *
  * [width] is stored as a relative multiplier where `1.0f` = normal key width (`0.1f` in HeliBoard
- * JSON). Range is `0.5f..3.0f` (or `-1.0f` when preserved from an auto-fill key like `space`).
+ * JSON). Range is `0.2f..3.0f` (or `-1.0f` when preserved from an auto-fill key like `space`).
  */
 data class VisualKey(
     val id: String = nextVisualId("k"),
@@ -224,22 +285,24 @@ data class VisualKey(
     val shiftEdited: Boolean = false,
 ) {
     /** Display label rendered on the Studio's WYSIWYG keycap. */
-    fun displayCapLabel(shiftLayer: Boolean = false): String {
+    fun displayCapLabel(shiftLayer: Boolean = false, currencySymbol: String = "$"): String {
+        if (keyType == VisualKeyType.PLACEHOLDER) return ""
         if (shiftLayer && shiftLabel != null) {
             if (shiftKeyType == VisualKeyType.ACTION) {
                 StudioToolPresets.byJsonLabel(shiftLabel)?.shortCapLabel?.let { return it }
             }
-            return shiftLabel
+            return formatSpecialDisplayLabel(shiftLabel, currencySymbol)
         }
         if (keyType == VisualKeyType.ACTION) {
             StudioToolPresets.byJsonLabel(label)?.shortCapLabel?.let { return it }
         }
-        return label
+        return formatSpecialDisplayLabel(label, currencySymbol)
     }
 
     /** Optional pure VectorDrawable icon resource for action/tool keys. */
     @DrawableRes
     fun displayIconResId(shiftLayer: Boolean = false): Int? {
+        if (keyType == VisualKeyType.PLACEHOLDER) return null
         if (shiftLayer && shiftLabel != null) {
             return if (shiftKeyType == VisualKeyType.ACTION) StudioToolPresets.byJsonLabel(shiftLabel)?.iconResId else null
         }
@@ -247,10 +310,19 @@ data class VisualKey(
     }
 
     fun displayIconRotationDegrees(shiftLayer: Boolean = false): Float {
+        if (keyType == VisualKeyType.PLACEHOLDER) return 0f
         if (shiftLayer && shiftLabel != null) {
             return if (shiftKeyType == VisualKeyType.ACTION) StudioToolPresets.byJsonLabel(shiftLabel)?.iconRotationDegrees ?: 0f else 0f
         }
         return if (keyType == VisualKeyType.ACTION) StudioToolPresets.byJsonLabel(label)?.iconRotationDegrees ?: 0f else 0f
+    }
+
+    private fun formatSpecialDisplayLabel(raw: String, currencySymbol: String): String = when (raw) {
+        KeyLabel.CURRENCY -> currencySymbol
+        "!string/label_pause_key" -> "Pause"
+        "!string/label_wait_key" -> "Wait"
+        "\\#" -> "#"
+        else -> raw
     }
 }
 
@@ -305,9 +377,12 @@ data class ToolKeyPreset(
 )
 
 object StudioToolPresets {
+    const val PLACEHOLDER_LABEL = "__placeholder__"
+
     // IMPORTANT: Every iconResId here MUST be a pure <vector> drawable (never <rotate>/<selector>),
     // because Compose painterResource() throws IllegalArgumentException on <rotate> XML drawables.
     val all: List<ToolKeyPreset> = listOf(
+        ToolKeyPreset(PLACEHOLDER_LABEL, "Placeholder", "", KeyCode.UNSPECIFIED, R.drawable.ic_studio_placeholder),
         ToolKeyPreset(KeyLabel.DELETE, "Delete", "⌫", KeyCode.DELETE, R.drawable.sym_keyboard_delete_rounded),
         ToolKeyPreset(KeyLabel.SHIFT, "Shift", "⇧", KeyCode.SHIFT, R.drawable.ic_arrow_left_rounded, 90f),
         ToolKeyPreset(KeyLabel.ACTION, "Enter", "↵", Constants.CODE_ENTER, R.drawable.sym_keyboard_return_rounded),

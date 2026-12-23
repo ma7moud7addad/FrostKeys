@@ -324,6 +324,13 @@
     <string name="visual_studio_test_save_hint">Save first to test your latest changes.</string>
     <string name="visual_studio_save_and_test">Save &amp; apply</string>
     <string name="visual_studio_shift_layer_hint">Editing shifted characters</string>
+    <string name="visual_studio_page_number_row">Number Row</string>
+    <string name="visual_studio_page_number">Number</string>
+    <string name="visual_studio_page_numpad">Numpad</string>
+    <string name="visual_studio_page_phone">Phone</string>
+    <string name="visual_studio_page_phone_symbols">Phone Symbols</string>
+    <string name="visual_studio_page_dpad">D-Pad</string>
+    <string name="visual_studio_placeholder">Placeholder</string>
     <!-- Preferences item and dialog title for backup and restore -->
     <string name="backup_restore_title">Backup and restore</string>
     <!-- Message for backup and restore dialog -->
