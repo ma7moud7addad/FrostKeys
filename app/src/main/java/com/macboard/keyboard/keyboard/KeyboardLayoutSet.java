@@ -345,9 +345,13 @@ public final class KeyboardLayoutSet {
 
     // used for testing keyboard layout files without actually creating a keyboard
     public static KeyboardId getFakeKeyboardId(final int elementId) {
+        return getFakeKeyboardId(elementId, RichInputMethodSubtype.Companion.getEmojiSubtype());
+    }
+
+    public static KeyboardId getFakeKeyboardId(final int elementId, @NonNull final RichInputMethodSubtype subtype) {
         final Params params = new Params();
         params.mEditorInfo = new EditorInfo();
-        params.mSubtype = RichInputMethodSubtype.Companion.getEmojiSubtype();
+        params.mSubtype = subtype;
         params.mSubtype.getMainLayoutName();
         return new KeyboardId(elementId, params);
     }

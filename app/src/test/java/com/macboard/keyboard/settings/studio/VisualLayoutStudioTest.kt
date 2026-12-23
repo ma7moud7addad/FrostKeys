@@ -295,4 +295,53 @@ class VisualLayoutStudioTest {
         assertEquals("🔥", reloadedAlef.popups.primaryHintLabel())
         assertFalse(reloadedAlef.popups.allItemsInOrder().any { it.label == "إ" })
     }
+
+    @Test fun allKeyboardElementsAndStudioDrawablesLoadWithoutCrash() {
+        val localesAndLayouts = listOf(
+            "ar".constructLocale() to "arabic",
+            "ar".constructLocale() to "arabic_pc",
+            "ar".constructLocale() to "arabic_hijai",
+            Locale.US to "qwerty",
+            Locale.UK to "qwerty",
+        )
+        val elements = listOf(
+            KeyboardId.ELEMENT_ALPHABET,
+            KeyboardId.ELEMENT_ALPHABET_AUTOMATIC_SHIFTED,
+            KeyboardId.ELEMENT_SYMBOLS,
+            KeyboardId.ELEMENT_SYMBOLS_SHIFTED,
+            KeyboardId.ELEMENT_NUMPAD,
+            KeyboardId.ELEMENT_NUMBER,
+            KeyboardId.ELEMENT_PHONE,
+            KeyboardId.ELEMENT_DPAD,
+            KeyboardId.ELEMENT_EMOJI_BOTTOM_ROW,
+            KeyboardId.ELEMENT_CLIPBOARD_BOTTOM_ROW,
+        )
+
+        for ((locale, layoutName) in localesAndLayouts) {
+            val subtype = com.macboard.keyboard.latin.utils.SubtypeSettings
+                .getResourceSubtypesForLocale(locale)
+                .first { it.mainLayoutName() == layoutName || (layoutName == "qwerty" && it.mainLayoutName() == null) }
+            val layoutSet = KeyboardLayoutSet.Builder(latinIME, null)
+                .setKeyboardGeometry(1080, 600)
+                .setSubtype(com.macboard.keyboard.latin.RichInputMethodSubtype.get(subtype))
+                .build()
+            for (elementId in elements) {
+                val kb = layoutSet.getKeyboard(elementId)
+                assertTrue(kb.sortedKeys.isNotEmpty(), "Expected non-empty keys for $locale/$layoutName element=$elementId")
+            }
+            // Verify reflection-free PopupSourceResolver works cleanly
+            val resolver = PopupSourceResolver.create(latinIME, locale, subtype.toSettingsSubtype())
+            assertTrue(resolver.resolveNumberRowPopup(0, 0) != null)
+        }
+
+        // Verify every StudioToolPresets iconResId is a real VectorDrawable (never <rotate>, which crashes Compose painterResource)
+        for (preset in StudioToolPresets.all) {
+            val resId = preset.iconResId ?: continue
+            val drawable = androidx.core.content.ContextCompat.getDrawable(latinIME, resId)
+            assertTrue(
+                drawable is android.graphics.drawable.VectorDrawable,
+                "StudioToolPreset '${preset.jsonLabel}' icon must be a VectorDrawable, got ${drawable?.javaClass?.simpleName}"
+            )
+        }
+    }
 }

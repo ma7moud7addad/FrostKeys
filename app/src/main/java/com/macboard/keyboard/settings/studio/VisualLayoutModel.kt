@@ -117,10 +117,13 @@ data class VisualKey(
         return label
     }
 
-    /** Optional vector icon drawable for action/tool keys. */
+    /** Optional pure VectorDrawable icon resource for action/tool keys. */
     @DrawableRes
     fun displayIconResId(): Int? =
         if (keyType == VisualKeyType.ACTION) StudioToolPresets.byJsonLabel(label)?.iconResId else null
+
+    fun displayIconRotationDegrees(): Float =
+        if (keyType == VisualKeyType.ACTION) StudioToolPresets.byJsonLabel(label)?.iconRotationDegrees ?: 0f else 0f
 }
 
 data class VisualKeyRow(
@@ -158,13 +161,16 @@ data class ToolKeyPreset(
     val title: String,
     val shortCapLabel: String,
     val keyCode: Int,
-    @DrawableRes val iconResId: Int? = null,
+    @param:DrawableRes val iconResId: Int? = null,
+    val iconRotationDegrees: Float = 0f,
 )
 
 object StudioToolPresets {
+    // IMPORTANT: Every iconResId here MUST be a pure <vector> drawable (never <rotate>/<selector>),
+    // because Compose painterResource() throws IllegalArgumentException on <rotate> XML drawables.
     val all: List<ToolKeyPreset> = listOf(
         ToolKeyPreset(KeyLabel.DELETE, "Delete", "⌫", KeyCode.DELETE, R.drawable.sym_keyboard_delete_rounded),
-        ToolKeyPreset(KeyLabel.SHIFT, "Shift", "⇧", KeyCode.SHIFT, R.drawable.sym_keyboard_shift_rounded),
+        ToolKeyPreset(KeyLabel.SHIFT, "Shift", "⇧", KeyCode.SHIFT, R.drawable.ic_arrow_left_rounded, 90f),
         ToolKeyPreset(KeyLabel.ACTION, "Enter", "↵", Constants.CODE_ENTER, R.drawable.sym_keyboard_return_rounded),
         ToolKeyPreset(KeyLabel.SPACE, "Space", "␣", Constants.CODE_SPACE, R.drawable.sym_keyboard_space_rounded),
         ToolKeyPreset(KeyLabel.LANGUAGE_SWITCH, "Language", "Lang", KeyCode.LANGUAGE_SWITCH, R.drawable.sym_keyboard_language_switch_lxx),
@@ -178,10 +184,10 @@ object StudioToolPresets {
         ToolKeyPreset("select_all", "Select All", "All", KeyCode.CLIPBOARD_SELECT_ALL, R.drawable.ic_select_all_rounded),
         ToolKeyPreset("clear_clipboard", "Clear Clip", "Clear", KeyCode.CLIPBOARD_CLEAR_HISTORY, R.drawable.sym_keyboard_clear_clipboard_rounded),
         ToolKeyPreset("voice", "Voice", "Voice", KeyCode.VOICE_INPUT, R.drawable.sym_keyboard_voice_rounded),
-        ToolKeyPreset("left", "Left", "←", KeyCode.ARROW_LEFT, R.drawable.ic_dpad_left_rounded),
-        ToolKeyPreset("right", "Right", "→", KeyCode.ARROW_RIGHT, R.drawable.ic_dpad_right_rounded),
-        ToolKeyPreset("up", "Up", "↑", KeyCode.ARROW_UP, R.drawable.ic_dpad_up_rounded),
-        ToolKeyPreset("down", "Down", "↓", KeyCode.ARROW_DOWN, R.drawable.ic_dpad_down_rounded),
+        ToolKeyPreset("left", "Left", "←", KeyCode.ARROW_LEFT, R.drawable.ic_dpad_left_rounded, 0f),
+        ToolKeyPreset("right", "Right", "→", KeyCode.ARROW_RIGHT, R.drawable.ic_dpad_left_rounded, 180f),
+        ToolKeyPreset("up", "Up", "↑", KeyCode.ARROW_UP, R.drawable.ic_dpad_left_rounded, 90f),
+        ToolKeyPreset("down", "Down", "↓", KeyCode.ARROW_DOWN, R.drawable.ic_dpad_left_rounded, 270f),
         ToolKeyPreset(KeyLabel.TAB, "Tab", "Tab", KeyCode.TAB, R.drawable.sym_keyboard_tab_rounded),
         ToolKeyPreset(KeyLabel.ZWNJ, "ZWNJ", "ZWNJ", KeyCode.ZWNJ, R.drawable.sym_keyboard_zwnj_lxx),
         ToolKeyPreset(KeyLabel.SYMBOL, "Symbols", "?123", KeyCode.SYMBOL, null),

@@ -63,6 +63,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.pointer.pointerInput
@@ -468,7 +469,9 @@ private fun StudioPickerPalette(
                                         painter = painterResource(preset.iconResId),
                                         contentDescription = preset.title,
                                         tint = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(20.dp),
+                                        modifier = Modifier
+                                            .size(20.dp)
+                                            .rotate(preset.iconRotationDegrees),
                                     )
                                 } else {
                                     Text(
@@ -710,7 +713,10 @@ private fun MainKeyWidthInspector(
                         painter = painterResource(iconRes),
                         contentDescription = selectedKey.label,
                         tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(20.dp).align(Alignment.Center),
+                        modifier = Modifier
+                            .size(20.dp)
+                            .rotate(selectedKey.displayIconRotationDegrees())
+                            .align(Alignment.Center),
                     )
                 } else {
                     Text(
@@ -1021,10 +1027,10 @@ private fun StudioActionBar(
         ActionChipButton("−Row", enabled = canDeleteRow, onClick = onDeleteRow)
         ActionChipButton("↻", enabled = true, onClick = onReset)
         Spacer(Modifier.width(4.dp))
-        ActionIconButton(R.drawable.ic_dpad_left_rounded, "Left", enabled = true, onClick = onMoveLeft)
-        ActionIconButton(R.drawable.ic_dpad_up_rounded, "Up", enabled = true, onClick = onMoveUp)
-        ActionIconButton(R.drawable.ic_dpad_down_rounded, "Down", enabled = true, onClick = onMoveDown)
-        ActionIconButton(R.drawable.ic_dpad_right_rounded, "Right", enabled = true, onClick = onMoveRight)
+        ActionIconButton(R.drawable.ic_dpad_left_rounded, "Left", enabled = true, rotationDegrees = 0f, onClick = onMoveLeft)
+        ActionIconButton(R.drawable.ic_dpad_left_rounded, "Up", enabled = true, rotationDegrees = 90f, onClick = onMoveUp)
+        ActionIconButton(R.drawable.ic_dpad_left_rounded, "Down", enabled = true, rotationDegrees = 270f, onClick = onMoveDown)
+        ActionIconButton(R.drawable.ic_dpad_left_rounded, "Right", enabled = true, rotationDegrees = 180f, onClick = onMoveRight)
     }
 }
 
@@ -1033,6 +1039,7 @@ private fun ActionIconButton(
     @DrawableRes iconRes: Int,
     contentDescription: String,
     enabled: Boolean,
+    rotationDegrees: Float = 0f,
     onClick: () -> Unit,
 ) {
     FilledTonalButton(
@@ -1045,7 +1052,9 @@ private fun ActionIconButton(
         Icon(
             painter = painterResource(iconRes),
             contentDescription = contentDescription,
-            modifier = Modifier.size(16.dp),
+            modifier = Modifier
+                .size(16.dp)
+                .rotate(rotationDegrees),
         )
     }
 }
@@ -1209,6 +1218,7 @@ private fun StudioKeyboardCanvas(
                                         else MaterialTheme.colorScheme.onSurface,
                                         modifier = Modifier
                                             .size(20.dp)
+                                            .rotate(key.displayIconRotationDegrees())
                                             .align(Alignment.Center),
                                     )
                                 } else {
@@ -1265,7 +1275,9 @@ private fun StudioKeyboardCanvas(
                             painter = painterResource(dragIcon),
                             contentDescription = draggedKey.label,
                             tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier
+                                .size(20.dp)
+                                .rotate(draggedKey.displayIconRotationDegrees()),
                         )
                     } else {
                         Text(

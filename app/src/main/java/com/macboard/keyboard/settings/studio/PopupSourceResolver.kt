@@ -81,16 +81,10 @@ class PopupSourceResolver private constructor(
             val params = KeyboardParams()
             val ims = subtype?.toAdditionalSubtype()
                 ?: SubtypeSettings.getResourceSubtypesForLocale(locale).firstOrNull()
-            val fakeId = KeyboardLayoutSet.getFakeKeyboardId(KeyboardId.ELEMENT_ALPHABET)
             params.mId = if (ims != null) {
-                val layoutParams = KeyboardLayoutSet.Params()
-                val editorInfoField = KeyboardLayoutSet.Params::class.java.getDeclaredField("mEditorInfo").apply { isAccessible = true }
-                editorInfoField.set(layoutParams, android.view.inputmethod.EditorInfo())
-                val subtypeField = KeyboardLayoutSet.Params::class.java.getDeclaredField("mSubtype").apply { isAccessible = true }
-                subtypeField.set(layoutParams, RichInputMethodSubtype.get(ims))
-                KeyboardId(KeyboardId.ELEMENT_ALPHABET, layoutParams)
+                KeyboardLayoutSet.getFakeKeyboardId(KeyboardId.ELEMENT_ALPHABET, RichInputMethodSubtype.get(ims))
             } else {
-                fakeId
+                KeyboardLayoutSet.getFakeKeyboardId(KeyboardId.ELEMENT_ALPHABET)
             }
             val popupSetting = runCatching {
                 context.prefs().getString(Settings.PREF_MORE_POPUP_KEYS, com.macboard.keyboard.latin.settings.Defaults.PREF_MORE_POPUP_KEYS)
