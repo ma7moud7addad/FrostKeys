@@ -29,17 +29,41 @@ class VisualLayoutStudioController(
 
     val canUndo: Boolean get() = undoStack.isNotEmpty()
     val canRedo: Boolean get() = redoStack.isNotEmpty()
-    val isDirty: Boolean get() = state.rows != initialState.rows
+    val isMainDirty: Boolean get() = state.rows != initialState.rows
+    val isBottomRowDirty: Boolean get() = state.bottomKeys != initialState.bottomKeys || state.hasBottomRowEdits()
+    val isDirty: Boolean get() = isMainDirty || state.bottomKeys != initialState.bottomKeys
 
     fun selectKey(keyId: String) {
         if (state.findKeyPosition(keyId) != null) {
-            state = state.copy(selectedKeyId = keyId)
+            state = state.copy(selectedKeyId = keyId, selectedBottomKeyId = null)
         }
     }
 
-    fun assignCharacter(char: String) {
+    fun selectBottomKey(bottomKeyId: String) {
+        if (state.bottomKeys.any { it.id == bottomKeyId }) {
+            state = state.copy(selectedKeyId = null, selectedBottomKeyId = bottomKeyId)
+        }
+    }
+
+    fun setBottomContext(context: BottomRowContext) {
+        if (state.activeBottomContext != context) {
+            state = state.copy(activeBottomContext = context)
+        }
+    }
+
+    fun assignCharacter(char: String, shiftLayer: Boolean = false) {
         val trimmed = char.take(MAX_LABEL_LENGTH)
         if (trimmed.isEmpty()) return
+        if (state.selectedBottomKeyId != null) {
+            assignBottomKeyLabel(trimmed, VisualKeyType.CHARACTER)
+            return
+        }
+        if (shiftLayer) {
+            mutateSelectedKey { key ->
+                key.copy(shiftLabel = trimmed, shiftKeyType = VisualKeyType.CHARACTER, shiftEdited = true)
+            }
+            return
+        }
         mutateSelectedKeyWithPos { key, rIdx, cIdx ->
             val updatedPopups = if (key.popups.isExplicit) key.popups
             else popupResolver?.resolveDefaultsForKey(trimmed, rIdx, cIdx, key.popups.layoutPopups) ?: key.popups
@@ -55,13 +79,23 @@ class VisualLayoutStudioController(
         }
     }
 
-    fun assignPhrase(text: String) {
+    fun assignPhrase(text: String, shiftLayer: Boolean = false) {
         val cleaned = text.trim().take(MAX_LABEL_LENGTH)
         if (cleaned.isEmpty()) return
         val type = if (cleaned.codePointCount(0, cleaned.length) == 1) {
             VisualKeyType.CHARACTER
         } else {
             VisualKeyType.PHRASE
+        }
+        if (state.selectedBottomKeyId != null) {
+            assignBottomKeyLabel(cleaned, type)
+            return
+        }
+        if (shiftLayer) {
+            mutateSelectedKey { key ->
+                key.copy(shiftLabel = cleaned, shiftKeyType = type, shiftEdited = true)
+            }
+            return
         }
         mutateSelectedKey { key ->
             key.copy(
@@ -75,8 +109,18 @@ class VisualLayoutStudioController(
         }
     }
 
-    fun assignEmoji(emoji: String) {
+    fun assignEmoji(emoji: String, shiftLayer: Boolean = false) {
         if (emoji.isBlank()) return
+        if (state.selectedBottomKeyId != null) {
+            assignBottomKeyLabel(emoji, VisualKeyType.EMOJI)
+            return
+        }
+        if (shiftLayer) {
+            mutateSelectedKey { key ->
+                key.copy(shiftLabel = emoji, shiftKeyType = VisualKeyType.EMOJI, shiftEdited = true)
+            }
+            return
+        }
         mutateSelectedKey { key ->
             key.copy(
                 label = emoji,
@@ -89,7 +133,17 @@ class VisualLayoutStudioController(
         }
     }
 
-    fun assignTool(preset: ToolKeyPreset) {
+    fun assignTool(preset: ToolKeyPreset, shiftLayer: Boolean = false) {
+        if (state.selectedBottomKeyId != null) {
+            assignBottomKeyLabel(preset.jsonLabel, VisualKeyType.ACTION)
+            return
+        }
+        if (shiftLayer) {
+            mutateSelectedKey { key ->
+                key.copy(shiftLabel = preset.jsonLabel, shiftKeyType = VisualKeyType.ACTION, shiftEdited = true)
+            }
+            return
+        }
         mutateSelectedKey { key ->
             key.copy(
                 label = preset.jsonLabel,
@@ -100,6 +154,109 @@ class VisualLayoutStudioController(
                 contentEdited = true,
             )
         }
+    }
+
+    // ── Phase 3: Interactive Bottom Functional Row Operations ───────────────
+
+    fun assignBottomKeyLabel(label: String, keyType: VisualKeyType) {
+        mutateSelectedBottomKey { key ->
+            val ctx = if (key.supportsContexts) state.activeBottomContext else BottomRowContext.NORMAL
+            val cfg = key.configFor(ctx)
+            val updatedCfg = cfg.copy(
+                label = label,
+                keyType = keyType,
+                labelEdited = true,
+            )
+            key.copy(contexts = key.contexts + (ctx to updatedCfg))
+        }
+    }
+
+    fun setSelectedBottomKeyWidth(relativeWidth: Float) {
+        val clamped = ((relativeWidth.coerceIn(
+            VisualLayoutSerializer.MIN_RELATIVE_WIDTH,
+            VisualLayoutSerializer.MAX_RELATIVE_WIDTH
+        )) * 10f).roundToInt() / 10f
+        mutateSelectedBottomKey { key ->
+            if (key.width == clamped) key
+            else key.copy(width = clamped, widthEdited = clamped != key.defaultWidth)
+        }
+    }
+
+    fun setSelectedBottomKeyAutoWidth() {
+        mutateSelectedBottomKey { key ->
+            if (key.width < 0f) key
+            else key.copy(width = -1.0f, widthEdited = key.defaultWidth >= 0f)
+        }
+    }
+
+    fun resetSelectedBottomKeyWidth() {
+        mutateSelectedBottomKey { key ->
+            key.copy(width = key.defaultWidth, widthEdited = false)
+        }
+    }
+
+    fun addPopupToSelectedBottomKey(label: String, keyType: VisualKeyType = VisualKeyType.CHARACTER): Boolean {
+        val cleaned = if (keyType == VisualKeyType.ACTION) label else label.trim().take(MAX_POPUP_LABEL_LENGTH)
+        if (cleaned.isEmpty()) return false
+        val key = state.selectedBottomKey() ?: return false
+        val ctx = if (key.supportsContexts) state.activeBottomContext else BottomRowContext.NORMAL
+        val cfg = key.configFor(ctx)
+        if (cfg.popups.size >= MAX_POPUPS_PER_KEY) return false
+        val item = VisualPopupItem(label = cleaned, keyType = keyType)
+        mutateSelectedBottomKey { bk ->
+            val c = bk.configFor(ctx)
+            bk.copy(contexts = bk.contexts + (ctx to c.copy(popups = c.popups + item, popupsEdited = true)))
+        }
+        return true
+    }
+
+    fun removePopupFromSelectedBottomKey(itemId: String) {
+        mutateSelectedBottomKey { key ->
+            val ctx = if (key.supportsContexts) state.activeBottomContext else BottomRowContext.NORMAL
+            val cfg = key.configFor(ctx)
+            val nextPopups = cfg.popups.filterNot { it.id == itemId }
+            key.copy(contexts = key.contexts + (ctx to cfg.copy(popups = nextPopups, popupsEdited = true)))
+        }
+    }
+
+    fun reorderPopupInSelectedBottomKey(itemId: String, delta: Int) {
+        if (delta == 0) return
+        mutateSelectedBottomKey { key ->
+            val ctx = if (key.supportsContexts) state.activeBottomContext else BottomRowContext.NORMAL
+            val cfg = key.configFor(ctx)
+            val idx = cfg.popups.indexOfFirst { it.id == itemId }
+            if (idx < 0) return@mutateSelectedBottomKey key
+            val target = (idx + delta).coerceIn(0, cfg.popups.lastIndex)
+            if (target == idx) return@mutateSelectedBottomKey key
+            val mutable = cfg.popups.toMutableList()
+            val moved = mutable.removeAt(idx)
+            mutable.add(target, moved)
+            key.copy(contexts = key.contexts + (ctx to cfg.copy(popups = mutable, popupsEdited = true)))
+        }
+    }
+
+    fun resetSelectedBottomContext() {
+        mutateSelectedBottomKey { key ->
+            val ctx = if (key.supportsContexts) state.activeBottomContext else BottomRowContext.NORMAL
+            val cfg = key.configFor(ctx)
+            key.copy(contexts = key.contexts + (ctx to cfg.resetToDefault()))
+        }
+    }
+
+    fun resetSelectedBottomKey() {
+        mutateSelectedBottomKey { key -> key.resetToDefault() }
+    }
+
+    private fun mutateSelectedBottomKey(transform: (VisualBottomKey) -> VisualBottomKey) {
+        val targetId = state.selectedBottomKeyId ?: return
+        val idx = state.bottomKeys.indexOfFirst { it.id == targetId }
+        if (idx < 0) return
+        val oldKey = state.bottomKeys[idx]
+        val newKey = transform(oldKey)
+        if (newKey == oldKey) return
+        val newList = state.bottomKeys.toMutableList()
+        newList[idx] = newKey
+        commit(state.copy(bottomKeys = newList))
     }
 
     // ── Phase 2: Multi-Source Per-Key Popup & Hint Operations ───────────────
@@ -236,7 +393,7 @@ class VisualLayoutStudioController(
         newKeys.add(insertAt, newKey)
         val newRows = state.rows.toMutableList()
         newRows[rIdx] = targetRow.copy(keys = newKeys)
-        commit(VisualLayoutState(rows = newRows, selectedKeyId = newKey.id))
+        commit(state.copy(rows = newRows, selectedKeyId = newKey.id, selectedBottomKeyId = null))
         return true
     }
 
@@ -257,7 +414,7 @@ class VisualLayoutStudioController(
             newRows[rIdx] = targetRow.copy(keys = newKeys)
             nextSelectedId = newKeys.getOrNull(kIdx.coerceAtMost(newKeys.lastIndex))?.id
         }
-        commit(VisualLayoutState(rows = newRows, selectedKeyId = nextSelectedId))
+        commit(state.copy(rows = newRows, selectedKeyId = nextSelectedId, selectedBottomKeyId = null))
         return true
     }
 
@@ -267,7 +424,7 @@ class VisualLayoutStudioController(
         val newRow = VisualKeyRow(keys = listOf(newKey))
         val newRows = state.rows.toMutableList()
         if (insertAtTop) newRows.add(0, newRow) else newRows.add(newRow)
-        commit(VisualLayoutState(rows = newRows, selectedKeyId = newKey.id))
+        commit(state.copy(rows = newRows, selectedKeyId = newKey.id, selectedBottomKeyId = null))
         return true
     }
 
@@ -277,7 +434,7 @@ class VisualLayoutStudioController(
         val newRows = state.rows.toMutableList()
         newRows.removeAt(rIdx)
         val fallbackRow = newRows.getOrNull(rIdx.coerceAtMost(newRows.lastIndex))
-        commit(VisualLayoutState(rows = newRows, selectedKeyId = fallbackRow?.keys?.firstOrNull()?.id))
+        commit(state.copy(rows = newRows, selectedKeyId = fallbackRow?.keys?.firstOrNull()?.id, selectedBottomKeyId = null))
         return true
     }
 
@@ -313,7 +470,7 @@ class VisualLayoutStudioController(
             newKeys.add(clampedTarget, moved)
             val newRows = state.rows.toMutableList()
             newRows[srcRowIdx] = row.copy(keys = newKeys)
-            commit(VisualLayoutState(rows = newRows, selectedKeyId = moved.id))
+            commit(state.copy(rows = newRows, selectedKeyId = moved.id, selectedBottomKeyId = null))
             return true
         } else {
             val srcRow = state.rows[srcRowIdx]
@@ -330,7 +487,7 @@ class VisualLayoutStudioController(
             } else {
                 newRows[srcRowIdx] = srcRow.copy(keys = newSrcKeys)
             }
-            commit(VisualLayoutState(rows = newRows, selectedKeyId = moved.id))
+            commit(state.copy(rows = newRows, selectedKeyId = moved.id, selectedBottomKeyId = null))
             return true
         }
     }
@@ -350,7 +507,7 @@ class VisualLayoutStudioController(
     }
 
     fun reset(): Boolean {
-        if (state.rows == initialState.rows) return false
+        if (!isDirty) return false
         commit(initialState)
         return true
     }
@@ -369,7 +526,7 @@ class VisualLayoutStudioController(
         newKeys[kIdx] = newKey
         val newRows = state.rows.toMutableList()
         newRows[rIdx] = row.copy(keys = newKeys)
-        commit(VisualLayoutState(rows = newRows, selectedKeyId = newKey.id))
+        commit(state.copy(rows = newRows, selectedKeyId = newKey.id, selectedBottomKeyId = null))
     }
 
     private fun commit(next: VisualLayoutState) {

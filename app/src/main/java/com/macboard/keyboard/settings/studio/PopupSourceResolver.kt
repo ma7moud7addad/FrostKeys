@@ -56,6 +56,58 @@ class PopupSourceResolver private constructor(
         return if (sym.isNotEmpty()) VisualPopupItem(label = sym, keyType = VisualKeyType.CHARACTER) else null
     }
 
+    val labelSymbol: String get() = params.mLocaleKeyboardInfos.labelSymbol.replace("\\?", "?")
+    val labelComma: String get() = params.mLocaleKeyboardInfos.labelComma
+    val labelPeriod: String get() = params.mLocaleKeyboardInfos.labelPeriod
+    val hasZwnjKey: Boolean get() = params.mLocaleKeyboardInfos.hasZwnjKey
+
+    fun resolvePunctuationPopups(): List<VisualPopupItem> {
+        val raw = params.mLocaleKeyboardInfos.getPopupKeys("punctuation").orEmpty()
+        val seen = LinkedHashSet<String>()
+        val items = mutableListOf<VisualPopupItem>()
+        for (entry in raw) {
+            if (entry.isBlank()) continue
+            if (entry.startsWith("!") && (entry.endsWith("!") || entry.startsWith("!autoColumnOrder!") || entry.startsWith("!fixedColumnOrder!"))) continue
+            val cleaned = entry.replace("\\,", ",").replace("\\%", "%").replace("\\!", "!")
+            if (cleaned.isNotEmpty() && seen.add(cleaned)) {
+                items.add(VisualPopupItem(label = cleaned, keyType = VisualKeyType.CHARACTER))
+            }
+        }
+        return items
+    }
+
+    fun resolveTldPopups(): List<VisualPopupItem> {
+        val raw = params.mLocaleKeyboardInfos.tlds
+        val seen = LinkedHashSet<String>()
+        val items = mutableListOf<VisualPopupItem>()
+        for (entry in raw) {
+            if (entry.isBlank()) continue
+            if (entry.startsWith("!") && entry.endsWith("!")) continue
+            if (seen.add(entry)) {
+                items.add(VisualPopupItem(label = entry, keyType = VisualKeyType.PHRASE))
+            }
+        }
+        return items
+    }
+
+    fun resolveCommaPopups(context: BottomRowContext): List<VisualPopupItem> {
+        val items = mutableListOf(
+            VisualPopupItem(label = "clipboard", keyType = VisualKeyType.ACTION),
+            VisualPopupItem(label = "emoji", keyType = VisualKeyType.ACTION),
+            VisualPopupItem(label = com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyLabel.LANGUAGE_SWITCH, keyType = VisualKeyType.ACTION),
+            VisualPopupItem(label = "settings", keyType = VisualKeyType.ACTION),
+        )
+        if (context == BottomRowContext.URL || context == BottomRowContext.EMAIL) {
+            items.add(VisualPopupItem(label = ",", keyType = VisualKeyType.CHARACTER))
+        }
+        return items
+    }
+
+    fun resolveActionPopups(): List<VisualPopupItem> = listOf(
+        VisualPopupItem(label = "clipboard", keyType = VisualKeyType.ACTION),
+        VisualPopupItem(label = "emoji", keyType = VisualKeyType.ACTION),
+    )
+
     fun resolveDefaultsForKey(
         keyLabel: String,
         rowIndex: Int,

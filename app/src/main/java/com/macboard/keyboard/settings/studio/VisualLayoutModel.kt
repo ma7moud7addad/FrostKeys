@@ -91,6 +91,117 @@ data class VisualKeyPopups(
     fun totalCount(): Int = allItemsInOrder().size
 }
 
+enum class StudioPage {
+    MAIN,
+    SHIFT,
+    SYMBOLS,
+    MORE_SYMBOLS,
+}
+
+enum class BottomRowContext(val jsonField: String) {
+    NORMAL("default"),
+    URL("uri"),
+    EMAIL("email"),
+}
+
+enum class BottomKeyRole {
+    SYMBOL_ALPHA,
+    COMMA,
+    SPACE,
+    ZWNJ,
+    PERIOD,
+    ACTION,
+    OTHER,
+}
+
+/**
+ * Per-context (`Normal` / `URL` / `Email`) configuration of a single Bottom Functional Row key.
+ */
+data class BottomRowContextConfig(
+    val label: String,
+    val keyType: VisualKeyType = VisualKeyType.CHARACTER,
+    val labelEdited: Boolean = false,
+    val popups: List<VisualPopupItem> = emptyList(),
+    val popupsEdited: Boolean = false,
+    val defaultLabel: String = label,
+    val defaultKeyType: VisualKeyType = keyType,
+    val defaultPopups: List<VisualPopupItem> = popups,
+) {
+    val isEdited: Boolean get() = labelEdited || popupsEdited
+
+    fun primaryHintLabel(): String? {
+        val first = popups.firstOrNull() ?: return null
+        if (first.keyType == VisualKeyType.ACTION) return first.displayLabel()
+        return first.label.takeIf { it.isNotEmpty() }
+    }
+
+    fun resetToDefault(): BottomRowContextConfig = copy(
+        label = defaultLabel,
+        keyType = defaultKeyType,
+        labelEdited = false,
+        popups = defaultPopups,
+        popupsEdited = false,
+    )
+}
+
+/**
+ * Editable key in the Bottom Functional Row (`?123`, Comma, Space, ZWNJ, Period, Enter/Action).
+ */
+data class VisualBottomKey(
+    val id: String = nextVisualId("bk"),
+    val role: BottomKeyRole,
+    val width: Float, // -1f = Auto/Fill (Space), or 0.5f..3.0f
+    val defaultWidth: Float,
+    val widthEdited: Boolean = false,
+    val supportsContexts: Boolean,
+    val contexts: Map<BottomRowContext, BottomRowContextConfig>,
+    val groupId: Int = com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyData.GROUP_DEFAULT,
+    val labelFlags: Int = 0,
+    val originalJsonNode: AbstractKeyData? = null,
+) {
+    fun configFor(context: BottomRowContext): BottomRowContextConfig =
+        contexts[if (supportsContexts) context else BottomRowContext.NORMAL]
+            ?: contexts[BottomRowContext.NORMAL]
+            ?: contexts.values.first()
+
+    fun isEdited(): Boolean = widthEdited || contexts.values.any { it.isEdited }
+
+    fun displayCapLabel(context: BottomRowContext): String {
+        val cfg = configFor(context)
+        if (cfg.keyType == VisualKeyType.ACTION) {
+            StudioToolPresets.byJsonLabel(cfg.label)?.shortCapLabel?.let { return it }
+        }
+        return when (cfg.label) {
+            KeyLabel.SYMBOL_ALPHA -> "?123"
+            KeyLabel.SPACE -> "␣"
+            KeyLabel.ACTION -> "↵"
+            KeyLabel.ZWNJ -> "ZWNJ"
+            else -> cfg.label
+        }
+    }
+
+    @DrawableRes
+    fun displayIconResId(context: BottomRowContext): Int? {
+        val cfg = configFor(context)
+        return if (cfg.keyType == VisualKeyType.ACTION) {
+            StudioToolPresets.byJsonLabel(cfg.label)?.iconResId
+        } else null
+    }
+
+    fun displayIconRotationDegrees(context: BottomRowContext): Float {
+        val cfg = configFor(context)
+        return if (cfg.keyType == VisualKeyType.ACTION) {
+            StudioToolPresets.byJsonLabel(cfg.label)?.iconRotationDegrees ?: 0f
+        } else 0f
+    }
+
+    fun resetToDefault(): VisualBottomKey = copy(
+        width = defaultWidth,
+        widthEdited = false,
+        contexts = contexts.mapValues { (_, cfg) -> cfg.resetToDefault() },
+    )
+}
+
 /**
  * Immutable representation of a single key inside the Visual Layout Studio.
  *
@@ -108,9 +219,18 @@ data class VisualKey(
     val preservedPopup: PopupSet<out AbstractKeyData>? = null,
     val popups: VisualKeyPopups = VisualKeyPopups(),
     val contentEdited: Boolean = false,
+    val shiftLabel: String? = null,
+    val shiftKeyType: VisualKeyType = VisualKeyType.CHARACTER,
+    val shiftEdited: Boolean = false,
 ) {
     /** Display label rendered on the Studio's WYSIWYG keycap. */
-    fun displayCapLabel(): String {
+    fun displayCapLabel(shiftLayer: Boolean = false): String {
+        if (shiftLayer && shiftLabel != null) {
+            if (shiftKeyType == VisualKeyType.ACTION) {
+                StudioToolPresets.byJsonLabel(shiftLabel)?.shortCapLabel?.let { return it }
+            }
+            return shiftLabel
+        }
         if (keyType == VisualKeyType.ACTION) {
             StudioToolPresets.byJsonLabel(label)?.shortCapLabel?.let { return it }
         }
@@ -119,11 +239,19 @@ data class VisualKey(
 
     /** Optional pure VectorDrawable icon resource for action/tool keys. */
     @DrawableRes
-    fun displayIconResId(): Int? =
-        if (keyType == VisualKeyType.ACTION) StudioToolPresets.byJsonLabel(label)?.iconResId else null
+    fun displayIconResId(shiftLayer: Boolean = false): Int? {
+        if (shiftLayer && shiftLabel != null) {
+            return if (shiftKeyType == VisualKeyType.ACTION) StudioToolPresets.byJsonLabel(shiftLabel)?.iconResId else null
+        }
+        return if (keyType == VisualKeyType.ACTION) StudioToolPresets.byJsonLabel(label)?.iconResId else null
+    }
 
-    fun displayIconRotationDegrees(): Float =
-        if (keyType == VisualKeyType.ACTION) StudioToolPresets.byJsonLabel(label)?.iconRotationDegrees ?: 0f else 0f
+    fun displayIconRotationDegrees(shiftLayer: Boolean = false): Float {
+        if (shiftLayer && shiftLabel != null) {
+            return if (shiftKeyType == VisualKeyType.ACTION) StudioToolPresets.byJsonLabel(shiftLabel)?.iconRotationDegrees ?: 0f else 0f
+        }
+        return if (keyType == VisualKeyType.ACTION) StudioToolPresets.byJsonLabel(label)?.iconRotationDegrees ?: 0f else 0f
+    }
 }
 
 data class VisualKeyRow(
@@ -134,6 +262,9 @@ data class VisualKeyRow(
 data class VisualLayoutState(
     val rows: List<VisualKeyRow>,
     val selectedKeyId: String? = null,
+    val bottomKeys: List<VisualBottomKey> = emptyList(),
+    val selectedBottomKeyId: String? = null,
+    val activeBottomContext: BottomRowContext = BottomRowContext.NORMAL,
 ) {
     fun findKeyPosition(keyId: String?): Pair<Int, Int>? {
         if (keyId == null) return null
@@ -148,6 +279,14 @@ data class VisualLayoutState(
         val (rIdx, kIdx) = findKeyPosition(selectedKeyId) ?: return null
         return rows.getOrNull(rIdx)?.keys?.getOrNull(kIdx)
     }
+
+    fun selectedBottomKey(): VisualBottomKey? =
+        selectedBottomKeyId?.let { id -> bottomKeys.firstOrNull { it.id == id } }
+
+    fun hasShiftLayer(): Boolean =
+        rows.any { row -> row.keys.any { it.shiftLabel != null || it.preservedRawNode is com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.ShiftStateSelector } }
+
+    fun hasBottomRowEdits(): Boolean = bottomKeys.any { it.isEdited() }
 
     fun totalKeyCount(): Int = rows.sumOf { it.keys.size }
 }

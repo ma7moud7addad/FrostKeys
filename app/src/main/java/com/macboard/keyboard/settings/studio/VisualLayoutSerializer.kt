@@ -42,6 +42,7 @@ object VisualLayoutSerializer {
         rawContent: String,
         @Suppress("UNUSED_PARAMETER") locale: Locale? = null,
         popupResolver: PopupSourceResolver? = null,
+        bottomKeys: List<VisualBottomKey> = emptyList(),
     ): VisualLayoutState {
         val trimmed = rawContent.trimStart()
         val parsedRows: List<List<VisualKey>> = if (trimmed.startsWith("[") || trimmed.startsWith("//")) {
@@ -70,7 +71,11 @@ object VisualLayoutSerializer {
             parsedRows.map { VisualKeyRow(keys = it) }
         }
         val firstKeyId = rows.firstOrNull()?.keys?.firstOrNull()?.id
-        return VisualLayoutState(rows = rows, selectedKeyId = firstKeyId)
+        return VisualLayoutState(
+            rows = rows,
+            selectedKeyId = firstKeyId,
+            bottomKeys = bottomKeys,
+        )
     }
 
     /**
@@ -113,14 +118,27 @@ object VisualLayoutSerializer {
     ): VisualKey? = when (node) {
         is KeyData -> keyDataToVisualKey(node, rawNode = if (node is MultiTextKeyData) node else null, rowIndex, colIndex, popupResolver)
         is ShiftStateSelector -> {
-            val base = extractPrimaryKeyData(node.default) ?: extractPrimaryKeyData(node.manualOrLocked)
-            if (base != null) keyDataToVisualKey(base, rawNode = node, rowIndex, colIndex, popupResolver) else null
+            val base = extractPrimaryKeyData(node.default) ?: extractPrimaryKeyData(node.unshifted) ?: extractPrimaryKeyData(node.manualOrLocked)
+            val shifted = extractPrimaryKeyData(node.manualOrLocked) ?: extractPrimaryKeyData(node.shiftedManual) ?: extractPrimaryKeyData(node.shifted)
+            if (base != null) {
+                keyDataToVisualKey(base, rawNode = node, rowIndex, colIndex, popupResolver).copy(
+                    shiftLabel = shifted?.label?.takeIf { it.isNotEmpty() },
+                    shiftKeyType = shifted?.label?.let { classifyType(it) } ?: VisualKeyType.CHARACTER,
+                )
+            } else null
         }
         is CaseSelector -> {
             val base = extractPrimaryKeyData(node.lower) ?: extractPrimaryKeyData(node.upper)
             if (base != null) keyDataToVisualKey(base, rawNode = node, rowIndex, colIndex, popupResolver) else null
         }
         else -> null
+    }
+
+    private fun classifyType(label: String): VisualKeyType = when {
+        StudioToolPresets.byJsonLabel(label) != null -> VisualKeyType.ACTION
+        isEmoji(label) -> VisualKeyType.EMOJI
+        label.codePointCount(0, label.length) > 1 -> VisualKeyType.PHRASE
+        else -> VisualKeyType.CHARACTER
     }
 
     private fun extractPrimaryKeyData(node: AbstractKeyData?): KeyData? = when (node) {
@@ -152,14 +170,7 @@ object VisualLayoutSerializer {
     }
 
     private fun labelToPopupItem(label: String): VisualPopupItem {
-        val preset = StudioToolPresets.byJsonLabel(label)
-        val type = when {
-            preset != null -> VisualKeyType.ACTION
-            isEmoji(label) -> VisualKeyType.EMOJI
-            label.codePointCount(0, label.length) > 1 -> VisualKeyType.PHRASE
-            else -> VisualKeyType.CHARACTER
-        }
-        return VisualPopupItem(label = label, keyType = type)
+        return VisualPopupItem(label = label, keyType = classifyType(label))
     }
 
     private fun keyDataToVisualKey(
@@ -219,8 +230,8 @@ object VisualLayoutSerializer {
     private fun compileVisualKeyToJson(key: VisualKey): JsonElement {
         val widthFraction = relativeWidthToJsonFraction(key.width)
 
-        // Preserve selector nodes (e.g. ShiftStateSelector in urdu.json) untouched if user didn't overwrite content or popups
-        if (!key.contentEdited && !key.popups.isExplicit && key.preservedRawNode != null) {
+        // Preserve selector nodes (e.g. ShiftStateSelector in urdu.json) untouched if user didn't overwrite content, shift, or popups
+        if (!key.contentEdited && !key.shiftEdited && !key.popups.isExplicit && key.preservedRawNode != null) {
             when (val raw = key.preservedRawNode) {
                 is ShiftStateSelector -> return serializeShiftStateSelector(raw, widthFraction)
                 is CaseSelector -> return serializeCaseSelector(raw, widthFraction)
@@ -229,6 +240,29 @@ object VisualLayoutSerializer {
             }
         }
 
+        val baseJson = compileSingleKeyObject(key, widthFraction)
+
+        // If key has a shifted character layer (e.g. edited ShiftStateSelector in urdu.json), emit shift_state_selector
+        if (key.shiftLabel != null) {
+            return buildJsonObject {
+                put("$", JsonPrimitive("shift_state_selector"))
+                put("manualOrLocked", buildJsonObject {
+                    put("label", JsonPrimitive(key.shiftLabel))
+                    if (key.shiftKeyType == VisualKeyType.ACTION) {
+                        put("type", JsonPrimitive("function"))
+                    }
+                    if (widthFraction != null) {
+                        put("width", JsonPrimitive(widthFraction))
+                    }
+                })
+                put("default", baseJson)
+            }
+        }
+
+        return baseJson
+    }
+
+    private fun compileSingleKeyObject(key: VisualKey, widthFraction: Float?): JsonObject {
         val jsonLabel = when {
             key.keyType == VisualKeyType.ACTION -> key.label
             !key.outputText.isNullOrEmpty() && key.outputText != key.label -> "${key.label}|${key.outputText}"

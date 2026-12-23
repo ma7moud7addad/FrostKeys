@@ -334,14 +334,185 @@ class VisualLayoutStudioTest {
             assertTrue(resolver.resolveNumberRowPopup(0, 0) != null)
         }
 
-        // Verify every StudioToolPresets iconResId is a real VectorDrawable (never <rotate>, which crashes Compose painterResource)
-        for (preset in StudioToolPresets.all) {
-            val resId = preset.iconResId ?: continue
+        // Verify EVERY drawable used in settings/studio/ is a real VectorDrawable (never <rotate>/<selector>)
+        val studioDirectDrawables = listOf(
+            com.macboard.keyboard.latin.R.drawable.ic_close,
+            com.macboard.keyboard.latin.R.drawable.ic_undo_rounded,
+            com.macboard.keyboard.latin.R.drawable.ic_redo_rounded,
+            com.macboard.keyboard.latin.R.drawable.ic_bin_rounded,
+            com.macboard.keyboard.latin.R.drawable.ic_dpad_left_rounded,
+        )
+        for (resId in studioDirectDrawables + StudioToolPresets.all.mapNotNull { it.iconResId }) {
             val drawable = androidx.core.content.ContextCompat.getDrawable(latinIME, resId)
             assertTrue(
                 drawable is android.graphics.drawable.VectorDrawable,
-                "StudioToolPreset '${preset.jsonLabel}' icon must be a VectorDrawable, got ${drawable?.javaClass?.simpleName}"
+                "Studio drawable 0x${resId.toString(16)} must be a VectorDrawable, got ${drawable?.javaClass?.simpleName}"
             )
         }
+    }
+
+    @Test fun bottomFunctionalRowPerContextEditingAndRealKeyboardParser() {
+        val enSubtype = com.macboard.keyboard.latin.utils.SubtypeSettings
+            .getResourceSubtypesForLocale(Locale.US)
+            .first()
+        val resolver = PopupSourceResolver.create(latinIME, Locale.US, enSubtype.toSettingsSubtype())
+        val rawMain = LayoutUtils.getContent(LayoutType.MAIN, "qwerty", latinIME)
+        val rawFunc = LayoutUtils.getContent(LayoutType.FUNCTIONAL, "functional_keys", latinIME)
+
+        val bottomKeys = FunctionalLayoutSerializer.loadBottomRow(rawFunc, resolver)
+        assertTrue(bottomKeys.any { it.role == BottomKeyRole.COMMA })
+        assertTrue(bottomKeys.any { it.role == BottomKeyRole.PERIOD })
+        assertTrue(bottomKeys.any { it.role == BottomKeyRole.SPACE })
+
+        val initial = VisualLayoutSerializer.loadFromLayout(rawMain, Locale.US, resolver, bottomKeys)
+        val controller = VisualLayoutStudioController(initial, resolver)
+        assertFalse(controller.state.hasBottomRowEdits())
+
+        // 1. Select Comma -> replace ',' with '-' in Normal ONLY (keep Normal popups, URL='/', Email='@')
+        val commaId = controller.state.bottomKeys.first { it.role == BottomKeyRole.COMMA }.id
+        controller.selectBottomKey(commaId)
+        controller.setBottomContext(BottomRowContext.NORMAL)
+        controller.assignCharacter("-")
+        controller.setSelectedBottomKeyWidth(1.4f)
+
+        val editedComma = controller.state.bottomKeys.first { it.role == BottomKeyRole.COMMA }
+        assertEquals("-", editedComma.configFor(BottomRowContext.NORMAL).label)
+        assertFalse(editedComma.configFor(BottomRowContext.NORMAL).popupsEdited)
+        assertEquals("/", editedComma.configFor(BottomRowContext.URL).label)
+        assertEquals("@", editedComma.configFor(BottomRowContext.EMAIL).label)
+        assertEquals(1.4f, editedComma.width)
+
+        // Verify Undo / Redo on bottom-row edits
+        assertTrue(controller.undo())
+        assertEquals(1.0f, controller.state.bottomKeys.first { it.role == BottomKeyRole.COMMA }.width)
+        assertTrue(controller.redo())
+        assertEquals(1.4f, controller.state.bottomKeys.first { it.role == BottomKeyRole.COMMA }.width)
+
+        // 2. Select Period -> in URL context ONLY, remove '.org' and add '.eg' (Normal & Email untouched!)
+        val periodId = controller.state.bottomKeys.first { it.role == BottomKeyRole.PERIOD }.id
+        controller.selectBottomKey(periodId)
+        controller.setBottomContext(BottomRowContext.URL)
+        val orgItem = controller.state.selectedBottomKey()!!.configFor(BottomRowContext.URL).popups.firstOrNull { it.label == ".org" }
+        if (orgItem != null) {
+            controller.removePopupFromSelectedBottomKey(orgItem.id)
+        }
+        assertTrue(controller.addPopupToSelectedBottomKey(".eg", VisualKeyType.PHRASE))
+
+        val editedPeriod = controller.state.bottomKeys.first { it.role == BottomKeyRole.PERIOD }
+        assertTrue(editedPeriod.configFor(BottomRowContext.URL).popupsEdited)
+        assertFalse(editedPeriod.configFor(BottomRowContext.NORMAL).popupsEdited)
+        assertFalse(editedPeriod.configFor(BottomRowContext.EMAIL).popupsEdited)
+
+        // 3. Compile custom functional JSON and validate through REAL KeyboardLayoutSet across Normal / URL / Email!
+        val compiledFunc = FunctionalLayoutSerializer.compileFunctionalJson(rawFunc, controller.state.bottomKeys)
+        assertTrue(LayoutUtilsCustom.checkLayout(compiledFunc, latinIME), "Compiled functional JSON must pass checkLayout")
+        assertTrue(compiledFunc.contains("\"variation_selector\""))
+        assertTrue(compiledFunc.contains("\"explicitPopup\":true"))
+
+        val customFuncName = LayoutUtilsCustom.getLayoutName("phase3_test_func", LayoutType.FUNCTIONAL)
+        val funcFile = LayoutUtilsCustom.getLayoutFile(customFuncName, LayoutType.FUNCTIONAL, latinIME)
+        funcFile.writeText(compiledFunc)
+        LayoutUtilsCustom.onLayoutFileChanged()
+        LayoutParser.clearCache()
+        try {
+            val customSubtype = enSubtype.toSettingsSubtype()
+                .withLayout(LayoutType.FUNCTIONAL, customFuncName)
+                .toAdditionalSubtype()
+            val richSubtype = com.macboard.keyboard.latin.RichInputMethodSubtype.get(customSubtype)
+
+            // Normal EditorInfo
+            val normalInfo = android.view.inputmethod.EditorInfo().apply {
+                inputType = android.text.InputType.TYPE_CLASS_TEXT
+            }
+            val normalKb = KeyboardLayoutSet.Builder(latinIME, normalInfo)
+                .setKeyboardGeometry(1080, 600)
+                .setSubtype(richSubtype)
+                .build()
+                .getKeyboard(KeyboardId.ELEMENT_ALPHABET)
+            val normalDash = normalKb.sortedKeys.firstOrNull { it.label == "-" }
+            assertTrue(normalDash != null, "Normal bottom row should have '-' replacing comma")
+            assertTrue(!normalDash.popupKeys.isNullOrEmpty(), "Normal '-' key must preserve comma smart popups")
+
+            // URL EditorInfo
+            val urlInfo = android.view.inputmethod.EditorInfo().apply {
+                inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
+            }
+            val urlKb = KeyboardLayoutSet.Builder(latinIME, urlInfo)
+                .setKeyboardGeometry(1080, 600)
+                .setSubtype(richSubtype)
+                .build()
+                .getKeyboard(KeyboardId.ELEMENT_ALPHABET)
+            assertTrue(urlKb.sortedKeys.any { it.label == "/" }, "URL bottom row must keep '/' on comma slot")
+            val urlPeriod = urlKb.sortedKeys.first { it.label == "." }
+            val urlPeriodPopups = urlPeriod.popupKeys?.mapNotNull { it.mLabel }.orEmpty()
+            assertTrue(".eg" in urlPeriodPopups, "URL period must include added '.eg', got $urlPeriodPopups")
+            assertFalse(".org" in urlPeriodPopups, "URL period must NOT include removed '.org', got $urlPeriodPopups")
+
+            // Email EditorInfo
+            val emailInfo = android.view.inputmethod.EditorInfo().apply {
+                inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+            }
+            val emailKb = KeyboardLayoutSet.Builder(latinIME, emailInfo)
+                .setKeyboardGeometry(1080, 600)
+                .setSubtype(richSubtype)
+                .build()
+                .getKeyboard(KeyboardId.ELEMENT_ALPHABET)
+            assertTrue(emailKb.sortedKeys.any { it.label == "@" }, "Email bottom row must keep '@' on comma slot")
+            val emailPeriod = emailKb.sortedKeys.first { it.label == "." }
+            val emailPeriodPopups = emailPeriod.popupKeys?.mapNotNull { it.mLabel }.orEmpty()
+            assertFalse(".eg" in emailPeriodPopups, "Email period must NOT be affected by URL popup edits")
+        } finally {
+            funcFile.delete()
+            LayoutUtilsCustom.onLayoutFileChanged()
+            LayoutParser.clearCache()
+        }
+
+        // 4. Reset context & reset key back to smart default
+        controller.resetSelectedBottomContext()
+        assertFalse(controller.state.bottomKeys.first { it.role == BottomKeyRole.PERIOD }.configFor(BottomRowContext.URL).popupsEdited)
+        controller.selectBottomKey(commaId)
+        controller.resetSelectedBottomKey()
+        assertFalse(controller.state.hasBottomRowEdits())
+    }
+
+    @Test fun secondaryLayoutsSymbolsMoreSymbolsAndUrduShiftLayerRoundTrip() {
+        // 1. Symbols round-trip
+        val rawSymbols = LayoutUtils.getContent(LayoutType.SYMBOLS, "symbols", latinIME)
+        val symController = VisualLayoutStudioController(VisualLayoutSerializer.loadFromLayout(rawSymbols, Locale.US))
+        symController.assignCharacter("§")
+        assertTrue(symController.addPopupToSelected("±", VisualKeyType.CHARACTER, VisualPopupSource.LAYOUT))
+        val compiledSym = VisualLayoutSerializer.compileToHeliBoardJson(symController.state)
+        assertTrue(LayoutUtilsCustom.checkLayout(compiledSym, latinIME))
+        val parsedSym = LayoutParser.parseJsonString(compiledSym, strict = true)
+        assertEquals("§", parsedSym[0][0].compute(params)?.label)
+
+        // 2. More Symbols round-trip
+        val rawMore = LayoutUtils.getContent(LayoutType.MORE_SYMBOLS, "symbols_shifted", latinIME)
+        val moreController = VisualLayoutStudioController(VisualLayoutSerializer.loadFromLayout(rawMore, Locale.US))
+        moreController.assignCharacter("∞")
+        val compiledMore = VisualLayoutSerializer.compileToHeliBoardJson(moreController.state)
+        assertTrue(LayoutUtilsCustom.checkLayout(compiledMore, latinIME))
+        val parsedMore = LayoutParser.parseJsonString(compiledMore, strict = true)
+        assertEquals("∞", parsedMore[0][0].compute(params)?.label)
+
+        // 3. Urdu Shift layer editing (ShiftStateSelector)
+        val rawUrdu = LayoutUtils.getContent(LayoutType.MAIN, "urdu", latinIME)
+        val urduState = VisualLayoutSerializer.loadFromLayout(rawUrdu, "ur-PK".constructLocale())
+        assertTrue(urduState.hasShiftLayer(), "urdu.json must detect explicit ShiftStateSelector layer")
+        val urduController = VisualLayoutStudioController(urduState)
+        val originalBaseLabel = urduController.state.rows[0].keys[0].label
+        urduController.assignCharacter("★", shiftLayer = true)
+        assertEquals(originalBaseLabel, urduController.state.rows[0].keys[0].label)
+        assertEquals("★", urduController.state.rows[0].keys[0].shiftLabel)
+
+        val compiledUrdu = VisualLayoutSerializer.compileToHeliBoardJson(urduController.state)
+        assertTrue(LayoutUtilsCustom.checkLayout(compiledUrdu, latinIME))
+        val parsedUrdu = LayoutParser.parseJsonString(compiledUrdu, strict = true)
+        assertTrue(parsedUrdu[0][0] is ShiftStateSelector)
+        val shiftedParams = KeyboardParams().apply {
+            mId = KeyboardLayoutSet.getFakeKeyboardId(KeyboardId.ELEMENT_ALPHABET_MANUAL_SHIFTED)
+        }
+        assertEquals(originalBaseLabel, parsedUrdu[0][0].compute(params)?.label)
+        assertEquals("★", parsedUrdu[0][0].compute(shiftedParams)?.label)
     }
 }

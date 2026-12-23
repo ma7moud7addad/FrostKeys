@@ -308,6 +308,22 @@
     <string name="visual_studio_delete_row">Delete row</string>
     <string name="visual_studio_reset">Reset</string>
     <string name="visual_studio_bottom_row_preview">Bottom row preview</string>
+    <string name="visual_studio_page_main">Main</string>
+    <string name="visual_studio_page_shift">Shift</string>
+    <string name="visual_studio_page_symbols">Symbols</string>
+    <string name="visual_studio_page_more_symbols">More</string>
+    <string name="visual_studio_ctx_normal">Normal</string>
+    <string name="visual_studio_ctx_url">URL</string>
+    <string name="visual_studio_ctx_email">Email</string>
+    <string name="visual_studio_width_auto">Auto (Fill)</string>
+    <string name="visual_studio_reset_context">Reset context</string>
+    <string name="visual_studio_reset_key">Reset key</string>
+    <string name="visual_studio_test">Test</string>
+    <string name="visual_studio_test_title">Test keyboard</string>
+    <string name="visual_studio_test_placeholder">Type here to test your layout…</string>
+    <string name="visual_studio_test_save_hint">Save first to test your latest changes.</string>
+    <string name="visual_studio_save_and_test">Save &amp; apply</string>
+    <string name="visual_studio_shift_layer_hint">Editing shifted characters</string>
     <!-- Preferences item and dialog title for backup and restore -->
     <string name="backup_restore_title">Backup and restore</string>
     <!-- Message for backup and restore dialog -->

@@ -98,6 +98,7 @@ import com.macboard.keyboard.settings.initPreview
 import com.macboard.keyboard.settings.layoutFilePicker
 import com.macboard.keyboard.settings.layoutIntent
 import com.macboard.keyboard.settings.GetIconOrEmpty
+import com.macboard.keyboard.settings.studio.StudioPage
 import com.macboard.keyboard.settings.studio.VisualLayoutStudioDialog
 import java.util.Locale
 
@@ -245,11 +246,14 @@ fun SubtypeScreen(
                 )
                 LayoutType.entries.forEach { type ->
                     if (type == LayoutType.MAIN) return@forEach
+                    val supportsStudio = type == LayoutType.SYMBOLS || type == LayoutType.MORE_SYMBOLS || type == LayoutType.FUNCTIONAL
                     WithSmallTitle(stringResource(type.displayNameId)) {
                         val explicitLayout = currentSubtype.layoutName(type)
                         val layout = explicitLayout ?: Settings.readDefaultLayoutName(type, prefs)
                         val defaultLayouts = LayoutUtils.getAvailableLayouts(type, ctx)
                         val customLayouts = LayoutUtilsCustom.getLayoutFiles(type, ctx).map { it.name }
+                        var studioSecondaryTarget by remember { mutableStateOf<String?>(null) }
+                        var codeSecondaryTarget by remember { mutableStateOf<Pair<String, String?>?>(null) }
                         DropDownField(
                             items = defaultLayouts + customLayouts,
                             selectedItem = layout,
@@ -265,16 +269,16 @@ fun SubtypeScreen(
                             val displayName =
                                 if (LayoutUtilsCustom.isCustomLayout(it)) LayoutUtilsCustom.getDisplayName(it)
                                 else it.getStringResourceOrName("layout_", ctx)
-                            var showLayoutEditDialog by remember { mutableStateOf(false) }
                             Row(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(displayName)
-                                if (LayoutUtilsCustom.isCustomLayout(it))
+                                if (supportsStudio || LayoutUtilsCustom.isCustomLayout(it))
                                     IconButton({
-                                        showLayoutEditDialog = true
+                                        if (supportsStudio) studioSecondaryTarget = it
+                                        else codeSecondaryTarget = it to null
                                     }) {
                                         Icon(
                                             painterResource(R.drawable.ic_edit),
@@ -282,13 +286,55 @@ fun SubtypeScreen(
                                         )
                                     }
                             }
-                            if (showLayoutEditDialog)
-                                LayoutEditDialog(
-                                    onDismissRequest = { showLayoutEditDialog = false },
-                                    layoutType = type,
-                                    initialLayoutName = it,
-                                    isNameValid = null
-                                )
+                        }
+                        if (studioSecondaryTarget != null) {
+                            val targetName = studioSecondaryTarget!!
+                            val startContent = runCatching {
+                                LayoutUtils.getContent(type, targetName, ctx)
+                            }.getOrDefault("")
+                            val startPage = when (type) {
+                                LayoutType.SYMBOLS -> StudioPage.SYMBOLS
+                                LayoutType.MORE_SYMBOLS -> StudioPage.MORE_SYMBOLS
+                                else -> StudioPage.MAIN
+                            }
+                            VisualLayoutStudioDialog(
+                                initialLayoutName = targetName,
+                                startContent = startContent,
+                                locale = currentSubtype.locale,
+                                subtype = currentSubtype,
+                                initialPage = startPage,
+                                initialSelectBottomRow = type == LayoutType.FUNCTIONAL,
+                                isNameValid = { it !in customLayouts },
+                                onDismissRequest = { studioSecondaryTarget = null },
+                                onOpenCodeEditor = { codeType, codeName, compiledJson, _ ->
+                                    studioSecondaryTarget = null
+                                    if (codeType == type) {
+                                        codeSecondaryTarget = codeName to compiledJson
+                                    } else {
+                                        codeSecondaryTarget = targetName to compiledJson
+                                    }
+                                },
+                                onSavedLayouts = { savedByType ->
+                                    var updated = currentSubtype
+                                    savedByType.forEach { (savedType, savedName) ->
+                                        updated = updated.withLayout(savedType, savedName)
+                                    }
+                                    if (updated != currentSubtype) setCurrentSubtype(updated)
+                                },
+                            )
+                        }
+                        if (codeSecondaryTarget != null) {
+                            val (codeName, codeStart) = codeSecondaryTarget!!
+                            LayoutEditDialog(
+                                onDismissRequest = { codeSecondaryTarget = null },
+                                layoutType = type,
+                                initialLayoutName = codeName,
+                                startContent = codeStart,
+                                isNameValid = if (LayoutUtilsCustom.isCustomLayout(codeName)) null else { { it !in customLayouts } },
+                                onEdited = { newName ->
+                                    setCurrentSubtype(currentSubtype.withLayout(type, newName))
+                                },
+                            )
                         }
                     }
                 }
@@ -412,9 +458,9 @@ private fun MainLayoutRow(
         val appLayouts = LayoutUtils.getAvailableLayouts(LayoutType.MAIN, ctx, currentSubtype.locale)
         var showAddLayoutDialog by remember { mutableStateOf(false) }
         var showVisualStudio: Pair<String, String?>? by remember { mutableStateOf(null) }
-        var showLayoutEditDialog: Pair<String, String?>? by remember { mutableStateOf(null) }
+        var showLayoutEditDialog: Triple<LayoutType, String, String?>? by remember { mutableStateOf(null) }
         val layoutPicker = layoutFilePicker { content, name ->
-            showLayoutEditDialog = (name ?: "new layout") to content
+            showLayoutEditDialog = Triple(LayoutType.MAIN, name ?: "new layout", content)
         }
         DropDownField(
             items = appLayouts + customLayouts,
@@ -476,37 +522,41 @@ private fun MainLayoutRow(
                 startContent = startContent,
                 locale = currentSubtype.locale,
                 subtype = currentSubtype,
+                initialPage = StudioPage.MAIN,
+                initialSelectBottomRow = false,
                 isNameValid = { it !in customLayouts },
                 onDismissRequest = { showVisualStudio = null },
-                onOpenCodeEditor = { compiledJson, _ ->
+                onOpenCodeEditor = { codeType, codeName, compiledJson, _ ->
                     showVisualStudio = null
-                    showLayoutEditDialog = layoutName to compiledJson
+                    showLayoutEditDialog = Triple(codeType, codeName, compiledJson)
                 },
-                onSaved = {
-                    if (layoutName !in customLayouts
-                        || layoutName != it && layoutName == currentSubtype.mainLayoutName()
-                    )
-                        setCurrentSubtype(currentSubtype.withLayout(LayoutType.MAIN, it))
+                onSavedLayouts = { savedByType ->
+                    var updated = currentSubtype
+                    savedByType.forEach { (savedType, savedName) ->
+                        updated = updated.withLayout(savedType, savedName)
+                    }
+                    if (updated != currentSubtype) setCurrentSubtype(updated)
                 },
             )
         }
         if (showLayoutEditDialog != null) {
-            val layoutName = showLayoutEditDialog!!.first
-            val startContent = showLayoutEditDialog?.second
-                ?: if (layoutName in appLayouts) LayoutUtils.getContentWithPlus(layoutName, currentSubtype.locale, ctx)
+            val (editType, layoutName, explicitStart) = showLayoutEditDialog!!
+            val startContent = explicitStart
+                ?: if (editType == LayoutType.MAIN && layoutName in appLayouts) LayoutUtils.getContentWithPlus(layoutName, currentSubtype.locale, ctx)
                 else null
             LayoutEditDialog(
                 onDismissRequest = { showLayoutEditDialog = null },
-                layoutType = LayoutType.MAIN,
+                layoutType = editType,
                 initialLayoutName = layoutName,
                 startContent = startContent,
-                locale = currentSubtype.locale,
-                isNameValid = { it !in customLayouts },
+                locale = if (editType == LayoutType.MAIN) currentSubtype.locale else null,
+                isNameValid = if (editType == LayoutType.MAIN) { { it !in customLayouts } } else null,
                 onEdited = {
-                    if (layoutName !in customLayouts // edited a built-in layout, set new one as current
-                        || layoutName != it && layoutName == currentSubtype.mainLayoutName() // layout name for current subtype changed
-                        )
-                        setCurrentSubtype(currentSubtype.withLayout(LayoutType.MAIN, it))
+                    if (editType != LayoutType.MAIN
+                        || layoutName !in customLayouts
+                        || layoutName != it && layoutName == currentSubtype.mainLayoutName()
+                    )
+                        setCurrentSubtype(currentSubtype.withLayout(editType, it))
                 }
             )
         }
@@ -521,7 +571,7 @@ private fun MainLayoutRow(
                 onDismissRequest = { showAddLayoutDialog = false },
                 title = { Text(stringResource(R.string.button_title_add_custom_layout)) },
                 content = { Text(annotated) },
-                onConfirmed = { showLayoutEditDialog = "new layout" to "" },
+                onConfirmed = { showLayoutEditDialog = Triple(LayoutType.MAIN, "new layout", "") },
                 neutralButtonText = stringResource(R.string.button_load_custom),
                 onNeutral = {
                     showAddLayoutDialog = false
