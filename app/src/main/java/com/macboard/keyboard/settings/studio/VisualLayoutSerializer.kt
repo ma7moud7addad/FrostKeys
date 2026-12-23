@@ -1,0 +1,278 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package com.macboard.keyboard.settings.studio
+
+import com.macboard.keyboard.keyboard.internal.keyboard_parser.LayoutParser
+import com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.AbstractKeyData
+import com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.AutoTextKeyData
+import com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.CaseSelector
+import com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode
+import com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyData
+import com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyType
+import com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.MultiTextKeyData
+import com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.PopupSet
+import com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.ShiftStateSelector
+import com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.SimplePopups
+import com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.TextKeyData
+import com.macboard.keyboard.latin.common.isEmoji
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/**
+ * Pure-Kotlin round-trip loader and compiler between HeliBoard/MacBoard `.txt`/`.json` main
+ * layouts and [VisualLayoutState].
+ */
+object VisualLayoutSerializer {
+    const val DEFAULT_KEY_WIDTH_FRACTION = 0.1f
+    const val MIN_RELATIVE_WIDTH = 0.5f
+    const val MAX_RELATIVE_WIDTH = 3.0f
+
+    /**
+     * Loads any built-in or custom `.txt` / `.json` main layout content into a [VisualLayoutState].
+     * Existing inline popups and selector nodes (e.g. `ShiftStateSelector` in `urdu.json`) are
+     * preserved on each [VisualKey] so Phase 1 never silently strips them when saving.
+     */
+    fun loadFromLayout(rawContent: String, @Suppress("UNUSED_PARAMETER") locale: Locale? = null): VisualLayoutState {
+        val trimmed = rawContent.trimStart()
+        val parsedRows: List<List<VisualKey>> = if (trimmed.startsWith("[") || trimmed.startsWith("//")) {
+            val abstractRows = try {
+                LayoutParser.parseJsonString(rawContent, strict = false)
+            } catch (_: Exception) {
+                LayoutParser.parseSimpleString(rawContent)
+            }
+            abstractRows.map { row -> row.mapNotNull { abstractToVisualKey(it) } }
+                .filter { it.isNotEmpty() }
+        } else {
+            val simpleRows = LayoutParser.parseSimpleString(rawContent)
+            simpleRows.map { row -> row.map { keyDataToVisualKey(it, rawNode = null) } }
+                .filter { it.isNotEmpty() }
+        }
+
+        val rows = if (parsedRows.isEmpty()) {
+            listOf(VisualKeyRow(keys = listOf(VisualKey(label = "a", keyType = VisualKeyType.CHARACTER))))
+        } else {
+            parsedRows.map { VisualKeyRow(keys = it) }
+        }
+        val firstKeyId = rows.firstOrNull()?.keys?.firstOrNull()?.id
+        return VisualLayoutState(rows = rows, selectedKeyId = firstKeyId)
+    }
+
+    /**
+     * Compiles [state] into clean, 100% valid MacBoard/HeliBoard JSON compatible with
+     * [LayoutParser.parseJsonString] and `LayoutUtilsCustom.checkLayout`.
+     */
+    fun compileToHeliBoardJson(state: VisualLayoutState): String {
+        val rootArray = buildJsonArray {
+            for (row in state.rows) {
+                if (row.keys.isEmpty()) continue
+                add(buildJsonArray {
+                    for (key in row.keys) {
+                        add(compileVisualKeyToJson(key))
+                    }
+                })
+            }
+        }
+        return formatJsonArrayPretty(rootArray)
+    }
+
+    fun relativeWidthToJsonFraction(relativeWidth: Float): Float? {
+        if (relativeWidth < 0f) return -1f
+        val clamped = relativeWidth.coerceIn(MIN_RELATIVE_WIDTH, MAX_RELATIVE_WIDTH)
+        if (abs(clamped - 1.0f) < 0.001f) return null // default width -> omit "width"
+        return ((clamped * DEFAULT_KEY_WIDTH_FRACTION) * 1000f).roundToInt() / 1000f
+    }
+
+    fun jsonFractionToRelativeWidth(jsonWidth: Float): Float {
+        if (jsonWidth < 0f) return -1f
+        if (jsonWidth == 0f) return 1.0f
+        val rel = jsonWidth / DEFAULT_KEY_WIDTH_FRACTION
+        return ((rel.coerceIn(MIN_RELATIVE_WIDTH, MAX_RELATIVE_WIDTH)) * 10f).roundToInt() / 10f
+    }
+
+    private fun abstractToVisualKey(node: AbstractKeyData): VisualKey? = when (node) {
+        is KeyData -> keyDataToVisualKey(node, rawNode = if (node is MultiTextKeyData) node else null)
+        is ShiftStateSelector -> {
+            val base = extractPrimaryKeyData(node.default) ?: extractPrimaryKeyData(node.manualOrLocked)
+            if (base != null) keyDataToVisualKey(base, rawNode = node) else null
+        }
+        is CaseSelector -> {
+            val base = extractPrimaryKeyData(node.lower) ?: extractPrimaryKeyData(node.upper)
+            if (base != null) keyDataToVisualKey(base, rawNode = node) else null
+        }
+        else -> null
+    }
+
+    private fun extractPrimaryKeyData(node: AbstractKeyData?): KeyData? = when (node) {
+        is KeyData -> node
+        is ShiftStateSelector -> extractPrimaryKeyData(node.default) ?: extractPrimaryKeyData(node.manualOrLocked)
+        is CaseSelector -> extractPrimaryKeyData(node.lower) ?: extractPrimaryKeyData(node.upper)
+        else -> null
+    }
+
+    private fun keyDataToVisualKey(key: KeyData, rawNode: AbstractKeyData?): VisualKey {
+        val rawLabel = key.label
+        val splitIdx = if (!rawLabel.startsWith("!")) rawLabel.indexOf('|') else -1
+        val displayLabel = if (splitIdx > 0) rawLabel.substring(0, splitIdx) else rawLabel
+        val outputText = if (splitIdx > 0) rawLabel.substring(splitIdx + 1) else null
+
+        val preset = StudioToolPresets.byJsonLabel(displayLabel)
+        val keyType = when {
+            preset != null || key.type == KeyType.FUNCTION || key.type == KeyType.MODIFIER || key.type == KeyType.NAVIGATION ->
+                VisualKeyType.ACTION
+            isEmoji(displayLabel) -> VisualKeyType.EMOJI
+            outputText != null || displayLabel.codePointCount(0, displayLabel.length) > 1 -> VisualKeyType.PHRASE
+            else -> VisualKeyType.CHARACTER
+        }
+        val keyCode = preset?.keyCode ?: key.code.takeIf { it != KeyCode.UNSPECIFIED }
+        val hasPopup = key.popup.main != null || !key.popup.relevant.isNullOrEmpty()
+        return VisualKey(
+            label = displayLabel,
+            outputText = outputText,
+            keyCode = keyCode,
+            width = jsonFractionToRelativeWidth(key.width),
+            keyType = keyType,
+            preservedRawNode = rawNode,
+            preservedPopup = if (hasPopup) key.popup else null,
+            contentEdited = false,
+        )
+    }
+
+    private fun compileVisualKeyToJson(key: VisualKey): JsonElement {
+        val widthFraction = relativeWidthToJsonFraction(key.width)
+
+        // Preserve selector nodes (e.g. ShiftStateSelector in urdu.json) untouched if user didn't overwrite content
+        if (!key.contentEdited && key.preservedRawNode != null) {
+            when (val raw = key.preservedRawNode) {
+                is ShiftStateSelector -> return serializeShiftStateSelector(raw, widthFraction)
+                is CaseSelector -> return serializeCaseSelector(raw, widthFraction)
+                is MultiTextKeyData -> return serializeMultiTextKey(raw, widthFraction)
+                else -> {}
+            }
+        }
+
+        val jsonLabel = when {
+            key.keyType == VisualKeyType.ACTION -> key.label
+            !key.outputText.isNullOrEmpty() && key.outputText != key.label -> "${key.label}|${key.outputText}"
+            else -> key.label
+        }
+
+        return buildJsonObject {
+            put("label", JsonPrimitive(jsonLabel))
+            if (key.keyType == VisualKeyType.ACTION) {
+                put("type", JsonPrimitive("function"))
+            }
+            if (widthFraction != null) {
+                put("width", JsonPrimitive(widthFraction))
+            }
+            key.preservedPopup?.let { popup ->
+                serializePopupSet(popup)?.let { put("popup", it) }
+            }
+        }
+    }
+
+    private fun serializeShiftStateSelector(sel: ShiftStateSelector, widthFraction: Float?): JsonObject =
+        buildJsonObject {
+            put("$", JsonPrimitive("shift_state_selector"))
+            sel.unshifted?.let { put("unshifted", serializeAbstractNode(it, widthFraction)) }
+            sel.shifted?.let { put("shifted", serializeAbstractNode(it, widthFraction)) }
+            sel.shiftedManual?.let { put("shiftedManual", serializeAbstractNode(it, widthFraction)) }
+            sel.shiftedAutomatic?.let { put("shiftedAutomatic", serializeAbstractNode(it, widthFraction)) }
+            sel.capsLock?.let { put("capsLock", serializeAbstractNode(it, widthFraction)) }
+            sel.manualOrLocked?.let { put("manualOrLocked", serializeAbstractNode(it, widthFraction)) }
+            sel.default?.let { put("default", serializeAbstractNode(it, widthFraction)) }
+        }
+
+    private fun serializeCaseSelector(sel: CaseSelector, widthFraction: Float?): JsonObject =
+        buildJsonObject {
+            put("$", JsonPrimitive("case_selector"))
+            sel.lower?.let { put("lower", serializeAbstractNode(it, widthFraction)) }
+            sel.upper?.let { put("upper", serializeAbstractNode(it, widthFraction)) }
+        }
+
+    private fun serializeMultiTextKey(key: MultiTextKeyData, widthFraction: Float?): JsonObject =
+        buildJsonObject {
+            put("$", JsonPrimitive("multi_text_key"))
+            put("label", JsonPrimitive(key.label))
+            put("codePoints", buildJsonArray { key.codePoints.forEach { add(JsonPrimitive(it)) } })
+            val w = widthFraction ?: key.width.takeIf { it != 0f }
+            if (w != null) put("width", JsonPrimitive(w))
+            serializePopupSet(key.popup)?.let { put("popup", it) }
+        }
+
+    private fun serializeAbstractNode(node: AbstractKeyData, widthOverride: Float?): JsonElement = when (node) {
+        is ShiftStateSelector -> serializeShiftStateSelector(node, widthOverride)
+        is CaseSelector -> serializeCaseSelector(node, widthOverride)
+        is MultiTextKeyData -> serializeMultiTextKey(node, widthOverride)
+        is TextKeyData -> serializeTextKeyData(node, widthOverride)
+        is AutoTextKeyData -> buildJsonObject {
+            put("$", JsonPrimitive("auto_text_key"))
+            put("label", JsonPrimitive(node.label))
+            val w = widthOverride ?: node.width.takeIf { it != 0f }
+            if (w != null) put("width", JsonPrimitive(w))
+            serializePopupSet(node.popup)?.let { put("popup", it) }
+        }
+        else -> buildJsonObject { put("label", JsonPrimitive("?")) }
+    }
+
+    private fun serializeTextKeyData(node: TextKeyData, widthOverride: Float?): JsonObject =
+        buildJsonObject {
+            if (node.label.isNotEmpty()) put("label", JsonPrimitive(node.label))
+            if (node.code != KeyCode.UNSPECIFIED) put("code", JsonPrimitive(node.code))
+            if (node.type != null && node.type != KeyType.CHARACTER) {
+                put("type", JsonPrimitive(node.type.name.lowercase(Locale.US)))
+            }
+            if (node.groupId != KeyData.GROUP_DEFAULT) put("groupId", JsonPrimitive(node.groupId))
+            if (node.labelFlags != 0) put("labelFlags", JsonPrimitive(node.labelFlags))
+            val w = widthOverride ?: node.width.takeIf { it != 0f }
+            if (w != null) put("width", JsonPrimitive(w))
+            serializePopupSet(node.popup)?.let { put("popup", it) }
+        }
+
+    private fun serializePopupSet(popup: PopupSet<out AbstractKeyData>): JsonObject? {
+        val hasMain = popup.main != null
+        val relevant = popup.relevant.orEmpty()
+        if (!hasMain && relevant.isEmpty()) return null
+        return buildJsonObject {
+            if (popup is SimplePopups) {
+                popup.main?.let { put("main", serializeAbstractNode(it, null)) }
+                if (relevant.isNotEmpty()) {
+                    put("relevant", buildJsonArray {
+                        relevant.forEach { add(serializeAbstractNode(it, null)) }
+                    })
+                }
+            } else {
+                popup.main?.let { put("main", serializeAbstractNode(it, null)) }
+                if (relevant.isNotEmpty()) {
+                    put("relevant", buildJsonArray {
+                        relevant.forEach { add(serializeAbstractNode(it, null)) }
+                    })
+                }
+            }
+        }
+    }
+
+    private fun formatJsonArrayPretty(root: JsonArray): String {
+        val sb = StringBuilder()
+        sb.append("[\n")
+        root.forEachIndexed { rIdx, rowEl ->
+            val rowArr = rowEl as JsonArray
+            sb.append("  [\n")
+            rowArr.forEachIndexed { kIdx, keyEl ->
+                sb.append("    ").append(keyEl.toString())
+                if (kIdx < rowArr.lastIndex) sb.append(",")
+                sb.append("\n")
+            }
+            sb.append("  ]")
+            if (rIdx < root.lastIndex) sb.append(",")
+            sb.append("\n")
+        }
+        sb.append("]\n")
+        return sb.toString()
+    }
+}

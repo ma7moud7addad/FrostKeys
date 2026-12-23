@@ -281,6 +281,24 @@
     <string name="enter_swipe_undo_summary">Swipe sideways on the Enter key to undo</string>
     <string name="enter_swipe_up_redo">Enter swipe up — Redo</string>
     <string name="enter_swipe_up_redo_summary">Swipe up on the Enter key to redo</string>
+    <string name="visual_studio_title">Layout Studio</string>
+    <string name="visual_studio_tab_tools">Tools &amp; Functions</string>
+    <string name="visual_studio_tab_emojis">Emojis</string>
+    <string name="visual_studio_tab_unicodes">Unicodes</string>
+    <string name="visual_studio_custom_phrase_hint">Custom text or phrase</string>
+    <string name="visual_studio_apply">Apply</string>
+    <string name="visual_studio_width">Width</string>
+    <string name="visual_studio_code_editor">Code editor</string>
+    <string name="visual_studio_discard_title">Discard changes?</string>
+    <string name="visual_studio_discard_message">You have unsaved changes in this layout.</string>
+    <string name="visual_studio_discard">Discard</string>
+    <string name="visual_studio_keep_editing">Keep editing</string>
+    <string name="visual_studio_add_key">Add key</string>
+    <string name="visual_studio_delete_key">Delete key</string>
+    <string name="visual_studio_add_row">Add row</string>
+    <string name="visual_studio_delete_row">Delete row</string>
+    <string name="visual_studio_reset">Reset</string>
+    <string name="visual_studio_bottom_row_preview">Bottom row preview</string>
     <!-- Preferences item and dialog title for backup and restore -->
     <string name="backup_restore_title">Backup and restore</string>
     <!-- Message for backup and restore dialog -->

@@ -98,6 +98,7 @@ import com.macboard.keyboard.settings.initPreview
 import com.macboard.keyboard.settings.layoutFilePicker
 import com.macboard.keyboard.settings.layoutIntent
 import com.macboard.keyboard.settings.GetIconOrEmpty
+import com.macboard.keyboard.settings.studio.VisualLayoutStudioDialog
 import java.util.Locale
 
 @Composable
@@ -410,6 +411,7 @@ private fun MainLayoutRow(
     WithSmallTitle(stringResource(R.string.keyboard_layout_set)) {
         val appLayouts = LayoutUtils.getAvailableLayouts(LayoutType.MAIN, ctx, currentSubtype.locale)
         var showAddLayoutDialog by remember { mutableStateOf(false) }
+        var showVisualStudio: Pair<String, String?>? by remember { mutableStateOf(null) }
         var showLayoutEditDialog: Pair<String, String?>? by remember { mutableStateOf(null) }
         val layoutPicker = layoutFilePicker { content, name ->
             showLayoutEditDialog = (name ?: "new layout") to content
@@ -437,7 +439,7 @@ private fun MainLayoutRow(
             ) {
                 Text(SubtypeLocaleUtils.getLayoutDisplayNameInSystemLocale(it, currentSubtype.locale))
                 Row (verticalAlignment = Alignment.CenterVertically) {
-                    IconButton({ showLayoutEditDialog = it to null }) { Icon(painterResource(R.drawable.ic_edit), stringResource(R.string.edit_layout)) }
+                    IconButton({ showVisualStudio = it to null }) { Icon(painterResource(R.drawable.ic_edit), stringResource(R.string.edit_layout)) }
                     if (it in customLayouts)
                         IconButton({ showLayoutDeleteDialog = true }) { Icon(painterResource(R.drawable.ic_bin), stringResource(R.string.delete)) }
                 }
@@ -463,6 +465,29 @@ private fun MainLayoutRow(
                     }
                 )
             }
+        }
+        if (showVisualStudio != null) {
+            val layoutName = showVisualStudio!!.first
+            val startContent = showVisualStudio?.second
+                ?: if (layoutName in appLayouts) LayoutUtils.getContentWithPlus(layoutName, currentSubtype.locale, ctx)
+                else LayoutUtilsCustom.getLayoutFile(layoutName, LayoutType.MAIN, ctx).readText()
+            VisualLayoutStudioDialog(
+                initialLayoutName = layoutName,
+                startContent = startContent,
+                locale = currentSubtype.locale,
+                isNameValid = { it !in customLayouts },
+                onDismissRequest = { showVisualStudio = null },
+                onOpenCodeEditor = { compiledJson, _ ->
+                    showVisualStudio = null
+                    showLayoutEditDialog = layoutName to compiledJson
+                },
+                onSaved = {
+                    if (layoutName !in customLayouts
+                        || layoutName != it && layoutName == currentSubtype.mainLayoutName()
+                    )
+                        setCurrentSubtype(currentSubtype.withLayout(LayoutType.MAIN, it))
+                },
+            )
         }
         if (showLayoutEditDialog != null) {
             val layoutName = showLayoutEditDialog!!.first
