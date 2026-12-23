@@ -296,7 +296,11 @@ class KeyboardParser(private val params: KeyboardParams, private val context: Co
                 params.mPopupKeyHintOrder.remove(POPUP_KEYS_NUMBER)
             }
             // add number to the first row
-            baseKeys.first().forEachIndexed { index, keyData -> keyData.popup.numberLabel = numberRow.getOrNull(index)?.label }
+            baseKeys.first().forEachIndexed { index, keyData ->
+                if (!keyData.explicitPopup) {
+                    keyData.popup.numberLabel = numberRow.getOrNull(index)?.label
+                }
+            }
         }
     }
 
@@ -305,7 +309,10 @@ class KeyboardParser(private val params: KeyboardParams, private val context: Co
         layout.forEachIndexed { i, row ->
             val baseRow = baseKeys.getOrNull(i) ?: return@forEachIndexed
             row.forEachIndexed { j, key ->
-                baseRow.getOrNull(j)?.popup?.symbol = key.label
+                val target = baseRow.getOrNull(j)
+                if (target != null && !target.explicitPopup) {
+                    target.popup.symbol = key.label
+                }
             }
         }
     }

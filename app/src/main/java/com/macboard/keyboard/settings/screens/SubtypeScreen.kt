@@ -475,6 +475,7 @@ private fun MainLayoutRow(
                 initialLayoutName = layoutName,
                 startContent = startContent,
                 locale = currentSubtype.locale,
+                subtype = currentSubtype,
                 isNameValid = { it !in customLayouts },
                 onDismissRequest = { showVisualStudio = null },
                 onOpenCodeEditor = { compiledJson, _ ->

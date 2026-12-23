@@ -6,6 +6,7 @@
 package com.macboard.keyboard.keyboard.internal.keyboard_parser.floris
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import com.macboard.keyboard.keyboard.internal.KeyboardParams
 import com.macboard.keyboard.latin.utils.addCollections
 
@@ -30,6 +31,8 @@ open class PopupSet<T : AbstractKeyData>(
     // todo: this is mutable... bad idea because we cache instances of this over multiple keyboards (see LayoutParser where this is cleaned up...)
     var numberLabel: String? = null
     var symbol: String? = null // maybe list of keys?
+    @Transient
+    var isExplicit: Boolean = false
 
     fun <U : AbstractKeyData> merge(other: PopupSet<U>?): PopupSet<out AbstractKeyData> {
         if (other == null || other.isEmpty()) return this

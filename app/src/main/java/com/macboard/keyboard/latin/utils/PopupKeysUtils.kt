@@ -23,6 +23,15 @@ const val POPUP_KEYS_ORDER_DEFAULT = POPUP_KEYS_LANGUAGE_PRIORITY + Separators.K
 private val allPopupKeyTypes = listOf(POPUP_KEYS_NUMBER, POPUP_KEYS_LAYOUT, POPUP_KEYS_SYMBOLS, POPUP_KEYS_LANGUAGE, POPUP_KEYS_LANGUAGE_PRIORITY)
 
 fun createPopupKeysArray(popupSet: PopupSet<*>?, params: KeyboardParams, label: String): Array<String>? {
+    if (popupSet?.isExplicit == true) {
+        val explicitLabels = popupSet.getPopupKeyLabels(params)
+        if (explicitLabels.isNullOrEmpty()) return null
+        val array = LinkedHashSet(explicitLabels).toTypedArray()
+        for (i in array.indices) {
+            array[i] = transformLabel(array[i], params)
+        }
+        return array
+    }
     // often PopupKeys are empty, so we want to avoid unnecessarily creating sets
     val popupKeysDelegate = lazy { mutableSetOf<String>() }
     val popupKeys by popupKeysDelegate
@@ -61,6 +70,13 @@ fun createPopupKeysArray(popupSet: PopupSet<*>?, params: KeyboardParams, label: 
 }
 
 fun getHintLabel(popupSet: PopupSet<*>?, params: KeyboardParams, label: String): String? {
+    if (popupSet?.isExplicit == true) {
+        val explicitHint = popupSet.getPopupKeyLabels(params)?.firstOrNull()
+        if (explicitHint in toolbarKeyStrings.values || explicitHint.isNullOrEmpty())
+            return null
+        return KeySpecParser.getLabel(transformLabel(explicitHint, params))
+            ?.takeIf { l -> !l.startsWith("!") || l.count { it == '!' } != 2 }
+    }
     var hintLabel: String? = null
     for (type in params.mPopupKeyHintOrder) {
         when (type) {

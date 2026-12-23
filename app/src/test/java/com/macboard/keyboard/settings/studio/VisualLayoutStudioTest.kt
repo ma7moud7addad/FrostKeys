@@ -12,10 +12,12 @@ import com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode
 import com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.ShiftStateSelector
 import com.macboard.keyboard.latin.LatinIME
 import com.macboard.keyboard.latin.common.LocaleUtils.constructLocale
+import com.macboard.keyboard.latin.settings.SettingsSubtype.Companion.toSettingsSubtype
 import com.macboard.keyboard.latin.utils.LayoutType
 import com.macboard.keyboard.latin.utils.LayoutUtils
 import com.macboard.keyboard.latin.utils.LayoutUtilsCustom
 import com.macboard.keyboard.latin.utils.POPUP_KEYS_LAYOUT
+import com.macboard.keyboard.latin.utils.mainLayoutName
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
@@ -174,5 +176,123 @@ class VisualLayoutStudioTest {
 
         val cyrillicChars = ScriptUnicodePalettes.sectionsForLocale("ru".constructLocale()).flatMap { it.chars }
         assertTrue("ж" in cyrillicChars && "ш" in cyrillicChars && "я" in cyrillicChars)
+    }
+
+    @Test fun multiSourcePopupResolutionForArabicAndEnglish() {
+        val arLocale = "ar".constructLocale()
+        val arResolver = PopupSourceResolver.create(latinIME, arLocale)
+        val arRaw = LayoutUtils.getContent(LayoutType.MAIN, "arabic", latinIME)
+        val arState = VisualLayoutSerializer.loadFromLayout(arRaw, arLocale, arResolver)
+
+        // Row 0, Col 0 in arabic.txt is 'ض' -> has Number Row popup
+        val dadKey = arState.rows[0].keys[0]
+        assertEquals("ض", dadKey.label)
+        assertTrue(dadKey.popups.numberPopup != null, "Arabic row 0 key 'ض' must resolve Number Row popup")
+        assertFalse(dadKey.popups.isExplicit)
+
+        // Locate 'ا' in arabic.txt -> has Language popups (آ, ء, أ, إ, ٱ) and Symbols popup
+        val alefKey = arState.rows.flatMap { it.keys }.first { it.label == "ا" }
+        val langLabels = alefKey.popups.languagePopups.map { it.label }
+        assertTrue("آ" in langLabels && "أ" in langLabels && "إ" in langLabels, "Arabic 'ا' should resolve Language popups, got $langLabels")
+        assertTrue(alefKey.popups.symbolPopup != null, "Arabic 'ا' should resolve Symbols popup")
+
+        // English qwerty: 'q' has Number Row '1'; 'a' has Language accented popups
+        val enResolver = PopupSourceResolver.create(latinIME, Locale.US)
+        val enRaw = LayoutUtils.getContent(LayoutType.MAIN, "qwerty", latinIME)
+        val enState = VisualLayoutSerializer.loadFromLayout(enRaw, Locale.US, enResolver)
+        val qKey = enState.rows[0].keys[0]
+        assertEquals("q", qKey.label)
+        assertEquals("1", qKey.popups.numberPopup?.label)
+        val aKey = enState.rows.flatMap { it.keys }.first { it.label == "a" }
+        assertTrue(aKey.popups.languagePopups.isNotEmpty() || aKey.popups.symbolPopup != null)
+    }
+
+    @Test fun explicitPopupPreventsGhostReinjectionInRealKeyboardParserAndRoundTrips() {
+        val arLocale = "ar".constructLocale()
+        val arSubtype = com.macboard.keyboard.latin.utils.SubtypeSettings
+            .getResourceSubtypesForLocale(arLocale)
+            .first { it.mainLayoutName() == "arabic" }
+        val arResolver = PopupSourceResolver.create(latinIME, arLocale, arSubtype.toSettingsSubtype())
+        val arRaw = LayoutUtils.getContent(LayoutType.MAIN, "arabic", latinIME)
+        val initial = VisualLayoutSerializer.loadFromLayout(arRaw, arLocale, arResolver)
+        val controller = VisualLayoutStudioController(initial, arResolver)
+
+        // 1. Edit 'ا': remove Symbols popup, remove 'إ' from Language, add 🔥 + Clipboard tool, make 🔥 primary hint
+        val alefKey = controller.state.rows.flatMap { it.keys }.first { it.label == "ا" }
+        controller.selectKey(alefKey.id)
+        alefKey.popups.symbolPopup?.let { controller.removePopupFromSelected(VisualPopupSource.SYMBOLS, it.id) }
+        alefKey.popups.languagePopups.firstOrNull { it.label == "إ" }?.let {
+            controller.removePopupFromSelected(VisualPopupSource.LANGUAGE, it.id)
+        }
+        assertTrue(controller.addPopupToSelected("🔥", VisualKeyType.EMOJI, VisualPopupSource.LAYOUT))
+        assertTrue(controller.addToolPopupToSelected(StudioToolPresets.byJsonLabel("clipboard")!!))
+        val fireItem = controller.state.selectedKey()!!.popups.layoutPopups.first { it.label == "🔥" }
+        controller.setPrimaryHintPopupOnSelected(fireItem.id)
+
+        // Verify Undo / Redo on popup edits
+        assertTrue(controller.undo())
+        assertTrue(controller.redo())
+        assertEquals("🔥", controller.state.selectedKey()!!.popups.primaryHintLabel())
+
+        // 2. Edit 'ض' (Row 0, Col 0): remove ALL popups (Number Row, Symbols, Language, Layout) -> must stay empty!
+        val dadKey = controller.state.rows[0].keys[0]
+        controller.selectKey(dadKey.id)
+        dadKey.popups.numberPopup?.let { controller.removePopupFromSelected(VisualPopupSource.NUMBER_ROW, it.id) }
+        dadKey.popups.symbolPopup?.let { controller.removePopupFromSelected(VisualPopupSource.SYMBOLS, it.id) }
+        dadKey.popups.languagePopups.forEach { controller.removePopupFromSelected(VisualPopupSource.LANGUAGE, it.id) }
+        dadKey.popups.layoutPopups.forEach { controller.removePopupFromSelected(VisualPopupSource.LAYOUT, it.id) }
+        assertTrue(controller.state.selectedKey()!!.popups.isExplicit)
+        assertEquals(0, controller.state.selectedKey()!!.popups.totalCount())
+
+        // 3. Compile to JSON and save as a temporary custom layout, then build via REAL KeyboardLayoutSet + KeyboardParser
+        val compiledJson = VisualLayoutSerializer.compileToHeliBoardJson(controller.state)
+        assertTrue(LayoutUtilsCustom.checkLayout(compiledJson, latinIME))
+        assertTrue(compiledJson.contains("\"explicitPopup\":true"))
+
+        val customName = LayoutUtilsCustom.getLayoutName("phase2_test_ar", LayoutType.MAIN, arLocale)
+        val layoutFile = LayoutUtilsCustom.getLayoutFile(customName, LayoutType.MAIN, latinIME)
+        layoutFile.writeText(compiledJson)
+        LayoutUtilsCustom.onLayoutFileChanged()
+        LayoutParser.clearCache()
+        try {
+            val customSubtype = arSubtype.toSettingsSubtype().withLayout(LayoutType.MAIN, customName).toAdditionalSubtype()
+            val keyboard = KeyboardLayoutSet.Builder(latinIME, null)
+                .setKeyboardGeometry(1080, 600)
+                .setSubtype(com.macboard.keyboard.latin.RichInputMethodSubtype.get(customSubtype))
+                .build()
+                .getKeyboard(KeyboardId.ELEMENT_ALPHABET)
+
+            // 'ا': must have 🔥 first (and as corner hint), clipboard code, NO 'إ' and NO removed symbol
+            val parsedAlef = keyboard.sortedKeys.first { it.label == "ا" }
+            val alefPopupLabels = parsedAlef.popupKeys?.mapNotNull { it.mLabel }.orEmpty()
+            val alefPopupCodes = parsedAlef.popupKeys?.map { it.mCode }.orEmpty()
+            assertEquals("🔥", parsedAlef.hintLabel)
+            assertTrue("🔥" in alefPopupLabels, "Expected 🔥 in 'ا' popups: $alefPopupLabels")
+            assertTrue(KeyCode.CLIPBOARD in alefPopupCodes, "Expected CLIPBOARD code in 'ا' popups")
+            assertFalse("إ" in alefPopupLabels, "Deleted language popup 'إ' must NOT be re-injected")
+
+            // 'ض': explicitly cleared -> ZERO popups and null hintLabel (NO ghost number/symbol re-injected!)
+            val parsedDad = keyboard.sortedKeys.first { it.label == "ض" }
+            assertEquals(null, parsedDad.popupKeys, "Cleared explicitPopup key 'ض' must have zero popups")
+            assertEquals(null, parsedDad.hintLabel, "Cleared explicitPopup key 'ض' must have null hintLabel")
+
+            // Untouched 'ص' (Row 0, Col 1): explicitPopup=false -> retains standard HeliBoard auto-popups!
+            val parsedSad = keyboard.sortedKeys.first { it.label == "ص" }
+            assertTrue(parsedSad.popupKeys != null && parsedSad.popupKeys!!.isNotEmpty(), "Untouched key 'ص' must retain auto-popups")
+        } finally {
+            layoutFile.delete()
+            LayoutUtilsCustom.onLayoutFileChanged()
+            LayoutParser.clearCache()
+        }
+
+        // 4. Round-trip reload of compiledJson restores explicitPopup state accurately
+        val reloaded = VisualLayoutSerializer.loadFromLayout(compiledJson, arLocale, arResolver)
+        val reloadedDad = reloaded.rows[0].keys[0]
+        assertTrue(reloadedDad.popups.isExplicit)
+        assertEquals(0, reloadedDad.popups.totalCount())
+        val reloadedAlef = reloaded.rows.flatMap { it.keys }.first { it.label == "ا" }
+        assertTrue(reloadedAlef.popups.isExplicit)
+        assertEquals("🔥", reloadedAlef.popups.primaryHintLabel())
+        assertFalse(reloadedAlef.popups.allItemsInOrder().any { it.label == "إ" })
     }
 }

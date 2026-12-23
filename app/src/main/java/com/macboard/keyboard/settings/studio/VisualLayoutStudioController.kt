@@ -5,15 +5,19 @@ import kotlin.math.roundToInt
 
 /**
  * Pure-Kotlin state controller for the Visual Layout Studio with full Undo/Redo history,
- * key editing, width adjustment, row/key add & delete guards, and horizontal/vertical repositioning.
+ * key editing, multi-source per-key popup editing, width adjustment, row/key operations,
+ * and horizontal/vertical repositioning.
  */
 class VisualLayoutStudioController(
     private val initialState: VisualLayoutState,
+    private val popupResolver: PopupSourceResolver? = null,
 ) {
     companion object {
         const val MAX_ROWS = 8
         const val MAX_KEYS_PER_ROW = 20
         const val MAX_LABEL_LENGTH = 20
+        const val MAX_POPUP_LABEL_LENGTH = 10
+        const val MAX_POPUPS_PER_KEY = 20
         private const val MAX_HISTORY = 100
     }
 
@@ -36,13 +40,16 @@ class VisualLayoutStudioController(
     fun assignCharacter(char: String) {
         val trimmed = char.take(MAX_LABEL_LENGTH)
         if (trimmed.isEmpty()) return
-        mutateSelectedKey { key ->
+        mutateSelectedKeyWithPos { key, rIdx, cIdx ->
+            val updatedPopups = if (key.popups.isExplicit) key.popups
+            else popupResolver?.resolveDefaultsForKey(trimmed, rIdx, cIdx, key.popups.layoutPopups) ?: key.popups
             key.copy(
                 label = trimmed,
                 outputText = null,
                 keyCode = null,
                 keyType = VisualKeyType.CHARACTER,
                 preservedRawNode = null,
+                popups = updatedPopups,
                 contentEdited = true,
             )
         }
@@ -94,6 +101,116 @@ class VisualLayoutStudioController(
             )
         }
     }
+
+    // ── Phase 2: Multi-Source Per-Key Popup & Hint Operations ───────────────
+
+    fun addPopupToSelected(
+        label: String,
+        keyType: VisualKeyType = VisualKeyType.CHARACTER,
+        source: VisualPopupSource = VisualPopupSource.LAYOUT,
+    ): Boolean {
+        val cleaned = if (keyType == VisualKeyType.ACTION) label else label.trim().take(MAX_POPUP_LABEL_LENGTH)
+        if (cleaned.isEmpty()) return false
+        val current = state.selectedKey() ?: return false
+        if (current.popups.totalCount() >= MAX_POPUPS_PER_KEY && source != VisualPopupSource.NUMBER_ROW && source != VisualPopupSource.SYMBOLS) {
+            return false
+        }
+        val item = VisualPopupItem(label = cleaned, keyType = keyType)
+        mutateSelectedKey { key ->
+            val p = key.popups
+            val updated = when (source) {
+                VisualPopupSource.LAYOUT -> p.copy(
+                    layoutPopups = p.layoutPopups + item,
+                    isExplicit = true,
+                )
+                VisualPopupSource.LANGUAGE -> p.copy(
+                    languagePopups = p.languagePopups + item,
+                    isExplicit = true,
+                )
+                VisualPopupSource.NUMBER_ROW -> p.copy(
+                    numberPopup = item,
+                    isExplicit = true,
+                )
+                VisualPopupSource.SYMBOLS -> p.copy(
+                    symbolPopup = item,
+                    isExplicit = true,
+                )
+            }
+            key.copy(popups = updated)
+        }
+        return true
+    }
+
+    fun addToolPopupToSelected(preset: ToolKeyPreset): Boolean =
+        addPopupToSelected(preset.jsonLabel, VisualKeyType.ACTION, VisualPopupSource.LAYOUT)
+
+    fun removePopupFromSelected(source: VisualPopupSource, itemId: String) {
+        mutateSelectedKey { key ->
+            val p = key.popups
+            val updated = when (source) {
+                VisualPopupSource.LAYOUT -> p.copy(
+                    layoutPopups = p.layoutPopups.filterNot { it.id == itemId },
+                    mainHintItemId = if (p.mainHintItemId == itemId) null else p.mainHintItemId,
+                    isExplicit = true,
+                )
+                VisualPopupSource.LANGUAGE -> p.copy(
+                    languagePopups = p.languagePopups.filterNot { it.id == itemId },
+                    mainHintItemId = if (p.mainHintItemId == itemId) null else p.mainHintItemId,
+                    isExplicit = true,
+                )
+                VisualPopupSource.NUMBER_ROW -> p.copy(
+                    numberPopup = null,
+                    mainHintItemId = if (p.mainHintItemId == itemId) null else p.mainHintItemId,
+                    isExplicit = true,
+                )
+                VisualPopupSource.SYMBOLS -> p.copy(
+                    symbolPopup = null,
+                    mainHintItemId = if (p.mainHintItemId == itemId) null else p.mainHintItemId,
+                    isExplicit = true,
+                )
+            }
+            key.copy(popups = updated)
+        }
+    }
+
+    fun reorderPopupInSelected(source: VisualPopupSource, itemId: String, delta: Int) {
+        if (delta == 0) return
+        mutateSelectedKey { key ->
+            val p = key.popups
+            fun moveInList(list: List<VisualPopupItem>): List<VisualPopupItem> {
+                val idx = list.indexOfFirst { it.id == itemId }
+                if (idx < 0) return list
+                val target = (idx + delta).coerceIn(0, list.lastIndex)
+                if (target == idx) return list
+                val mutable = list.toMutableList()
+                val moved = mutable.removeAt(idx)
+                mutable.add(target, moved)
+                return mutable
+            }
+            val updated = when (source) {
+                VisualPopupSource.LAYOUT -> p.copy(layoutPopups = moveInList(p.layoutPopups), isExplicit = true)
+                VisualPopupSource.LANGUAGE -> p.copy(languagePopups = moveInList(p.languagePopups), isExplicit = true)
+                else -> p
+            }
+            key.copy(popups = updated)
+        }
+    }
+
+    fun setPrimaryHintPopupOnSelected(itemId: String?) {
+        mutateSelectedKey { key ->
+            key.copy(popups = key.popups.copy(mainHintItemId = itemId, isExplicit = true))
+        }
+    }
+
+    fun resetSelectedKeyPopups() {
+        mutateSelectedKeyWithPos { key, rIdx, cIdx ->
+            val restored = popupResolver?.resolveDefaultsForKey(key.label, rIdx, cIdx)
+                ?: VisualKeyPopups(isExplicit = false)
+            key.copy(popups = restored)
+        }
+    }
+
+    // ── Width & Structural Operations ───────────────────────────────────────
 
     fun setSelectedKeyWidth(relativeWidth: Float) {
         val clamped = ((relativeWidth.coerceIn(
@@ -164,10 +281,6 @@ class VisualLayoutStudioController(
         return true
     }
 
-    /**
-     * Precision movement: `dx` moves left (-1) or right (+1) within the row;
-     * `dy` moves up (-1) or down (+1) into an adjacent row.
-     */
     fun moveSelectedKey(dx: Int, dy: Int): Boolean {
         val keyId = state.selectedKeyId ?: return false
         val (rIdx, kIdx) = state.findKeyPosition(keyId) ?: return false
@@ -188,10 +301,6 @@ class VisualLayoutStudioController(
         return false
     }
 
-    /**
-     * Moves [sourceKeyId] horizontally within its row or vertically into [targetRowIndex] at
-     * [targetKeyIndex]. Used by both drag-and-drop and precision arrow buttons.
-     */
     fun moveKeyTo(sourceKeyId: String, targetRowIndex: Int, targetKeyIndex: Int): Boolean {
         val (srcRowIdx, srcKeyIdx) = state.findKeyPosition(sourceKeyId) ?: return false
         if (targetRowIndex !in state.rows.indices) return false
@@ -240,7 +349,6 @@ class VisualLayoutStudioController(
         return true
     }
 
-    /** Resets back to the original loaded layout (undoable via [undo]). */
     fun reset(): Boolean {
         if (state.rows == initialState.rows) return false
         commit(initialState)
@@ -248,10 +356,14 @@ class VisualLayoutStudioController(
     }
 
     private fun mutateSelectedKey(transform: (VisualKey) -> VisualKey) {
+        mutateSelectedKeyWithPos { key, _, _ -> transform(key) }
+    }
+
+    private fun mutateSelectedKeyWithPos(transform: (VisualKey, Int, Int) -> VisualKey) {
         val (rIdx, kIdx) = state.findKeyPosition(state.selectedKeyId) ?: return
         val row = state.rows[rIdx]
         val oldKey = row.keys[kIdx]
-        val newKey = transform(oldKey)
+        val newKey = transform(oldKey, rIdx, kIdx)
         if (newKey == oldKey) return
         val newKeys = row.keys.toMutableList()
         newKeys[kIdx] = newKey

@@ -51,6 +51,7 @@ sealed interface KeyData : AbstractKeyData {
     val popup: PopupSet<out AbstractKeyData> // not nullable because can't add number otherwise
     val width: Float // in percent of keyboard width, 0 is default (depends on key), -1 is fill (like space bar)
     val labelFlags: Int
+    val explicitPopup: Boolean get() = false
 
     fun copy(newType: KeyType? = type, newCode: Int = code, newLabel: String = label, newGroupId: Int = groupId,
              newPopup: PopupSet<out AbstractKeyData> = popup, newWidth: Float = width, newLabelFlags: Int = labelFlags): KeyData
@@ -351,7 +352,11 @@ sealed interface KeyData : AbstractKeyData {
             newLabel = KeyLabel.keyLabelToActualLabel(label, params)
         }
         var newLabelFlags = labelFlags or additionalLabelFlags or getAdditionalLabelFlags(params)
-        val newPopupKeys = popup.merge(getAdditionalPopupKeys(params))
+        val newPopupKeys = if (explicitPopup) {
+            popup.also { it.isExplicit = true }
+        } else {
+            popup.merge(getAdditionalPopupKeys(params))
+        }
 
         val background = when (type) {
             KeyType.CHARACTER, KeyType.NUMERIC -> Key.BACKGROUND_TYPE_NORMAL
@@ -507,7 +512,8 @@ class TextKeyData(
     override val groupId: Int = KeyData.GROUP_DEFAULT,
     override val popup: PopupSet<out AbstractKeyData> = SimplePopups(null),
     override val width: Float = 0f,
-    override val labelFlags: Int = 0
+    override val labelFlags: Int = 0,
+    override val explicitPopup: Boolean = false
 ) : KeyData {
     override fun asString(isForDisplay: Boolean): String {
         return buildString {
@@ -534,7 +540,7 @@ class TextKeyData(
         newPopup: PopupSet<out AbstractKeyData>,
         newWidth: Float,
         newLabelFlags: Int
-    ) = TextKeyData(newType, newCode, newLabel, newGroupId, newPopup, newWidth, newLabelFlags)
+    ) = TextKeyData(newType, newCode, newLabel, newGroupId, newPopup, newWidth, newLabelFlags, explicitPopup)
 
 }
 

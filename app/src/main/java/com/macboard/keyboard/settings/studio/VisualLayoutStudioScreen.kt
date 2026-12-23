@@ -2,6 +2,7 @@
 package com.macboard.keyboard.settings.studio
 
 import android.widget.Toast
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -31,6 +33,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -42,10 +45,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -78,6 +81,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.macboard.keyboard.keyboard.KeyboardSwitcher
 import com.macboard.keyboard.latin.R
+import com.macboard.keyboard.latin.settings.SettingsSubtype
 import com.macboard.keyboard.latin.utils.LayoutType
 import com.macboard.keyboard.latin.utils.LayoutUtilsCustom
 import com.macboard.keyboard.latin.utils.SubtypeSettings
@@ -87,17 +91,27 @@ import com.macboard.keyboard.settings.SettingsActivity
 import java.util.Locale
 import kotlin.math.roundToInt
 
+private enum class InspectorMode {
+    MAIN_KEY,
+    POPUPS,
+}
+
 /**
- * Full-screen Keys Cafe-style Visual Main Layout Studio dialog (Phase 1).
- * Supports 3-tab picker (Tools & Functions, Emojis, Script Unicodes + Custom Phrase),
- * Selected-Key Inspector with Width-only slider, Undo/Redo & Row/Key action bar,
- * interactive drag-and-drop WYSIWYG keyboard canvas, and `</>` escape hatch to raw code editor.
+ * Full-screen Keys Cafe-style Visual Main Layout Studio dialog (Phases 1 + 2).
+ *
+ * - Top: 3-tab picker (`Tools`, `Emojis`, `Unicodes` + Custom Phrase) using crisp Material icons.
+ * - Middle: `Main Key` | `Popups` inspector (Width-only slider in Main Key mode; multi-source
+ *   `Layout` / `Language` / `Number Row` / `Symbols` popup & corner-hint editor in Popups mode)
+ *   + compact Undo/Redo/Row/Key/Move action bar.
+ * - Bottom: Taller (`54dp`/row) interactive WYSIWYG keyboard canvas with top-right corner hints,
+ *   drag-and-drop across/within rows, and non-interactive Bottom Functional Row preview (Phase 3).
  */
 @Composable
 fun VisualLayoutStudioDialog(
     initialLayoutName: String,
     startContent: String,
     locale: Locale,
+    subtype: SettingsSubtype? = null,
     isNameValid: ((String) -> Boolean)?,
     onDismissRequest: () -> Unit,
     onOpenCodeEditor: (currentJson: String, currentDisplayName: String) -> Unit,
@@ -113,11 +127,18 @@ fun VisualLayoutStudioDialog(
     var layoutDisplayName by remember { mutableStateOf(initialDisplayName) }
     var showRenameDialog by remember { mutableStateOf(false) }
     var showDiscardDialog by remember { mutableStateOf(false) }
+    var inspectorMode by remember { mutableStateOf(InspectorMode.MAIN_KEY) }
+    var activePopupSource by remember { mutableStateOf(VisualPopupSource.LAYOUT) }
 
-    val controller = remember(startContent) {
-        VisualLayoutStudioController(VisualLayoutSerializer.loadFromLayout(startContent, locale))
+    val popupResolver = remember(locale, subtype) {
+        runCatching { PopupSourceResolver.create(ctx, locale, subtype) }.getOrNull()
     }
-    // Bump revision counter on every mutation so Compose observes controller state cleanly
+    val controller = remember(startContent, popupResolver) {
+        VisualLayoutStudioController(
+            initialState = VisualLayoutSerializer.loadFromLayout(startContent, locale, popupResolver),
+            popupResolver = popupResolver,
+        )
+    }
     var revision by remember { mutableIntStateOf(0) }
     val studioState = remember(revision) { controller.state }
     val selectedKey = studioState.selectedKey()
@@ -190,22 +211,51 @@ fun VisualLayoutStudioDialog(
                 // ── Top Section: 3-Tab Categorized Picker Palette ───────────
                 StudioPickerPalette(
                     locale = locale,
+                    isPopupsMode = inspectorMode == InspectorMode.POPUPS,
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f),
-                    onPickTool = { preset -> applyChange { controller.assignTool(preset) } },
-                    onPickEmoji = { emoji -> applyChange { controller.assignEmoji(emoji) } },
-                    onPickChar = { ch -> applyChange { controller.assignCharacter(ch) } },
-                    onApplyPhrase = { phrase -> applyChange { controller.assignPhrase(phrase) } },
+                    onPickTool = { preset ->
+                        applyChange {
+                            if (inspectorMode == InspectorMode.POPUPS) controller.addToolPopupToSelected(preset)
+                            else controller.assignTool(preset)
+                        }
+                    },
+                    onPickEmoji = { emoji ->
+                        applyChange {
+                            if (inspectorMode == InspectorMode.POPUPS) controller.addPopupToSelected(emoji, VisualKeyType.EMOJI, activePopupSource)
+                            else controller.assignEmoji(emoji)
+                        }
+                    },
+                    onPickChar = { ch ->
+                        applyChange {
+                            if (inspectorMode == InspectorMode.POPUPS) controller.addPopupToSelected(ch, VisualKeyType.CHARACTER, activePopupSource)
+                            else controller.assignCharacter(ch)
+                        }
+                    },
+                    onApplyPhrase = { phrase ->
+                        applyChange {
+                            if (inspectorMode == InspectorMode.POPUPS) controller.addPopupToSelected(phrase, VisualKeyType.PHRASE, activePopupSource)
+                            else controller.assignPhrase(phrase)
+                        }
+                    },
                 )
 
                 HorizontalDivider()
 
-                // ── Middle Section: Selected-Key Inspector (Width ONLY) ─────
-                SelectedKeyInspector(
+                // ── Middle Section: Mode Switcher + Selected-Key / Popups Inspector ──
+                StudioInspectorPanel(
+                    mode = inspectorMode,
                     selectedKey = selectedKey,
+                    activePopupSource = activePopupSource,
+                    onModeChange = { inspectorMode = it },
+                    onActivePopupSourceChange = { activePopupSource = it },
                     onWidthChange = { w -> applyChange { controller.setSelectedKeyWidth(w) } },
                     onResetWidth = { applyChange { controller.resetSelectedKeyWidth() } },
+                    onRemovePopup = { src, id -> applyChange { controller.removePopupFromSelected(src, id) } },
+                    onReorderPopup = { src, id, delta -> applyChange { controller.reorderPopupInSelected(src, id, delta) } },
+                    onSetPrimaryHint = { id -> applyChange { controller.setPrimaryHintPopupOnSelected(id) } },
+                    onResetPopups = { applyChange { controller.resetSelectedKeyPopups() } },
                 )
 
                 // ── Compact Editor Action Bar ───────────────────────────────
@@ -228,7 +278,7 @@ fun VisualLayoutStudioDialog(
                     onMoveDown = { applyChange { controller.moveSelectedKey(0, 1) } },
                 )
 
-                // ── Bottom Section: Interactive WYSIWYG Keyboard Canvas ─────
+                // ── Bottom Section: Taller Interactive WYSIWYG Keyboard Canvas ──
                 StudioKeyboardCanvas(
                     state = studioState,
                     onSelectKey = { id -> applyChange { controller.selectKey(id) } },
@@ -358,6 +408,7 @@ private fun StudioTopBar(
 @Composable
 private fun StudioPickerPalette(
     locale: Locale,
+    isPopupsMode: Boolean,
     modifier: Modifier = Modifier,
     onPickTool: (ToolKeyPreset) -> Unit,
     onPickEmoji: (String) -> Unit,
@@ -368,30 +419,32 @@ private fun StudioPickerPalette(
     var selectedEmojiCatIdx by remember { mutableIntStateOf(0) }
     var customPhrase by remember { mutableStateOf("") }
     val unicodeSections = remember(locale) { ScriptUnicodePalettes.sectionsForLocale(locale) }
+    val maxPhraseLen = if (isPopupsMode) VisualLayoutStudioController.MAX_POPUP_LABEL_LENGTH
+    else VisualLayoutStudioController.MAX_LABEL_LENGTH
 
     Column(modifier = modifier) {
-        TabRow(selectedTabIndex = selectedTab) {
+        PrimaryTabRow(selectedTabIndex = selectedTab) {
             Tab(
                 selected = selectedTab == 0,
                 onClick = { selectedTab = 0 },
-                text = { Text(stringResource(R.string.visual_studio_tab_tools), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp) }
+                text = { Text(stringResource(R.string.visual_studio_tab_tools), maxLines = 1, fontSize = 13.sp) }
             )
             Tab(
                 selected = selectedTab == 1,
                 onClick = { selectedTab = 1 },
-                text = { Text(stringResource(R.string.visual_studio_tab_emojis), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp) }
+                text = { Text(stringResource(R.string.visual_studio_tab_emojis), maxLines = 1, fontSize = 13.sp) }
             )
             Tab(
                 selected = selectedTab == 2,
                 onClick = { selectedTab = 2 },
-                text = { Text(stringResource(R.string.visual_studio_tab_unicodes), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp) }
+                text = { Text(stringResource(R.string.visual_studio_tab_unicodes), maxLines = 1, fontSize = 13.sp) }
             )
         }
 
         when (selectedTab) {
             0 -> {
                 LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 84.dp),
+                    columns = GridCells.Adaptive(minSize = 86.dp),
                     contentPadding = PaddingValues(8.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -402,18 +455,34 @@ private fun StudioPickerPalette(
                             shape = RoundedCornerShape(10.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant,
                             modifier = Modifier
-                                .height(46.dp)
+                                .height(56.dp)
                                 .clickable { onPickTool(preset) },
                         ) {
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.Center,
-                                modifier = Modifier.padding(horizontal = 4.dp),
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
                             ) {
-                                Text(preset.shortCapLabel, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                if (preset.iconResId != null) {
+                                    Icon(
+                                        painter = painterResource(preset.iconResId),
+                                        contentDescription = preset.title,
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                } else {
+                                    Text(
+                                        preset.shortCapLabel,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                    )
+                                }
+                                Spacer(Modifier.height(3.dp))
                                 Text(
-                                    preset.title,
-                                    fontSize = 10.sp,
+                                    text = preset.title,
+                                    fontSize = 11.sp,
+                                    lineHeight = 13.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -475,7 +544,7 @@ private fun StudioPickerPalette(
                     ) {
                         OutlinedTextField(
                             value = customPhrase,
-                            onValueChange = { if (it.length <= VisualLayoutStudioController.MAX_LABEL_LENGTH) customPhrase = it },
+                            onValueChange = { if (it.length <= maxPhraseLen) customPhrase = it },
                             placeholder = { Text(stringResource(R.string.visual_studio_custom_phrase_hint), fontSize = 13.sp) },
                             singleLine = true,
                             modifier = Modifier.weight(1f),
@@ -530,7 +599,79 @@ private fun StudioPickerPalette(
 }
 
 @Composable
-private fun SelectedKeyInspector(
+private fun StudioInspectorPanel(
+    mode: InspectorMode,
+    selectedKey: VisualKey?,
+    activePopupSource: VisualPopupSource,
+    onModeChange: (InspectorMode) -> Unit,
+    onActivePopupSourceChange: (VisualPopupSource) -> Unit,
+    onWidthChange: (Float) -> Unit,
+    onResetWidth: () -> Unit,
+    onRemovePopup: (VisualPopupSource, String) -> Unit,
+    onReorderPopup: (VisualPopupSource, String, Int) -> Unit,
+    onSetPrimaryHint: (String?) -> Unit,
+    onResetPopups: () -> Unit,
+) {
+    val popupCount = selectedKey?.popups?.totalCount() ?: 0
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+    ) {
+        // Mode switcher row: [Main Key] [Popups (N)]  +  [Reset popups]
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            FilterChip(
+                selected = mode == InspectorMode.MAIN_KEY,
+                onClick = { onModeChange(InspectorMode.MAIN_KEY) },
+                label = { Text(stringResource(R.string.visual_studio_mode_main), fontSize = 12.sp) },
+                modifier = Modifier.height(30.dp),
+            )
+            FilterChip(
+                selected = mode == InspectorMode.POPUPS,
+                onClick = { onModeChange(InspectorMode.POPUPS) },
+                label = { Text("${stringResource(R.string.visual_studio_mode_popups)} ($popupCount)", fontSize = 12.sp) },
+                modifier = Modifier.height(30.dp),
+            )
+            Spacer(Modifier.weight(1f))
+            if (mode == InspectorMode.POPUPS && selectedKey != null) {
+                TextButton(
+                    onClick = onResetPopups,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    modifier = Modifier.height(30.dp),
+                ) {
+                    Text(stringResource(R.string.visual_studio_popup_reset), fontSize = 11.sp)
+                }
+            }
+        }
+
+        Spacer(Modifier.height(4.dp))
+
+        if (mode == InspectorMode.MAIN_KEY) {
+            MainKeyWidthInspector(
+                selectedKey = selectedKey,
+                onWidthChange = onWidthChange,
+                onResetWidth = onResetWidth,
+            )
+        } else {
+            MultiSourcePopupInspector(
+                selectedKey = selectedKey,
+                activePopupSource = activePopupSource,
+                onActivePopupSourceChange = onActivePopupSourceChange,
+                onRemovePopup = onRemovePopup,
+                onReorderPopup = onReorderPopup,
+                onSetPrimaryHint = onSetPrimaryHint,
+            )
+        }
+    }
+}
+
+@Composable
+private fun MainKeyWidthInspector(
     selectedKey: VisualKey?,
     onWidthChange: (Float) -> Unit,
     onResetWidth: () -> Unit,
@@ -539,31 +680,49 @@ private fun SelectedKeyInspector(
     var sliderValue by remember(selectedKey?.id, currentWidth) { mutableFloatStateOf(currentWidth) }
 
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+        modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // Selected key preview cap
+        // Selected key preview cap with corner hint
         Surface(
             shape = RoundedCornerShape(10.dp),
             color = MaterialTheme.colorScheme.primaryContainer,
             border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
             modifier = Modifier
-                .widthIn(min = 48.dp, max = 88.dp)
-                .height(42.dp),
+                .widthIn(min = 52.dp, max = 88.dp)
+                .height(44.dp),
         ) {
-            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp)) {
-                Text(
-                    text = selectedKey?.displayCapLabel() ?: "—",
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            Box(modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp)) {
+                val hint = selectedKey?.popups?.primaryHintLabel()
+                if (hint != null) {
+                    Text(
+                        text = hint,
+                        fontSize = 9.sp,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f),
+                        maxLines = 1,
+                        modifier = Modifier.align(Alignment.TopEnd).padding(top = 2.dp),
+                    )
+                }
+                val iconRes = selectedKey?.displayIconResId()
+                if (iconRes != null) {
+                    Icon(
+                        painter = painterResource(iconRes),
+                        contentDescription = selectedKey.label,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(20.dp).align(Alignment.Center),
+                    )
+                } else {
+                    Text(
+                        text = selectedKey?.displayCapLabel() ?: "—",
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.align(Alignment.Center),
+                    )
+                }
             }
         }
 
@@ -640,6 +799,194 @@ private fun SelectedKeyInspector(
 }
 
 @Composable
+private fun MultiSourcePopupInspector(
+    selectedKey: VisualKey?,
+    activePopupSource: VisualPopupSource,
+    onActivePopupSourceChange: (VisualPopupSource) -> Unit,
+    onRemovePopup: (VisualPopupSource, String) -> Unit,
+    onReorderPopup: (VisualPopupSource, String, Int) -> Unit,
+    onSetPrimaryHint: (String?) -> Unit,
+) {
+    val popups = selectedKey?.popups ?: VisualKeyPopups()
+    val primaryId = popups.allItemsInOrder().firstOrNull()?.id
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(max = 156.dp)
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.visual_studio_popup_tap_hint),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = 10.sp,
+        )
+
+        PopupSourceRow(
+            title = stringResource(R.string.visual_studio_popup_source_layout),
+            source = VisualPopupSource.LAYOUT,
+            items = popups.layoutPopups,
+            primaryHintId = primaryId,
+            isActiveTarget = activePopupSource == VisualPopupSource.LAYOUT,
+            canReorder = true,
+            onSelectTarget = { onActivePopupSourceChange(VisualPopupSource.LAYOUT) },
+            onTapItem = { onSetPrimaryHint(it.id) },
+            onRemoveItem = { onRemovePopup(VisualPopupSource.LAYOUT, it.id) },
+            onMoveLeft = { onReorderPopup(VisualPopupSource.LAYOUT, it.id, -1) },
+            onMoveRight = { onReorderPopup(VisualPopupSource.LAYOUT, it.id, 1) },
+        )
+
+        PopupSourceRow(
+            title = stringResource(R.string.visual_studio_popup_source_language),
+            source = VisualPopupSource.LANGUAGE,
+            items = popups.languagePopups,
+            primaryHintId = primaryId,
+            isActiveTarget = activePopupSource == VisualPopupSource.LANGUAGE,
+            canReorder = true,
+            onSelectTarget = { onActivePopupSourceChange(VisualPopupSource.LANGUAGE) },
+            onTapItem = { onSetPrimaryHint(it.id) },
+            onRemoveItem = { onRemovePopup(VisualPopupSource.LANGUAGE, it.id) },
+            onMoveLeft = { onReorderPopup(VisualPopupSource.LANGUAGE, it.id, -1) },
+            onMoveRight = { onReorderPopup(VisualPopupSource.LANGUAGE, it.id, 1) },
+        )
+
+        PopupSourceRow(
+            title = stringResource(R.string.visual_studio_popup_source_number),
+            source = VisualPopupSource.NUMBER_ROW,
+            items = listOfNotNull(popups.numberPopup),
+            primaryHintId = primaryId,
+            isActiveTarget = activePopupSource == VisualPopupSource.NUMBER_ROW,
+            canReorder = false,
+            onSelectTarget = { onActivePopupSourceChange(VisualPopupSource.NUMBER_ROW) },
+            onTapItem = { onSetPrimaryHint(it.id) },
+            onRemoveItem = { onRemovePopup(VisualPopupSource.NUMBER_ROW, it.id) },
+            onMoveLeft = {},
+            onMoveRight = {},
+        )
+
+        PopupSourceRow(
+            title = stringResource(R.string.visual_studio_popup_source_symbols),
+            source = VisualPopupSource.SYMBOLS,
+            items = listOfNotNull(popups.symbolPopup),
+            primaryHintId = primaryId,
+            isActiveTarget = activePopupSource == VisualPopupSource.SYMBOLS,
+            canReorder = false,
+            onSelectTarget = { onActivePopupSourceChange(VisualPopupSource.SYMBOLS) },
+            onTapItem = { onSetPrimaryHint(it.id) },
+            onRemoveItem = { onRemovePopup(VisualPopupSource.SYMBOLS, it.id) },
+            onMoveLeft = {},
+            onMoveRight = {},
+        )
+    }
+}
+
+@Composable
+private fun PopupSourceRow(
+    title: String,
+    @Suppress("UNUSED_PARAMETER") source: VisualPopupSource,
+    items: List<VisualPopupItem>,
+    primaryHintId: String?,
+    isActiveTarget: Boolean,
+    canReorder: Boolean,
+    onSelectTarget: () -> Unit,
+    onTapItem: (VisualPopupItem) -> Unit,
+    onRemoveItem: (VisualPopupItem) -> Unit,
+    onMoveLeft: (VisualPopupItem) -> Unit,
+    onMoveRight: (VisualPopupItem) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Surface(
+            shape = RoundedCornerShape(6.dp),
+            color = if (isActiveTarget) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
+            modifier = Modifier
+                .clickable { onSelectTarget() }
+                .padding(end = 2.dp),
+        ) {
+            Text(
+                text = title,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (isActiveTarget) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+            )
+        }
+
+        if (items.isEmpty()) {
+            Text(
+                text = stringResource(R.string.visual_studio_popup_none),
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+        } else {
+            items.forEachIndexed { idx, item ->
+                val isPrimary = item.id == primaryHintId
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (isPrimary) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(
+                        width = if (isPrimary) 1.5.dp else 0.75.dp,
+                        color = if (isPrimary) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                    ),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                    ) {
+                        if (canReorder && idx > 0) {
+                            Text(
+                                "‹",
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .clickable { onMoveLeft(item) }
+                                    .padding(horizontal = 2.dp),
+                            )
+                        }
+                        Text(
+                            text = if (isPrimary) "★ ${item.displayLabel()}" else item.displayLabel(),
+                            fontSize = 13.sp,
+                            fontWeight = if (isPrimary) FontWeight.Bold else FontWeight.Medium,
+                            color = if (isPrimary) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier
+                                .clickable { onTapItem(item) }
+                                .padding(horizontal = 3.dp),
+                        )
+                        if (canReorder && idx < items.lastIndex) {
+                            Text(
+                                "›",
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .clickable { onMoveRight(item) }
+                                    .padding(horizontal = 2.dp),
+                            )
+                        }
+                        Icon(
+                            painter = painterResource(R.drawable.ic_close),
+                            contentDescription = stringResource(R.string.delete),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .size(14.dp)
+                                .clickable { onRemoveItem(item) }
+                                .padding(start = 2.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun StudioActionBar(
     canUndo: Boolean,
     canRedo: Boolean,
@@ -666,18 +1013,40 @@ private fun StudioActionBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        ActionChipButton("↶", enabled = canUndo, onClick = onUndo)
-        ActionChipButton("↷", enabled = canRedo, onClick = onRedo)
-        ActionChipButton("+ " + stringResource(R.string.visual_studio_add_key).take(7), enabled = true, onClick = onAddKey)
-        ActionChipButton("🗑", enabled = canDeleteKey, onClick = onDeleteKey)
+        ActionIconButton(R.drawable.ic_undo_rounded, "Undo", enabled = canUndo, onClick = onUndo)
+        ActionIconButton(R.drawable.ic_redo_rounded, "Redo", enabled = canRedo, onClick = onRedo)
+        ActionChipButton("+Key", enabled = true, onClick = onAddKey)
+        ActionIconButton(R.drawable.ic_bin_rounded, stringResource(R.string.visual_studio_delete_key), enabled = canDeleteKey, onClick = onDeleteKey)
         ActionChipButton("+Row", enabled = canAddRow, onClick = onAddRow)
         ActionChipButton("−Row", enabled = canDeleteRow, onClick = onDeleteRow)
         ActionChipButton("↻", enabled = true, onClick = onReset)
         Spacer(Modifier.width(4.dp))
-        ActionChipButton("←", enabled = true, onClick = onMoveLeft)
-        ActionChipButton("↑", enabled = true, onClick = onMoveUp)
-        ActionChipButton("↓", enabled = true, onClick = onMoveDown)
-        ActionChipButton("→", enabled = true, onClick = onMoveRight)
+        ActionIconButton(R.drawable.ic_dpad_left_rounded, "Left", enabled = true, onClick = onMoveLeft)
+        ActionIconButton(R.drawable.ic_dpad_up_rounded, "Up", enabled = true, onClick = onMoveUp)
+        ActionIconButton(R.drawable.ic_dpad_down_rounded, "Down", enabled = true, onClick = onMoveDown)
+        ActionIconButton(R.drawable.ic_dpad_right_rounded, "Right", enabled = true, onClick = onMoveRight)
+    }
+}
+
+@Composable
+private fun ActionIconButton(
+    @DrawableRes iconRes: Int,
+    contentDescription: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    FilledTonalButton(
+        onClick = onClick,
+        enabled = enabled,
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+        modifier = Modifier.height(30.dp),
+        colors = ButtonDefaults.filledTonalButtonColors(),
+    ) {
+        Icon(
+            painter = painterResource(iconRes),
+            contentDescription = contentDescription,
+            modifier = Modifier.size(16.dp),
+        )
     }
 }
 
@@ -738,18 +1107,18 @@ private fun StudioKeyboardCanvas(
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.surfaceContainerLow)
             .onGloballyPositioned { canvasOrigin = it.boundsInRoot().topLeft }
-            .padding(horizontal = 4.dp, vertical = 6.dp),
+            .padding(horizontal = 4.dp, vertical = 8.dp),
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(5.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             state.rows.forEachIndexed { rowIdx, row ->
                 val isDropRow = dropTarget?.first == rowIdx
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(44.dp)
+                        .height(54.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .then(
                             if (isDropRow) Modifier.border(
@@ -767,9 +1136,11 @@ private fun StudioKeyboardCanvas(
                         val isDragging = key.id == draggingKeyId
                         val weight = key.width.let { if (it <= 0f) 1.0f else it }.coerceIn(0.5f, 3.0f)
                         val isDropSlot = dropTarget?.first == rowIdx && dropTarget?.second == keyIdx
+                        val cornerHint = key.popups.primaryHintLabel()
+                        val iconRes = key.displayIconResId()
 
                         Surface(
-                            shape = RoundedCornerShape(7.dp),
+                            shape = RoundedCornerShape(8.dp),
                             color = when {
                                 isSelected -> MaterialTheme.colorScheme.primaryContainer
                                 key.keyType == VisualKeyType.ACTION -> MaterialTheme.colorScheme.secondaryContainer
@@ -816,17 +1187,43 @@ private fun StudioKeyboardCanvas(
                                     )
                                 },
                         ) {
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 2.dp)) {
-                                Text(
-                                    text = key.displayCapLabel(),
-                                    fontSize = if (key.displayCapLabel().length > 3) 10.sp else 15.sp,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
-                                    else MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    textAlign = TextAlign.Center,
-                                )
+                            Box(modifier = Modifier.fillMaxSize().padding(horizontal = 2.dp)) {
+                                if (cornerHint != null) {
+                                    Text(
+                                        text = cornerHint,
+                                        fontSize = 10.sp,
+                                        lineHeight = 11.sp,
+                                        color = (if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
+                                        else MaterialTheme.colorScheme.onSurfaceVariant).copy(alpha = 0.78f),
+                                        maxLines = 1,
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(top = 2.dp, end = 2.dp),
+                                    )
+                                }
+                                if (iconRes != null) {
+                                    Icon(
+                                        painter = painterResource(iconRes),
+                                        contentDescription = key.label,
+                                        tint = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
+                                        else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier
+                                            .size(20.dp)
+                                            .align(Alignment.Center),
+                                    )
+                                } else {
+                                    Text(
+                                        text = key.displayCapLabel(),
+                                        fontSize = if (key.displayCapLabel().length > 3) 11.sp else 19.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
+                                        else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.align(Alignment.Center),
+                                    )
+                                }
                             }
                         }
                     }
@@ -837,7 +1234,7 @@ private fun StudioKeyboardCanvas(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(36.dp)
+                    .height(42.dp)
                     .alpha(0.55f),
                 horizontalArrangement = Arrangement.spacedBy(3.dp),
             ) {
@@ -859,15 +1256,26 @@ private fun StudioKeyboardCanvas(
                 shadowElevation = 6.dp,
                 modifier = Modifier
                     .offset { IntOffset((localPos.x - 40f).roundToInt(), (localPos.y - 60f).roundToInt()) }
-                    .size(width = 56.dp, height = 42.dp),
+                    .size(width = 58.dp, height = 46.dp),
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    Text(
-                        text = draggedKey.displayCapLabel(),
-                        color = MaterialTheme.colorScheme.onPrimary,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                    )
+                    val dragIcon = draggedKey.displayIconResId()
+                    if (dragIcon != null) {
+                        Icon(
+                            painter = painterResource(dragIcon),
+                            contentDescription = draggedKey.label,
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    } else {
+                        Text(
+                            text = draggedKey.displayCapLabel(),
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
         }
@@ -877,7 +1285,7 @@ private fun StudioKeyboardCanvas(
 @Composable
 private fun PreviewBottomKey(label: String, modifier: Modifier) {
     Surface(
-        shape = RoundedCornerShape(7.dp),
+        shape = RoundedCornerShape(8.dp),
         color = MaterialTheme.colorScheme.surfaceVariant,
         border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier.fillMaxSize(),
@@ -885,7 +1293,7 @@ private fun PreviewBottomKey(label: String, modifier: Modifier) {
         Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
             Text(
                 text = label,
-                fontSize = 11.sp,
+                fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
