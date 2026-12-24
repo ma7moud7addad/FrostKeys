@@ -39,6 +39,7 @@ class VisualLayoutStudioController(
     val isMainDirty: Boolean get() = hasSwitchedBaseLayout || hasContentEdits
     val isBottomRowDirty: Boolean
         get() = state.bottomKeys != initialState.bottomKeys ||
+            state.sideKeysByMode != initialState.sideKeysByMode ||
             state.bottomKeysByMode != initialState.bottomKeysByMode
     val isDirty: Boolean get() = isMainDirty || isBottomRowDirty
 
@@ -76,26 +77,39 @@ class VisualLayoutStudioController(
     }
 
     /**
-     * Replaces functional keys (Row 0 + per-mode Row 1) from in-Studio Code Editor (`</>` -> Apply).
+     * Replaces per-mode Row 0 + Row 1 functional keys from in-Studio Code Editor (`</>` -> Apply).
      */
-    fun applyParsedFunctionalKeysByMode(
-        row0Keys: List<VisualBottomKey>,
-        byMode: Map<FunctionalRowMode, List<VisualBottomKey>>,
+    fun applyParsedFunctionalByMode(
+        sideByMode: Map<FunctionalRowMode, List<VisualBottomKey>>,
+        row1ByMode: Map<FunctionalRowMode, List<VisualBottomKey>>,
     ): Boolean {
-        val alphaRow1 = byMode[FunctionalRowMode.ALPHABET].orEmpty()
+        val alphaRow0 = sideByMode[FunctionalRowMode.ALPHABET].orEmpty()
+        val alphaRow1 = row1ByMode[FunctionalRowMode.ALPHABET].orEmpty()
         if (alphaRow1.isEmpty()) return false
-        val newBottomKeys = row0Keys + alphaRow1
-        val allIds = (newBottomKeys + byMode.values.flatten()).mapTo(HashSet()) { it.id }
+        val newBottomKeys = alphaRow0 + alphaRow1
+        val allIds = (sideByMode.values.flatten() + row1ByMode.values.flatten()).mapTo(HashSet()) { it.id }
         val keepSelected = state.selectedBottomKeyId?.takeIf { it in allIds }
         commit(
             state.copy(
                 bottomKeys = newBottomKeys,
-                bottomKeysByMode = byMode,
+                sideKeysByMode = sideByMode,
+                bottomKeysByMode = row1ByMode,
                 selectedBottomKeyId = keepSelected,
             )
         )
         return true
     }
+
+    /**
+     * Backwards-compatible functional key replacement for callers with shared Row 0 + per-mode Row 1.
+     */
+    fun applyParsedFunctionalKeysByMode(
+        row0Keys: List<VisualBottomKey>,
+        byMode: Map<FunctionalRowMode, List<VisualBottomKey>>,
+    ): Boolean = applyParsedFunctionalByMode(
+        sideByMode = FunctionalRowMode.entries.associateWith { row0Keys },
+        row1ByMode = byMode,
+    )
 
     /**
      * Backwards-compatible functional key replacement for single-list callers.
@@ -104,11 +118,14 @@ class VisualLayoutStudioController(
         if (newFunctionalKeys.none { it.functionalRow == 1 }) return false
         val row0 = newFunctionalKeys.filter { it.functionalRow == 0 }
         val row1 = newFunctionalKeys.filter { it.functionalRow == 1 }
+        val updatedSideByMode = state.effectiveSideKeysByMode() + (state.activeFunctionalMode to row0)
         val updatedByMode = state.effectiveBottomKeysByMode() + (state.activeFunctionalMode to row1)
         val keepSelected = state.selectedBottomKeyId?.takeIf { id -> newFunctionalKeys.any { it.id == id } }
         commit(
             state.copy(
-                bottomKeys = row0 + (updatedByMode[FunctionalRowMode.ALPHABET] ?: row1),
+                bottomKeys = (updatedSideByMode[FunctionalRowMode.ALPHABET] ?: row0) +
+                    (updatedByMode[FunctionalRowMode.ALPHABET] ?: row1),
+                sideKeysByMode = updatedSideByMode,
                 bottomKeysByMode = updatedByMode,
                 selectedBottomKeyId = keepSelected,
             )
@@ -179,11 +196,9 @@ class VisualLayoutStudioController(
 
     fun setActiveFunctionalMode(mode: FunctionalRowMode) {
         if (state.activeFunctionalMode == mode) return
-        val selected = state.selectedBottomKey()
-        val keepSelection = selected != null && selected.functionalRow == 0
         state = state.copy(
             activeFunctionalMode = mode,
-            selectedBottomKeyId = if (keepSelection) state.selectedBottomKeyId else null,
+            selectedBottomKeyId = null,
         )
     }
 
@@ -195,6 +210,7 @@ class VisualLayoutStudioController(
 
     fun selectBottomKey(bottomKeyId: String) {
         val exists = state.bottomKeys.any { it.id == bottomKeyId } ||
+            state.sideKeysByMode.values.any { list -> list.any { it.id == bottomKeyId } } ||
             state.bottomKeysByMode.values.any { list -> list.any { it.id == bottomKeyId } }
         if (exists) {
             state = state.copy(selectedKeyId = null, selectedBottomKeyId = bottomKeyId)
@@ -374,8 +390,12 @@ class VisualLayoutStudioController(
 
     fun deleteSelectedBottomKey(): Boolean {
         val selected = state.selectedBottomKey() ?: return false
-        if (selected.functionalRow != 1) return false
         val mode = state.activeFunctionalMode
+        if (selected.functionalRow == 0) {
+            val row0 = state.row0FunctionalKeys(mode).filterNot { it.id == selected.id }
+            commitModeRow0(mode, row0, selectedBottomId = null)
+            return true
+        }
         val row1 = state.row1FunctionalKeys(mode).toMutableList()
         if (row1.size <= 1) return false
         val idx = row1.indexOfFirst { it.id == selected.id }
@@ -410,6 +430,296 @@ class VisualLayoutStudioController(
         row1.add(clampedTarget, moved)
         commitModeRow1(mode, row1, selectedBottomId = moved.id)
         return true
+    }
+
+    /**
+     * Moves a Row 1 bottom key to exact gap [insertRow1Index] (`0..row1.size`) matching the blue
+     * vertical insertion bar, adjusting for removal when moving rightward.
+     */
+    fun moveBottomKeyToGap(sourceBottomKeyId: String, insertRow1Index: Int): Boolean {
+        val mode = state.activeFunctionalMode
+        val row1 = state.row1FunctionalKeys(mode)
+        val srcIdx = row1.indexOfFirst { it.id == sourceBottomKeyId }
+        if (srcIdx < 0) return false
+        val clampedGap = insertRow1Index.coerceIn(0, row1.size)
+        if (clampedGap == srcIdx || clampedGap == srcIdx + 1) return false
+        val targetIdx = if (clampedGap > srcIdx) clampedGap - 1 else clampedGap
+        return moveBottomKeyTo(sourceBottomKeyId, targetIdx)
+    }
+
+    /**
+     * Moves a content key to exact gap `(targetRowIndex, insertIndex)` (`0..row.size`) matching
+     * the blue vertical insertion bar, adjusting for removal on same-row rightward moves.
+     */
+    fun moveKeyToGap(sourceKeyId: String, targetRowIndex: Int, insertIndex: Int): Boolean {
+        val (srcRowIdx, srcKeyIdx) = state.findKeyPosition(sourceKeyId) ?: return false
+        val targetRow = state.rows.getOrNull(targetRowIndex) ?: return false
+        val clampedGap = insertIndex.coerceIn(0, targetRow.keys.size)
+        if (srcRowIdx == targetRowIndex) {
+            if (clampedGap == srcKeyIdx || clampedGap == srcKeyIdx + 1) return false
+            val targetIdx = if (clampedGap > srcKeyIdx) clampedGap - 1 else clampedGap
+            return moveKeyTo(sourceKeyId, targetRowIndex, targetIdx)
+        }
+        return moveKeyTo(sourceKeyId, targetRowIndex, clampedGap)
+    }
+
+    /**
+     * Atomically moves a content key from `state.rows` down into the Bottom Functional Row
+     * of `activeFunctionalMode` at [insertRow1Index] (1 single Undo/Redo step).
+     */
+    fun moveContentKeyToBottomRow(sourceKeyId: String, insertRow1Index: Int): Boolean {
+        if (state.totalKeyCount() <= 1) return false
+        val (srcRowIdx, srcKeyIdx) = state.findKeyPosition(sourceKeyId) ?: return false
+        val mode = state.activeFunctionalMode
+        val row1 = state.row1FunctionalKeys(mode).toMutableList()
+        if (row1.size >= MAX_KEYS_PER_ROW) return false
+
+        val srcRow = state.rows[srcRowIdx]
+        val movedKey = srcRow.keys[srcKeyIdx]
+        val newRows = state.rows.toMutableList()
+        val newSrcKeys = srcRow.keys.toMutableList().apply { removeAt(srcKeyIdx) }
+        if (newSrcKeys.isEmpty()) newRows.removeAt(srcRowIdx)
+        else newRows[srcRowIdx] = srcRow.copy(keys = newSrcKeys)
+
+        val converted = convertContentKeyToBottomKey(movedKey)
+        row1.add(insertRow1Index.coerceIn(0, row1.size), converted)
+
+        val updatedRow1ByMode = state.effectiveBottomKeysByMode() + (mode to row1)
+        val alphaRow0 = state.row0FunctionalKeys(FunctionalRowMode.ALPHABET)
+        val alphaRow1 = updatedRow1ByMode[FunctionalRowMode.ALPHABET].orEmpty()
+        commit(
+            state.copy(
+                rows = newRows,
+                bottomKeys = alphaRow0 + alphaRow1,
+                bottomKeysByMode = updatedRow1ByMode,
+                selectedKeyId = null,
+                selectedBottomKeyId = converted.id,
+            )
+        )
+        return true
+    }
+
+    /**
+     * Atomically moves EITHER a Row 1 bottom key OR a Row 0 edge key (`Delete` / `Shift`) into
+     * content row `(targetRowIndex, insertIndex)` (1 single Undo/Redo step, zero duplicate in Row 0).
+     */
+    fun moveBottomKeyToContentRow(sourceBottomKeyId: String, targetRowIndex: Int, insertIndex: Int): Boolean {
+        val targetRow = state.rows.getOrNull(targetRowIndex) ?: return false
+        if (targetRow.keys.size >= MAX_KEYS_PER_ROW) return false
+        val mode = state.activeFunctionalMode
+        val row0 = state.row0FunctionalKeys(mode)
+        val row1 = state.row1FunctionalKeys(mode)
+
+        val row0Idx = row0.indexOfFirst { it.id == sourceBottomKeyId }
+        val row1Idx = if (row0Idx < 0) row1.indexOfFirst { it.id == sourceBottomKeyId } else -1
+        if (row0Idx < 0 && row1Idx < 0) return false
+        if (row1Idx >= 0 && row1.size <= 1) return false
+
+        val sourceKey = if (row0Idx >= 0) row0[row0Idx] else row1[row1Idx]
+        val newVisualKey = convertBottomKeyToContentKey(sourceKey, state.activeBottomContext)
+
+        val newKeys = targetRow.keys.toMutableList()
+        newKeys.add(insertIndex.coerceIn(0, newKeys.size), newVisualKey)
+        val newRows = state.rows.toMutableList()
+        newRows[targetRowIndex] = targetRow.copy(keys = newKeys)
+
+        val updatedSideByMode = if (row0Idx >= 0) {
+            state.effectiveSideKeysByMode() + (mode to row0.filterNot { it.id == sourceBottomKeyId })
+        } else state.effectiveSideKeysByMode()
+
+        val updatedRow1ByMode = if (row1Idx >= 0) {
+            state.effectiveBottomKeysByMode() + (mode to row1.filterNot { it.id == sourceBottomKeyId })
+        } else state.effectiveBottomKeysByMode()
+
+        val alphaRow0 = updatedSideByMode[FunctionalRowMode.ALPHABET].orEmpty()
+        val alphaRow1 = updatedRow1ByMode[FunctionalRowMode.ALPHABET].orEmpty()
+        commit(
+            state.copy(
+                rows = newRows,
+                bottomKeys = alphaRow0 + alphaRow1,
+                sideKeysByMode = updatedSideByMode,
+                bottomKeysByMode = updatedRow1ByMode,
+                selectedKeyId = newVisualKey.id,
+                selectedBottomKeyId = null,
+            )
+        )
+        return true
+    }
+
+    /**
+     * Atomically moves a Row 0 edge key (`Delete` / `Shift`) into Row 1 (Bottom Functional Row)
+     * at [insertRow1Index], omitting it from Row 0 for `activeFunctionalMode` (zero duplicate!).
+     */
+    fun moveRow0KeyToBottomRow(sourceBottomKeyId: String, insertRow1Index: Int): Boolean {
+        val mode = state.activeFunctionalMode
+        val row0 = state.row0FunctionalKeys(mode)
+        val srcIdx = row0.indexOfFirst { it.id == sourceBottomKeyId }
+        if (srcIdx < 0) return false
+        val row1 = state.row1FunctionalKeys(mode).toMutableList()
+        if (row1.size >= MAX_KEYS_PER_ROW) return false
+
+        val srcKey = row0[srcIdx]
+        val cfg = srcKey.configFor(BottomRowContext.NORMAL)
+        val rawLabel = when {
+            cfg.labelEdited -> cfg.label
+            srcKey.role == BottomKeyRole.DELETE_SIDE -> com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyLabel.DELETE
+            srcKey.role == BottomKeyRole.SHIFT_SIDE -> com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyLabel.SHIFT
+            else -> cfg.label
+        }
+        val movedToRow1 = VisualBottomKey(
+            role = BottomKeyRole.OTHER,
+            functionalRow = 1,
+            width = srcKey.width.let { if (it <= 0f) 1.0f else it },
+            defaultWidth = 1.0f,
+            widthEdited = srcKey.width != 1.0f,
+            supportsContexts = false,
+            contexts = mapOf(
+                BottomRowContext.NORMAL to BottomRowContextConfig(
+                    label = rawLabel,
+                    keyType = cfg.keyType,
+                    labelEdited = true,
+                    popups = cfg.popups,
+                    popupsEdited = cfg.popupsEdited,
+                    defaultLabel = rawLabel,
+                    defaultKeyType = cfg.keyType,
+                    defaultPopups = cfg.popups,
+                )
+            ),
+        )
+        row1.add(insertRow1Index.coerceIn(0, row1.size), movedToRow1)
+
+        val updatedSideByMode = state.effectiveSideKeysByMode() + (mode to row0.filterNot { it.id == sourceBottomKeyId })
+        val updatedRow1ByMode = state.effectiveBottomKeysByMode() + (mode to row1)
+        val alphaRow0 = updatedSideByMode[FunctionalRowMode.ALPHABET].orEmpty()
+        val alphaRow1 = updatedRow1ByMode[FunctionalRowMode.ALPHABET].orEmpty()
+        commit(
+            state.copy(
+                bottomKeys = alphaRow0 + alphaRow1,
+                sideKeysByMode = updatedSideByMode,
+                bottomKeysByMode = updatedRow1ByMode,
+                selectedKeyId = null,
+                selectedBottomKeyId = movedToRow1.id,
+            )
+        )
+        return true
+    }
+
+    /** Cross-controller helper (for secondary pages like Symbols/More/D-Pad): removes & returns a content key. */
+    fun extractContentKeyForCrossMove(sourceKeyId: String): VisualKey? {
+        if (state.totalKeyCount() <= 1) return null
+        val (srcRowIdx, srcKeyIdx) = state.findKeyPosition(sourceKeyId) ?: return null
+        val srcRow = state.rows[srcRowIdx]
+        val removed = srcRow.keys[srcKeyIdx]
+        val newRows = state.rows.toMutableList()
+        val newSrcKeys = srcRow.keys.toMutableList().apply { removeAt(srcKeyIdx) }
+        if (newSrcKeys.isEmpty()) newRows.removeAt(srcRowIdx)
+        else newRows[srcRowIdx] = srcRow.copy(keys = newSrcKeys)
+        commit(state.copy(rows = newRows, selectedKeyId = newRows.firstOrNull()?.keys?.firstOrNull()?.id, selectedBottomKeyId = null))
+        return removed
+    }
+
+    /** Cross-controller helper: inserts a converted bottom/side key into this page's content row. */
+    fun insertContentKeyFromBottom(targetRowIndex: Int, insertIndex: Int, bottomKey: VisualBottomKey, context: BottomRowContext): Boolean {
+        val targetRow = state.rows.getOrNull(targetRowIndex) ?: return false
+        if (targetRow.keys.size >= MAX_KEYS_PER_ROW) return false
+        val newVisualKey = convertBottomKeyToContentKey(bottomKey, context)
+        val newKeys = targetRow.keys.toMutableList()
+        newKeys.add(insertIndex.coerceIn(0, newKeys.size), newVisualKey)
+        val newRows = state.rows.toMutableList()
+        newRows[targetRowIndex] = targetRow.copy(keys = newKeys)
+        commit(state.copy(rows = newRows, selectedKeyId = newVisualKey.id, selectedBottomKeyId = null))
+        return true
+    }
+
+    /** Cross-controller helper: removes & returns a Row 0 or Row 1 functional key from activeFunctionalMode. */
+    fun extractFunctionalKeyForCrossMove(sourceBottomKeyId: String): VisualBottomKey? {
+        val mode = state.activeFunctionalMode
+        val row0 = state.row0FunctionalKeys(mode)
+        val row0Match = row0.firstOrNull { it.id == sourceBottomKeyId }
+        if (row0Match != null) {
+            commitModeRow0(mode, row0.filterNot { it.id == sourceBottomKeyId }, selectedBottomId = null)
+            return row0Match
+        }
+        val row1 = state.row1FunctionalKeys(mode)
+        if (row1.size <= 1) return null
+        val row1Match = row1.firstOrNull { it.id == sourceBottomKeyId } ?: return null
+        commitModeRow1(mode, row1.filterNot { it.id == sourceBottomKeyId }, selectedBottomId = null)
+        return row1Match
+    }
+
+    /** Cross-controller helper: inserts a converted content key into activeFunctionalMode's Row 1. */
+    fun insertBottomKeyFromContent(insertRow1Index: Int, contentKey: VisualKey): Boolean {
+        val mode = state.activeFunctionalMode
+        val row1 = state.row1FunctionalKeys(mode).toMutableList()
+        if (row1.size >= MAX_KEYS_PER_ROW) return false
+        val converted = convertContentKeyToBottomKey(contentKey)
+        row1.add(insertRow1Index.coerceIn(0, row1.size), converted)
+        commitModeRow1(mode, row1, selectedBottomId = converted.id)
+        return true
+    }
+
+    private fun convertContentKeyToBottomKey(key: VisualKey): VisualBottomKey {
+        val explicitPopups = if (key.popups.isExplicit) key.popups.allItemsInOrder() else key.popups.layoutPopups
+        val w = if (key.width <= 0f) 1.0f else key.width
+        return VisualBottomKey(
+            role = BottomKeyRole.OTHER,
+            functionalRow = 1,
+            width = w,
+            defaultWidth = 1.0f,
+            widthEdited = w != 1.0f,
+            supportsContexts = false,
+            contexts = mapOf(
+                BottomRowContext.NORMAL to BottomRowContextConfig(
+                    label = key.label,
+                    keyType = key.keyType,
+                    labelEdited = true,
+                    popups = explicitPopups,
+                    popupsEdited = key.popups.isExplicit,
+                    defaultLabel = key.label,
+                    defaultKeyType = key.keyType,
+                    defaultPopups = explicitPopups,
+                )
+            ),
+        )
+    }
+
+    private fun convertBottomKeyToContentKey(bk: VisualBottomKey, context: BottomRowContext): VisualKey {
+        val cfg = bk.configFor(context)
+        val rawLabel = when {
+            cfg.labelEdited -> cfg.label
+            bk.role == BottomKeyRole.DELETE_SIDE -> com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyLabel.DELETE
+            bk.role == BottomKeyRole.SHIFT_SIDE -> com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyLabel.SHIFT
+            bk.role == BottomKeyRole.SYMBOL_ALPHA -> com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyLabel.SYMBOL_ALPHA
+            bk.role == BottomKeyRole.SPACE -> com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyLabel.SPACE
+            bk.role == BottomKeyRole.ACTION -> com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyLabel.ACTION
+            bk.role == BottomKeyRole.NUMPAD -> com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyLabel.NUMPAD
+            bk.role == BottomKeyRole.DPAD -> com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyLabel.DPAD
+            bk.role == BottomKeyRole.ZWNJ -> com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyLabel.ZWNJ
+            else -> cfg.label
+        }
+        val preset = StudioToolPresets.byJsonLabel(rawLabel)
+        val keyType = when {
+            cfg.keyType == VisualKeyType.PLACEHOLDER -> VisualKeyType.PLACEHOLDER
+            preset != null || bk.role in setOf(
+                BottomKeyRole.DELETE_SIDE, BottomKeyRole.SHIFT_SIDE, BottomKeyRole.SYMBOL_ALPHA,
+                BottomKeyRole.SPACE, BottomKeyRole.ACTION, BottomKeyRole.NUMPAD, BottomKeyRole.DPAD, BottomKeyRole.ZWNJ,
+            ) -> VisualKeyType.ACTION
+            else -> cfg.keyType
+        }
+        val w = if (bk.width <= 0f) 1.0f else bk.width
+        val popups = if (cfg.popupsEdited) {
+            VisualKeyPopups(layoutPopups = cfg.popups, mainHintItemId = cfg.popups.firstOrNull()?.id, isExplicit = true)
+        } else {
+            VisualKeyPopups()
+        }
+        return VisualKey(
+            label = rawLabel,
+            keyCode = preset?.keyCode,
+            width = w,
+            keyType = keyType,
+            popups = popups,
+            contentEdited = true,
+        )
     }
 
     fun assignBottomKeyLabel(label: String, keyType: VisualKeyType) {
@@ -501,17 +811,35 @@ class VisualLayoutStudioController(
         mutateSelectedBottomKey { key -> key.resetToDefault() }
     }
 
+    private fun commitModeRow0(
+        mode: FunctionalRowMode,
+        newRow0: List<VisualBottomKey>,
+        selectedBottomId: String? = state.selectedBottomKeyId,
+    ) {
+        val updatedSideByMode = state.effectiveSideKeysByMode() + (mode to newRow0)
+        val alphaRow0 = updatedSideByMode[FunctionalRowMode.ALPHABET].orEmpty()
+        val alphaRow1 = state.row1FunctionalKeys(FunctionalRowMode.ALPHABET)
+        commit(
+            state.copy(
+                bottomKeys = alphaRow0 + alphaRow1,
+                sideKeysByMode = updatedSideByMode,
+                selectedKeyId = null,
+                selectedBottomKeyId = selectedBottomId,
+            )
+        )
+    }
+
     private fun commitModeRow1(
         mode: FunctionalRowMode,
         newRow1: List<VisualBottomKey>,
         selectedBottomId: String? = state.selectedBottomKeyId,
     ) {
-        val row0 = state.row0FunctionalKeys()
         val updatedByMode = state.effectiveBottomKeysByMode() + (mode to newRow1)
-        val newBottomKeys = if (mode == FunctionalRowMode.ALPHABET) row0 + newRow1 else state.bottomKeys
+        val alphaRow0 = state.row0FunctionalKeys(FunctionalRowMode.ALPHABET)
+        val alphaRow1 = updatedByMode[FunctionalRowMode.ALPHABET].orEmpty()
         commit(
             state.copy(
-                bottomKeys = newBottomKeys,
+                bottomKeys = alphaRow0 + alphaRow1,
                 bottomKeysByMode = updatedByMode,
                 selectedKeyId = null,
                 selectedBottomKeyId = selectedBottomId,
@@ -521,19 +849,19 @@ class VisualLayoutStudioController(
 
     private fun mutateSelectedBottomKey(transform: (VisualBottomKey) -> VisualBottomKey) {
         val targetId = state.selectedBottomKeyId ?: return
-        // Check Row 0 first (shared Shift / Delete side keys)
-        val row0Idx = state.bottomKeys.indexOfFirst { it.id == targetId && it.functionalRow == 0 }
+        val mode = state.activeFunctionalMode
+        // Check active mode's Row 0 first (Shift / Delete side keys)
+        val activeRow0 = state.row0FunctionalKeys(mode)
+        val row0Idx = activeRow0.indexOfFirst { it.id == targetId }
         if (row0Idx >= 0) {
-            val oldKey = state.bottomKeys[row0Idx]
+            val oldKey = activeRow0[row0Idx]
             val newKey = transform(oldKey)
             if (newKey == oldKey) return
-            val newList = state.bottomKeys.toMutableList()
-            newList[row0Idx] = newKey
-            commit(state.copy(bottomKeys = newList))
+            val updated = activeRow0.toMutableList().apply { set(row0Idx, newKey) }
+            commitModeRow0(mode, updated, selectedBottomId = targetId)
             return
         }
-        // Check active mode's Row 1 (or fallback search across all modes)
-        val mode = state.activeFunctionalMode
+        // Check active mode's Row 1
         val activeRow1 = state.row1FunctionalKeys(mode)
         val idxInActive = activeRow1.indexOfFirst { it.id == targetId }
         if (idxInActive >= 0) {
@@ -546,6 +874,16 @@ class VisualLayoutStudioController(
             return
         }
         for (m in FunctionalRowMode.entries) {
+            val r0 = state.row0FunctionalKeys(m)
+            val r0Idx = r0.indexOfFirst { it.id == targetId }
+            if (r0Idx >= 0) {
+                val oldKey = r0[r0Idx]
+                val newKey = transform(oldKey)
+                if (newKey == oldKey) return
+                val updated = r0.toMutableList().apply { set(r0Idx, newKey) }
+                commitModeRow0(m, updated, selectedBottomId = targetId)
+                return
+            }
             val list = state.row1FunctionalKeys(m)
             val idx = list.indexOfFirst { it.id == targetId }
             if (idx >= 0) {

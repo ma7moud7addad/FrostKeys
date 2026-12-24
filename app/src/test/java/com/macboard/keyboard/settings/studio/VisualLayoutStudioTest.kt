@@ -561,8 +561,9 @@ class VisualLayoutStudioTest {
         assertTrue(LayoutUtilsCustom.checkLayout(compiledFunc, latinIME))
         val parsedRows = LayoutParser.parseJsonString(compiledFunc, strict = true)
         assertEquals(2, parsedRows.size)
-        assertEquals(3, parsedRows[0].size) // shift, placeholder, delete
-        val compiledDelete = parsedRows[0][2].compute(params)!!
+        val computedRow0 = parsedRows[0].mapNotNull { it.compute(params) }
+        assertEquals(3, computedRow0.size) // shift, placeholder, delete for ELEMENT_ALPHABET
+        val compiledDelete = computedRow0[2]
         assertTrue(abs(compiledDelete.width - 0.2f) < 0.001f, "Expected Delete width 0.2f, got ${compiledDelete.width}")
     }
 
@@ -1109,7 +1110,157 @@ class VisualLayoutStudioTest {
             }
         }
     }
+
+    @Test fun crossRowDraggingAndMovableDeleteLeaveZeroDuplicates() {
+        val enSubtype = com.macboard.keyboard.latin.utils.SubtypeSettings
+            .getResourceSubtypesForLocale(Locale.US).first().toSettingsSubtype()
+        val resolver = PopupSourceResolver.create(latinIME, Locale.US, enSubtype)
+        val rawMain = LayoutUtils.getContent(LayoutType.MAIN, "qwerty", latinIME)
+        val rawFunc = LayoutUtils.getContent(LayoutType.FUNCTIONAL, "functional_keys", latinIME)
+
+        val (sideByMode, byMode) = FunctionalLayoutSerializer.loadFunctionalByMode(rawFunc, resolver)
+        val initial = VisualLayoutSerializer.loadFromLayout(
+            rawMain,
+            Locale.US,
+            resolver,
+            bottomKeys = sideByMode[FunctionalRowMode.ALPHABET].orEmpty() + byMode[FunctionalRowMode.ALPHABET].orEmpty(),
+            baseLayoutName = "qwerty",
+            bottomKeysByMode = byMode,
+            sideKeysByMode = sideByMode,
+        )
+        val ctrl = VisualLayoutStudioController(initial, resolver)
+
+        // 1. Bidirectional cross-row drag: Main key ('q') -> Bottom Functional Row (atomic Undo/Redo!)
+        val qKey = ctrl.state.rows[0].keys[0]
+        assertEquals("q", qKey.label)
+        val row0SizeBefore = ctrl.state.rows[0].keys.size
+        val bottomSizeBefore = ctrl.state.row1FunctionalKeys(FunctionalRowMode.ALPHABET).size
+
+        assertTrue(ctrl.moveContentKeyToBottomRow(qKey.id, insertRow1Index = 2))
+        assertEquals(row0SizeBefore - 1, ctrl.state.rows[0].keys.size)
+        assertEquals(bottomSizeBefore + 1, ctrl.state.row1FunctionalKeys(FunctionalRowMode.ALPHABET).size)
+        assertEquals("q", ctrl.state.row1FunctionalKeys(FunctionalRowMode.ALPHABET)[2].configFor(BottomRowContext.NORMAL).label)
+        assertTrue(ctrl.isMainDirty && ctrl.isBottomRowDirty, "Cross-row move must mark BOTH Main and Functional dirty")
+
+        // Single atomic Undo restores BOTH rows
+        assertTrue(ctrl.undo())
+        assertEquals(row0SizeBefore, ctrl.state.rows[0].keys.size)
+        assertEquals(bottomSizeBefore, ctrl.state.row1FunctionalKeys(FunctionalRowMode.ALPHABET).size)
+        assertFalse(ctrl.isDirty)
+
+        // 2. Bidirectional cross-row drag: Bottom Functional Row key (Comma) -> Main Row 0 (atomic Undo/Redo!)
+        val commaId = ctrl.state.row1FunctionalKeys(FunctionalRowMode.ALPHABET).first { it.role == BottomKeyRole.COMMA }.id
+        assertTrue(ctrl.moveBottomKeyToContentRow(commaId, targetRowIndex = 0, insertIndex = 1))
+        assertEquals(row0SizeBefore + 1, ctrl.state.rows[0].keys.size)
+        assertEquals(bottomSizeBefore - 1, ctrl.state.row1FunctionalKeys(FunctionalRowMode.ALPHABET).size)
+        assertEquals(",", ctrl.state.rows[0].keys[1].label)
+        assertTrue(ctrl.isMainDirty && ctrl.isBottomRowDirty)
+        assertTrue(ctrl.undo())
+        assertEquals(row0SizeBefore, ctrl.state.rows[0].keys.size)
+        assertEquals(bottomSizeBefore, ctrl.state.row1FunctionalKeys(FunctionalRowMode.ALPHABET).size)
+
+        // 3. Drag Row 0 Delete (⌫) from Row 3 edge -> Row 1 (index 0): ZERO duplicate Delete on real keyboard!
+        val deleteSide = ctrl.state.row0FunctionalKeys(FunctionalRowMode.ALPHABET).first { it.role == BottomKeyRole.DELETE_SIDE }
+        assertTrue(ctrl.moveBottomKeyToContentRow(deleteSide.id, targetRowIndex = 0, insertIndex = 0))
+        assertFalse(
+            ctrl.state.row0FunctionalKeys(FunctionalRowMode.ALPHABET).any { it.role == BottomKeyRole.DELETE_SIDE },
+            "Alphabet Row 0 must omit DELETE_SIDE after moving Delete",
+        )
+        assertTrue(
+            ctrl.state.row0FunctionalKeys(FunctionalRowMode.SYMBOLS).any { it.role == BottomKeyRole.DELETE_SIDE },
+            "Symbols Row 0 must keep its DELETE_SIDE untouched",
+        )
+        assertEquals("delete", ctrl.state.rows[0].keys[0].label)
+
+        val compiledMain = VisualLayoutSerializer.compileToHeliBoardJson(ctrl.state)
+        val compiledFunc = FunctionalLayoutSerializer.compileFunctionalJsonByMode(
+            rawFunc,
+            ctrl.state.row0FunctionalKeys(),
+            ctrl.state.effectiveBottomKeysByMode(),
+            ctrl.state.effectiveSideKeysByMode(),
+        )
+        assertTrue(LayoutUtilsCustom.checkLayout(compiledMain, latinIME))
+        assertTrue(LayoutUtilsCustom.checkLayout(compiledFunc, latinIME))
+
+        // Reloading compiledFunc into Studio must NOT spawn a ghost DELETE_SIDE on ALPHABET
+        val (reloadedSideByMode, _) = FunctionalLayoutSerializer.loadFunctionalByMode(compiledFunc, resolver)
+        assertFalse(
+            reloadedSideByMode[FunctionalRowMode.ALPHABET].orEmpty().any { it.role == BottomKeyRole.DELETE_SIDE },
+            "Reloading Studio must not re-inject a ghost Delete key in Alphabet Row 0",
+        )
+        assertTrue(
+            reloadedSideByMode[FunctionalRowMode.SYMBOLS].orEmpty().any { it.role == BottomKeyRole.DELETE_SIDE },
+            "Reloading Studio must preserve Delete key in Symbols Row 0",
+        )
+
+        // Parse through real KeyboardLayoutSet -> assert EXACTLY ONE KeyCode.DELETE on ELEMENT_ALPHABET!
+        val mainCustomName = LayoutUtilsCustom.getLayoutName("test_move_del_main", LayoutType.MAIN, Locale.US)
+        val funcCustomName = LayoutUtilsCustom.getLayoutName("test_move_del_func", LayoutType.FUNCTIONAL)
+        val mainFile = LayoutUtilsCustom.getLayoutFile(mainCustomName, LayoutType.MAIN, latinIME)
+        val funcFile = LayoutUtilsCustom.getLayoutFile(funcCustomName, LayoutType.FUNCTIONAL, latinIME)
+        try {
+            mainFile.parentFile?.mkdirs()
+            funcFile.parentFile?.mkdirs()
+            mainFile.writeText(compiledMain)
+            funcFile.writeText(compiledFunc)
+            LayoutUtilsCustom.onLayoutFileChanged()
+            LayoutParser.clearCache()
+
+            val customSubtype = enSubtype
+                .withLayout(LayoutType.MAIN, mainCustomName)
+                .withLayout(LayoutType.FUNCTIONAL, funcCustomName)
+            val richSubtype = com.macboard.keyboard.latin.RichInputMethodSubtype.get(customSubtype.toAdditionalSubtype())
+            val editorInfo = android.view.inputmethod.EditorInfo().apply {
+                inputType = android.text.InputType.TYPE_CLASS_TEXT
+            }
+            val layoutSet = KeyboardLayoutSet.Builder(latinIME, editorInfo)
+                .setKeyboardGeometry(1080, 600)
+                .setSubtype(richSubtype)
+                .build()
+
+            val alphaKb = layoutSet.getKeyboard(KeyboardId.ELEMENT_ALPHABET)
+            val alphaDeletes = alphaKb.sortedKeys.filter { it.code == KeyCode.DELETE }
+            assertEquals(1, alphaDeletes.size, "Main keyboard must have EXACTLY 1 Delete key (zero duplicate!)")
+            val minY = alphaKb.sortedKeys.filter { !it.isSpacer }.minOf { it.y }
+            assertEquals(minY, alphaDeletes[0].y, "Moved Delete key must be on Row 1 (top row)")
+
+            val symKb = layoutSet.getKeyboard(KeyboardId.ELEMENT_SYMBOLS)
+            assertEquals(1, symKb.sortedKeys.count { it.code == KeyCode.DELETE }, "Symbols must still have its 1 Delete key")
+
+            // 4. Also test moving Delete from Row 0 -> Row 4 Bottom Functional Row (atomic Undo/Redo + exact 1 Delete!)
+            assertTrue(ctrl.undo())
+            val delAgain = ctrl.state.row0FunctionalKeys(FunctionalRowMode.ALPHABET).first { it.role == BottomKeyRole.DELETE_SIDE }
+            assertTrue(ctrl.moveRow0KeyToBottomRow(delAgain.id, insertRow1Index = 0))
+            val compiledFuncBottomDel = FunctionalLayoutSerializer.compileFunctionalJsonByMode(
+                rawFunc,
+                ctrl.state.row0FunctionalKeys(),
+                ctrl.state.effectiveBottomKeysByMode(),
+                ctrl.state.effectiveSideKeysByMode(),
+            )
+            assertTrue(LayoutUtilsCustom.checkLayout(compiledFuncBottomDel, latinIME))
+            funcFile.writeText(compiledFuncBottomDel)
+            LayoutUtilsCustom.onLayoutFileChanged()
+            LayoutParser.clearCache()
+
+            val customSubtype2 = enSubtype.withLayout(LayoutType.FUNCTIONAL, funcCustomName)
+            val layoutSet2 = KeyboardLayoutSet.Builder(latinIME, editorInfo)
+                .setKeyboardGeometry(1080, 600)
+                .setSubtype(com.macboard.keyboard.latin.RichInputMethodSubtype.get(customSubtype2.toAdditionalSubtype()))
+                .build()
+            val alphaKb2 = layoutSet2.getKeyboard(KeyboardId.ELEMENT_ALPHABET)
+            val alphaDeletes2 = alphaKb2.sortedKeys.filter { it.code == KeyCode.DELETE }
+            assertEquals(1, alphaDeletes2.size, "Main keyboard must have EXACTLY 1 Delete key when moved to Bottom Row")
+            val maxY = alphaKb2.sortedKeys.filter { !it.isSpacer }.maxOf { it.y }
+            assertEquals(maxY, alphaDeletes2[0].y, "Moved Delete key must be on Row 4 (bottom row)")
+        } finally {
+            mainFile.delete()
+            funcFile.delete()
+            LayoutUtilsCustom.onLayoutFileChanged()
+            LayoutParser.clearCache()
+        }
+    }
 }
+
 
 
 

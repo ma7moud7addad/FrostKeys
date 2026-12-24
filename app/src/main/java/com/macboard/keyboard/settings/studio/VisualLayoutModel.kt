@@ -451,19 +451,24 @@ data class VisualLayoutState(
     val rows: List<VisualKeyRow>,
     val selectedKeyId: String? = null,
     val bottomKeys: List<VisualBottomKey> = emptyList(),
+    val sideKeysByMode: Map<FunctionalRowMode, List<VisualBottomKey>> = emptyMap(),
     val bottomKeysByMode: Map<FunctionalRowMode, List<VisualBottomKey>> = emptyMap(),
     val activeFunctionalMode: FunctionalRowMode = FunctionalRowMode.ALPHABET,
     val selectedBottomKeyId: String? = null,
     val activeBottomContext: BottomRowContext = BottomRowContext.NORMAL,
     val baseLayoutName: String = "",
 ) {
-    fun row0FunctionalKeys(): List<VisualBottomKey> = bottomKeys.filter { it.functionalRow == 0 }
+    fun row0FunctionalKeys(mode: FunctionalRowMode = activeFunctionalMode): List<VisualBottomKey> =
+        sideKeysByMode[mode] ?: bottomKeys.filter { it.functionalRow == 0 }
 
     fun row1FunctionalKeys(mode: FunctionalRowMode = activeFunctionalMode): List<VisualBottomKey> =
         bottomKeysByMode[mode] ?: bottomKeys.filter { it.functionalRow == 1 }
 
     fun bottomKeysForMode(mode: FunctionalRowMode = activeFunctionalMode): List<VisualBottomKey> =
-        row0FunctionalKeys() + row1FunctionalKeys(mode)
+        row0FunctionalKeys(mode) + row1FunctionalKeys(mode)
+
+    fun effectiveSideKeysByMode(): Map<FunctionalRowMode, List<VisualBottomKey>> =
+        FunctionalRowMode.entries.associateWith { mode -> row0FunctionalKeys(mode) }
 
     fun effectiveBottomKeysByMode(): Map<FunctionalRowMode, List<VisualBottomKey>> =
         FunctionalRowMode.entries.associateWith { mode -> row1FunctionalKeys(mode) }
@@ -485,6 +490,9 @@ data class VisualLayoutState(
     fun selectedBottomKey(): VisualBottomKey? {
         val id = selectedBottomKeyId ?: return null
         bottomKeys.firstOrNull { it.id == id }?.let { return it }
+        sideKeysByMode.values.forEach { list ->
+            list.firstOrNull { it.id == id }?.let { return it }
+        }
         bottomKeysByMode.values.forEach { list ->
             list.firstOrNull { it.id == id }?.let { return it }
         }
@@ -495,7 +503,9 @@ data class VisualLayoutState(
         rows.any { row -> row.keys.any { it.shiftLabel != null || it.preservedRawNode is com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.ShiftStateSelector } }
 
     fun hasBottomRowEdits(): Boolean =
-        bottomKeys.any { it.isEdited() } || bottomKeysByMode.values.any { list -> list.any { it.isEdited() } }
+        bottomKeys.any { it.isEdited() } ||
+            sideKeysByMode.values.any { list -> list.any { it.isEdited() } } ||
+            bottomKeysByMode.values.any { list -> list.any { it.isEdited() } }
 
     fun totalKeyCount(): Int = rows.sumOf { it.keys.size }
 }

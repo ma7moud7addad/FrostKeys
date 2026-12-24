@@ -228,9 +228,10 @@ fun VisualLayoutStudioDialog(
     }
 
     val mainController = remember(rawMainContent, rawFunctionalContent, popupResolver) {
-        val (row0Keys, byMode) = FunctionalLayoutSerializer.loadBottomRowsByMode(rawFunctionalContent, popupResolver)
+        val (sideByMode, byMode) = FunctionalLayoutSerializer.loadFunctionalByMode(rawFunctionalContent, popupResolver)
+        val alphaRow0 = sideByMode[FunctionalRowMode.ALPHABET].orEmpty()
         val alphaRow1 = byMode[FunctionalRowMode.ALPHABET].orEmpty()
-        val combinedAlpha = row0Keys + alphaRow1
+        val combinedAlpha = alphaRow0 + alphaRow1
         val initial = VisualLayoutSerializer.loadFromLayout(
             rawMainContent,
             locale,
@@ -238,6 +239,7 @@ fun VisualLayoutStudioDialog(
             bottomKeys = combinedAlpha,
             baseLayoutName = mainLayoutName,
             bottomKeysByMode = byMode,
+            sideKeysByMode = sideByMode,
         ).copy(activeFunctionalMode = initialPage.functionalRowMode())
         val adjusted = if (initialSelectBottomRow && alphaRow1.isNotEmpty()) {
             val preferred = alphaRow1.firstOrNull { it.role == BottomKeyRole.COMMA } ?: alphaRow1.first()
@@ -416,6 +418,7 @@ fun VisualLayoutStudioDialog(
                 originalFunctionalContent = rawFunctionalContent,
                 row0Keys = mainController.state.row0FunctionalKeys(),
                 bottomKeysByMode = mainController.state.effectiveBottomKeysByMode(),
+                sideKeysByMode = mainController.state.effectiveSideKeysByMode(),
             )
             val funcDisplay = if (primaryLayoutType == LayoutType.FUNCTIONAL) baseLabel else "${baseLabel}_functional"
             val savedFunc = saveSingleLayout(LayoutType.FUNCTIONAL, compiledFunc, functionalLayoutName, funcDisplay) ?: return false
@@ -666,12 +669,15 @@ fun VisualLayoutStudioDialog(
                     // ── Compact Editor Action Bar ───────────────────────────────
                     val isPrimaryKeySelected = selectedFunctionalKey == null
                     val isRow1BottomSelected = selectedFunctionalKey?.functionalRow == 1
+                    val isRow0SideSelected = selectedFunctionalKey?.functionalRow == 0
                     val row1BottomCount = functionalState.row1FunctionalKeys(activePage.functionalRowMode()).size
                     StudioActionBar(
                         canUndo = effectiveController.canUndo,
                         canRedo = effectiveController.canRedo,
                         canAddKey = isPrimaryKeySelected || (isRow1BottomSelected && row1BottomCount < VisualLayoutStudioController.MAX_KEYS_PER_ROW),
-                        canDeleteKey = (isPrimaryKeySelected && pageState.totalKeyCount() > 1) || (isRow1BottomSelected && row1BottomCount > 1),
+                        canDeleteKey = (isPrimaryKeySelected && pageState.totalKeyCount() > 1) ||
+                            (isRow1BottomSelected && row1BottomCount > 1) ||
+                            isRow0SideSelected,
                         canAddRow = isPrimaryKeySelected && pageState.rows.size < VisualLayoutStudioController.MAX_ROWS,
                         canDeleteRow = isPrimaryKeySelected && pageState.rows.size > 1,
                         canMoveHorizontal = isPrimaryKeySelected || isRow1BottomSelected,
@@ -686,7 +692,7 @@ fun VisualLayoutStudioDialog(
                         },
                         onDeleteKey = {
                             applyChange {
-                                if (isRow1BottomSelected) mainController.deleteSelectedBottomKey()
+                                if (isRow1BottomSelected || isRow0SideSelected) mainController.deleteSelectedBottomKey()
                                 else pageController.deleteSelectedKey()
                             }
                         },
@@ -737,16 +743,54 @@ fun VisualLayoutStudioDialog(
                                 mainController.selectBottomKey(id)
                             }
                         },
-                        onMoveKeyTo = { srcId, dstRow, dstIdx ->
+                        onDropContentKey = { srcId, target ->
                             applyChange {
-                                mainController.clearBottomKeySelection()
-                                pageController.moveKeyTo(srcId, dstRow, dstIdx)
+                                when (target) {
+                                    is PaletteDropTarget.ContentRow -> {
+                                        mainController.clearBottomKeySelection()
+                                        pageController.moveKeyToGap(srcId, target.rowIndex, target.insertIndex)
+                                    }
+                                    is PaletteDropTarget.BottomRow -> {
+                                        mainController.setActiveFunctionalMode(activePage.functionalRowMode())
+                                        if (pageController === mainController) {
+                                            mainController.moveContentKeyToBottomRow(srcId, target.insertIndex)
+                                        } else {
+                                            val extracted = pageController.extractContentKeyForCrossMove(srcId)
+                                            if (extracted != null) {
+                                                mainController.insertBottomKeyFromContent(target.insertIndex, extracted)
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         },
-                        onMoveBottomKeyTo = { srcId, dstIdx ->
+                        onDropFunctionalKey = { srcId, isRow0Side, target ->
                             applyChange {
                                 mainController.setActiveFunctionalMode(activePage.functionalRowMode())
-                                mainController.moveBottomKeyTo(srcId, dstIdx)
+                                when (target) {
+                                    is PaletteDropTarget.BottomRow -> {
+                                        if (isRow0Side) {
+                                            mainController.moveRow0KeyToBottomRow(srcId, target.insertIndex)
+                                        } else {
+                                            mainController.moveBottomKeyToGap(srcId, target.insertIndex)
+                                        }
+                                    }
+                                    is PaletteDropTarget.ContentRow -> {
+                                        if (pageController === mainController) {
+                                            mainController.moveBottomKeyToContentRow(srcId, target.rowIndex, target.insertIndex)
+                                        } else {
+                                            val extracted = mainController.extractFunctionalKeyForCrossMove(srcId)
+                                            if (extracted != null) {
+                                                pageController.insertContentKeyFromBottom(
+                                                    target.rowIndex,
+                                                    target.insertIndex,
+                                                    extracted,
+                                                    mainController.state.activeBottomContext,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         },
                     )
@@ -798,6 +842,7 @@ fun VisualLayoutStudioDialog(
                 originalFunctionalContent = rawFunctionalContent,
                 row0Keys = mainController.state.row0FunctionalKeys(),
                 bottomKeysByMode = mainController.state.effectiveBottomKeysByMode(),
+                sideKeysByMode = mainController.state.effectiveSideKeysByMode(),
             )
         } else null
         StudioCodeEditorOverlay(
@@ -808,8 +853,8 @@ fun VisualLayoutStudioDialog(
             onDismiss = { showInStudioCodeEditor = false },
             onApplyJson = { isFunctional, validatedJson ->
                 if (isFunctional) {
-                    val (parsedRow0, parsedByMode) = FunctionalLayoutSerializer.loadBottomRowsByMode(validatedJson, popupResolver)
-                    applyChange { mainController.applyParsedFunctionalKeysByMode(parsedRow0, parsedByMode) }
+                    val (parsedSideByMode, parsedByMode) = FunctionalLayoutSerializer.loadFunctionalByMode(validatedJson, popupResolver)
+                    applyChange { mainController.applyParsedFunctionalByMode(parsedSideByMode, parsedByMode) }
                 } else {
                     val resolverForPage = if (activePage.toLayoutType() == LayoutType.MAIN) popupResolver else null
                     val parsedState = VisualLayoutSerializer.loadFromLayout(validatedJson, locale, resolverForPage)
@@ -2247,30 +2292,32 @@ private fun StudioKeyboardCanvas(
     onBottomKeyBoundsChanged: (String, Rect) -> Unit,
     onSelectKey: (String) -> Unit,
     onSelectFunctionalKey: (String) -> Unit,
-    onMoveKeyTo: (sourceKeyId: String, targetRowIndex: Int, targetKeyIndex: Int) -> Unit,
-    onMoveBottomKeyTo: (sourceBottomKeyId: String, targetRow1Index: Int) -> Unit,
+    onDropContentKey: (sourceKeyId: String, target: PaletteDropTarget) -> Unit,
+    onDropFunctionalKey: (sourceBottomKeyId: String, isRow0Side: Boolean, target: PaletteDropTarget) -> Unit,
 ) {
+    val haptic = LocalHapticFeedback.current
     val isShiftLayer = activePage == StudioPage.SHIFT
     val rowBounds = remember { mutableStateMapOf<Int, Rect>() }
     val keyBounds = remember { mutableStateMapOf<String, Rect>() }
     val bottomKeyBounds = remember { mutableStateMapOf<String, Rect>() }
+    var bottomRowRect by remember { mutableStateOf<Rect?>(null) }
     var canvasOrigin by remember { mutableStateOf(Offset.Zero) }
 
     var draggingKeyId by remember { mutableStateOf<String?>(null) }
+    var draggingFunctionalId by remember { mutableStateOf<String?>(null) }
+    var draggingFunctionalIsRow0 by remember { mutableStateOf(false) }
     var dragFingerRoot by remember { mutableStateOf(Offset.Zero) }
-    var dropTarget by remember { mutableStateOf<Pair<Int, Int>?>(null) }
-
-    var draggingBottomKeyId by remember { mutableStateOf<String?>(null) }
-    var dragBottomFingerRoot by remember { mutableStateOf(Offset.Zero) }
-    var bottomDropTargetIdx by remember { mutableStateOf<Int?>(null) }
+    var internalDropTarget by remember { mutableStateOf<PaletteDropTarget?>(null) }
 
     val rowPlan = StudioCanvasRowPlan.build(state, functionalKeys, activePage, hasNoShiftKey)
     val shiftSideKey = rowPlan.shiftSideKey
     val deleteSideKey = rowPlan.deleteSideKey
-    val bottomRowKeys = functionalKeys.filter { it.functionalRow == 1 }
     val showLeftShiftOnLastRow = rowPlan.showLeftShiftOnLastRow
     val showRightDeleteOnLastRow = rowPlan.showRightDeleteOnLastRow
     val showBottomRow = rowPlan.bottomSlots.isNotEmpty()
+
+    // Single unified blue vertical insertion bar for ALL drags (palette, content, bottom row, Row 0 Delete/Shift)
+    val activeInsertTarget: PaletteDropTarget? = paletteDropTarget ?: internalDropTarget
 
     val keyCorner = if (studioTheme.isRoundedStyle) 8.dp else 5.dp
     val canvasShape = RoundedCornerShape(
@@ -2278,19 +2325,27 @@ private fun StudioKeyboardCanvas(
         topEnd = studioTheme.keyboardCornerRadius,
     )
 
-    fun resolveBottomDropTarget(fingerRoot: Offset): Int {
-        var targetIdx = bottomRowKeys.lastIndex.coerceAtLeast(0)
-        for (i in bottomRowKeys.indices) {
-            val rect = bottomKeyBounds[bottomRowKeys[i].id] ?: continue
-            if (fingerRoot.x < rect.center.x) {
-                targetIdx = i
-                break
+    fun resolveCanvasDropTarget(fingerRoot: Offset): PaletteDropTarget? {
+        // Check Bottom Functional Row if visible on current page
+        val bRect = bottomRowRect
+        if (showBottomRow && bRect != null &&
+            fingerRoot.y >= bRect.top - 10f && fingerRoot.y <= bRect.bottom + 36f
+        ) {
+            var insertIdx = rowPlan.bottomSlots.size
+            for (i in rowPlan.bottomSlots.indices) {
+                val slotId = when (val s = rowPlan.bottomSlots[i]) {
+                    is StudioBottomSlot.Functional -> s.key.id
+                    is StudioBottomSlot.MergedContent -> s.key.id
+                }
+                val rect = bottomKeyBounds[slotId] ?: keyBounds[slotId] ?: continue
+                if (fingerRoot.x < rect.center.x) {
+                    insertIdx = i
+                    break
+                }
             }
+            return PaletteDropTarget.BottomRow(insertIdx)
         }
-        return targetIdx
-    }
-
-    fun resolveDropTarget(fingerRoot: Offset): Pair<Int, Int>? {
+        // Check Content Rows
         val targetRow = rowBounds.entries.minByOrNull { (_, rect) ->
             when {
                 fingerRoot.y < rect.top -> rect.top - fingerRoot.y
@@ -2299,7 +2354,7 @@ private fun StudioKeyboardCanvas(
             }
         }?.key ?: return null
 
-        val rowKeys = state.rows.getOrNull(targetRow)?.keys ?: return null
+        val rowKeys = rowPlan.contentRows.getOrNull(targetRow)?.keys ?: return null
         var insertIdx = rowKeys.size
         for (i in rowKeys.indices) {
             val rect = keyBounds[rowKeys[i].id] ?: continue
@@ -2308,7 +2363,7 @@ private fun StudioKeyboardCanvas(
                 break
             }
         }
-        return targetRow to insertIdx
+        return PaletteDropTarget.ContentRow(targetRow, insertIdx)
     }
 
     Box(
@@ -2335,21 +2390,12 @@ private fun StudioKeyboardCanvas(
         ) {
             rowPlan.contentRows.forEachIndexed { rowIdx, row ->
                 val isLastRow = rowIdx == rowPlan.contentRows.lastIndex
-                val paletteInsertIdx = (paletteDropTarget as? PaletteDropTarget.ContentRow)
+                val rowInsertIdx = (activeInsertTarget as? PaletteDropTarget.ContentRow)
                     ?.takeIf { it.rowIndex == rowIdx }?.insertIndex
-                val isDropRow = dropTarget?.first == rowIdx || paletteInsertIdx != null
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(studioTheme.rowHeight)
-                        .clip(RoundedCornerShape(keyCorner))
-                        .then(
-                            if (isDropRow) Modifier.border(
-                                1.5.dp,
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.75f),
-                                RoundedCornerShape(keyCorner)
-                            ) else Modifier
-                        )
                         .onGloballyPositioned { coords ->
                             val rect = coords.boundsInRoot()
                             rowBounds[rowIdx] = rect
@@ -2358,8 +2404,9 @@ private fun StudioKeyboardCanvas(
                     horizontalArrangement = Arrangement.spacedBy(studioTheme.keyGapHorizontal),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    // Functional Row 0 Left Edge: Shift (Main if !NoShiftKey) / =\< (Symbols) / ?123 (More Symbols)
+                    // Functional Row 0 Left Edge: Shift / =\< / ?123 (long-press draggable anywhere!)
                     if (isLastRow && showLeftShiftOnLastRow && shiftSideKey != null) {
+                        val isDraggingShift = draggingFunctionalId == shiftSideKey.id
                         FunctionalKeyCap(
                             bk = shiftSideKey,
                             isSelected = shiftSideKey.id == selectedFunctionalKeyId,
@@ -2369,13 +2416,50 @@ private fun StudioKeyboardCanvas(
                             studioTheme = studioTheme,
                             modifier = Modifier
                                 .weight(shiftSideKey.width.coerceIn(0.5f, 3.0f))
-                                .fillMaxSize(),
+                                .fillMaxSize()
+                                .alpha(if (isDraggingShift) 0.35f else 1f)
+                                .onGloballyPositioned { coords ->
+                                    bottomKeyBounds[shiftSideKey.id] = coords.boundsInRoot()
+                                }
+                                .pointerInput(shiftSideKey.id, rowPlan.contentRows.size, rowPlan.bottomSlots.size) {
+                                    detectDragGesturesAfterLongPress(
+                                        onDragStart = { localOffset ->
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            val rect = bottomKeyBounds[shiftSideKey.id]
+                                            draggingFunctionalId = shiftSideKey.id
+                                            draggingFunctionalIsRow0 = true
+                                            onSelectFunctionalKey(shiftSideKey.id)
+                                            dragFingerRoot = (rect?.topLeft ?: Offset.Zero) + localOffset
+                                            internalDropTarget = resolveCanvasDropTarget(dragFingerRoot)
+                                        },
+                                        onDrag = { change, dragAmount ->
+                                            change.consume()
+                                            dragFingerRoot += dragAmount
+                                            internalDropTarget = resolveCanvasDropTarget(dragFingerRoot)
+                                        },
+                                        onDragEnd = {
+                                            val srcId = draggingFunctionalId
+                                            val target = internalDropTarget
+                                            draggingFunctionalId = null
+                                            draggingFunctionalIsRow0 = false
+                                            internalDropTarget = null
+                                            if (srcId != null && target != null) {
+                                                onDropFunctionalKey(srcId, true, target)
+                                            }
+                                        },
+                                        onDragCancel = {
+                                            draggingFunctionalId = null
+                                            draggingFunctionalIsRow0 = false
+                                            internalDropTarget = null
+                                        },
+                                    )
+                                },
                             onClick = { onSelectFunctionalKey(shiftSideKey.id) },
                         )
                     }
 
                     row.keys.forEachIndexed { keyIdx, key ->
-                        if (paletteInsertIdx == keyIdx) {
+                        if (rowInsertIdx == keyIdx) {
                             Box(
                                 modifier = Modifier
                                     .width(3.dp)
@@ -2387,7 +2471,6 @@ private fun StudioKeyboardCanvas(
                         val isSelected = selectedFunctionalKeyId == null && key.id == state.selectedKeyId
                         val isDragging = key.id == draggingKeyId
                         val weight = key.width.let { if (it <= 0f) 1.0f else it }.coerceIn(VisualLayoutSerializer.MIN_RELATIVE_WIDTH, VisualLayoutSerializer.MAX_RELATIVE_WIDTH)
-                        val isDropSlot = dropTarget?.first == rowIdx && dropTarget?.second == keyIdx
                         val isPlaceholder = key.keyType == VisualKeyType.PLACEHOLDER
                         val cornerHint = if (isShiftLayer) key.label else key.popups.primaryHintLabel(currencySymbol, popupResolver)
                         val iconRes = key.displayIconResId(isShiftLayer)
@@ -2404,7 +2487,6 @@ private fun StudioKeyboardCanvas(
                             color = keyBg,
                             border = when {
                                 isPlaceholder -> null
-                                isDropSlot -> BorderStroke(2.dp, MaterialTheme.colorScheme.tertiary)
                                 isSelected -> BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
                                 !studioTheme.hasKeyBorders -> BorderStroke(0.5.dp, studioTheme.keyHintText.copy(alpha = 0.16f))
                                 else -> null
@@ -2431,32 +2513,33 @@ private fun StudioKeyboardCanvas(
                                     onKeyBoundsChanged(key.id, rect)
                                 }
                                 .clickable { onSelectKey(key.id) }
-                                .pointerInput(key.id, state.rows.size) {
+                                .pointerInput(key.id, rowPlan.contentRows.size, rowPlan.bottomSlots.size) {
                                     detectDragGesturesAfterLongPress(
                                         onDragStart = { localOffset ->
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                             val rect = keyBounds[key.id]
                                             draggingKeyId = key.id
                                             onSelectKey(key.id)
                                             dragFingerRoot = (rect?.topLeft ?: Offset.Zero) + localOffset
-                                            dropTarget = resolveDropTarget(dragFingerRoot)
+                                            internalDropTarget = resolveCanvasDropTarget(dragFingerRoot)
                                         },
                                         onDrag = { change, dragAmount ->
                                             change.consume()
                                             dragFingerRoot += dragAmount
-                                            dropTarget = resolveDropTarget(dragFingerRoot)
+                                            internalDropTarget = resolveCanvasDropTarget(dragFingerRoot)
                                         },
                                         onDragEnd = {
                                             val srcId = draggingKeyId
-                                            val target = dropTarget
+                                            val target = internalDropTarget
                                             draggingKeyId = null
-                                            dropTarget = null
+                                            internalDropTarget = null
                                             if (srcId != null && target != null) {
-                                                onMoveKeyTo(srcId, target.first, target.second)
+                                                onDropContentKey(srcId, target)
                                             }
                                         },
                                         onDragCancel = {
                                             draggingKeyId = null
-                                            dropTarget = null
+                                            internalDropTarget = null
                                         },
                                     )
                                 },
@@ -2513,7 +2596,7 @@ private fun StudioKeyboardCanvas(
                         }
                     }
 
-                    if (paletteInsertIdx != null && paletteInsertIdx >= row.keys.size) {
+                    if (rowInsertIdx != null && rowInsertIdx >= row.keys.size) {
                         Box(
                             modifier = Modifier
                                 .width(3.dp)
@@ -2523,8 +2606,9 @@ private fun StudioKeyboardCanvas(
                         )
                     }
 
-                    // Functional Row 0 Right Edge: Delete (⌫)
+                    // Functional Row 0 Right Edge: Delete (⌫) (long-press draggable anywhere!)
                     if (isLastRow && showRightDeleteOnLastRow && deleteSideKey != null) {
+                        val isDraggingDel = draggingFunctionalId == deleteSideKey.id
                         FunctionalKeyCap(
                             bk = deleteSideKey,
                             isSelected = deleteSideKey.id == selectedFunctionalKeyId,
@@ -2534,34 +2618,67 @@ private fun StudioKeyboardCanvas(
                             studioTheme = studioTheme,
                             modifier = Modifier
                                 .weight(deleteSideKey.width.coerceIn(0.5f, 3.0f))
-                                .fillMaxSize(),
+                                .fillMaxSize()
+                                .alpha(if (isDraggingDel) 0.35f else 1f)
+                                .onGloballyPositioned { coords ->
+                                    bottomKeyBounds[deleteSideKey.id] = coords.boundsInRoot()
+                                }
+                                .pointerInput(deleteSideKey.id, rowPlan.contentRows.size, rowPlan.bottomSlots.size) {
+                                    detectDragGesturesAfterLongPress(
+                                        onDragStart = { localOffset ->
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            val rect = bottomKeyBounds[deleteSideKey.id]
+                                            draggingFunctionalId = deleteSideKey.id
+                                            draggingFunctionalIsRow0 = true
+                                            onSelectFunctionalKey(deleteSideKey.id)
+                                            dragFingerRoot = (rect?.topLeft ?: Offset.Zero) + localOffset
+                                            internalDropTarget = resolveCanvasDropTarget(dragFingerRoot)
+                                        },
+                                        onDrag = { change, dragAmount ->
+                                            change.consume()
+                                            dragFingerRoot += dragAmount
+                                            internalDropTarget = resolveCanvasDropTarget(dragFingerRoot)
+                                        },
+                                        onDragEnd = {
+                                            val srcId = draggingFunctionalId
+                                            val target = internalDropTarget
+                                            draggingFunctionalId = null
+                                            draggingFunctionalIsRow0 = false
+                                            internalDropTarget = null
+                                            if (srcId != null && target != null) {
+                                                onDropFunctionalKey(srcId, true, target)
+                                            }
+                                        },
+                                        onDragCancel = {
+                                            draggingFunctionalId = null
+                                            draggingFunctionalIsRow0 = false
+                                            internalDropTarget = null
+                                        },
+                                    )
+                                },
                             onClick = { onSelectFunctionalKey(deleteSideKey.id) },
                         )
                     }
                 }
             }
 
-            // Functional Row 1: Bottom Functional Row (per-mode isolated, supporting 2-key More Symbols merge!)
+            // Functional Row 1: Bottom Functional Row (per-mode isolated, unified vertical blue insertion bar, bidirectional cross-row drag!)
             if (showBottomRow) {
-                val paletteBottomInsertIdx = (paletteDropTarget as? PaletteDropTarget.BottomRow)?.insertIndex
+                val bottomInsertIdx = (activeInsertTarget as? PaletteDropTarget.BottomRow)?.insertIndex
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(studioTheme.bottomRowHeight)
-                        .clip(RoundedCornerShape(keyCorner))
-                        .then(
-                            if (paletteBottomInsertIdx != null) Modifier.border(
-                                1.5.dp,
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.75f),
-                                RoundedCornerShape(keyCorner)
-                            ) else Modifier
-                        )
-                        .onGloballyPositioned { coords -> onBottomRowBoundsChanged(coords.boundsInRoot()) },
+                        .onGloballyPositioned { coords ->
+                            val rect = coords.boundsInRoot()
+                            bottomRowRect = rect
+                            onBottomRowBoundsChanged(rect)
+                        },
                     horizontalArrangement = Arrangement.spacedBy(studioTheme.keyGapHorizontal),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     rowPlan.bottomSlots.forEachIndexed { bIdx, slot ->
-                        if (paletteBottomInsertIdx == bIdx) {
+                        if (bottomInsertIdx == bIdx) {
                             Box(
                                 modifier = Modifier
                                     .width(3.dp)
@@ -2592,6 +2709,7 @@ private fun StudioKeyboardCanvas(
                                         .onGloballyPositioned { coords ->
                                             val rect = coords.boundsInRoot()
                                             keyBounds[mKey.id] = rect
+                                            bottomKeyBounds[mKey.id] = rect
                                             onKeyBoundsChanged(mKey.id, rect)
                                         }
                                         .clickable { onSelectKey(mKey.id) },
@@ -2643,12 +2761,10 @@ private fun StudioKeyboardCanvas(
                                     bk.width < 0f -> 3.6f
                                     else -> bk.width.coerceIn(VisualLayoutSerializer.MIN_RELATIVE_WIDTH, VisualLayoutSerializer.MAX_RELATIVE_WIDTH)
                                 }
-                                val isDraggingBottom = bk.id == draggingBottomKeyId
-                                val isBottomDropSlot = bottomDropTargetIdx == bIdx && draggingBottomKeyId != null
+                                val isDraggingBottom = bk.id == draggingFunctionalId
                                 FunctionalKeyCap(
                                     bk = bk,
                                     isSelected = bk.id == selectedFunctionalKeyId,
-                                    isDropTarget = isBottomDropSlot,
                                     activeContext = activeBottomContext,
                                     activePage = activePage,
                                     popupResolver = popupResolver,
@@ -2662,32 +2778,36 @@ private fun StudioKeyboardCanvas(
                                             bottomKeyBounds[bk.id] = rect
                                             onBottomKeyBoundsChanged(bk.id, rect)
                                         }
-                                        .pointerInput(bk.id, bottomRowKeys.size) {
+                                        .pointerInput(bk.id, rowPlan.contentRows.size, rowPlan.bottomSlots.size) {
                                             detectDragGesturesAfterLongPress(
                                                 onDragStart = { localOffset ->
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                                     val rect = bottomKeyBounds[bk.id]
-                                                    draggingBottomKeyId = bk.id
+                                                    draggingFunctionalId = bk.id
+                                                    draggingFunctionalIsRow0 = false
                                                     onSelectFunctionalKey(bk.id)
-                                                    dragBottomFingerRoot = (rect?.topLeft ?: Offset.Zero) + localOffset
-                                                    bottomDropTargetIdx = resolveBottomDropTarget(dragBottomFingerRoot)
+                                                    dragFingerRoot = (rect?.topLeft ?: Offset.Zero) + localOffset
+                                                    internalDropTarget = resolveCanvasDropTarget(dragFingerRoot)
                                                 },
                                                 onDrag = { change, dragAmount ->
                                                     change.consume()
-                                                    dragBottomFingerRoot += dragAmount
-                                                    bottomDropTargetIdx = resolveBottomDropTarget(dragBottomFingerRoot)
+                                                    dragFingerRoot += dragAmount
+                                                    internalDropTarget = resolveCanvasDropTarget(dragFingerRoot)
                                                 },
                                                 onDragEnd = {
-                                                    val srcId = draggingBottomKeyId
-                                                    val targetIdx = bottomDropTargetIdx
-                                                    draggingBottomKeyId = null
-                                                    bottomDropTargetIdx = null
-                                                    if (srcId != null && targetIdx != null) {
-                                                        onMoveBottomKeyTo(srcId, targetIdx)
+                                                    val srcId = draggingFunctionalId
+                                                    val target = internalDropTarget
+                                                    draggingFunctionalId = null
+                                                    draggingFunctionalIsRow0 = false
+                                                    internalDropTarget = null
+                                                    if (srcId != null && target != null) {
+                                                        onDropFunctionalKey(srcId, false, target)
                                                     }
                                                 },
                                                 onDragCancel = {
-                                                    draggingBottomKeyId = null
-                                                    bottomDropTargetIdx = null
+                                                    draggingFunctionalId = null
+                                                    draggingFunctionalIsRow0 = false
+                                                    internalDropTarget = null
                                                 },
                                             )
                                         },
@@ -2696,7 +2816,7 @@ private fun StudioKeyboardCanvas(
                             }
                         }
                     }
-                    if (paletteBottomInsertIdx != null && paletteBottomInsertIdx >= rowPlan.bottomSlots.size) {
+                    if (bottomInsertIdx != null && bottomInsertIdx >= rowPlan.bottomSlots.size) {
                         Box(
                             modifier = Modifier
                                 .width(3.dp)
@@ -2746,10 +2866,10 @@ private fun StudioKeyboardCanvas(
             }
         }
 
-        // Floating drag ghost preview (Bottom Functional Row)
-        val draggedBottomKey = draggingBottomKeyId?.let { id -> bottomRowKeys.firstOrNull { it.id == id } }
-        if (draggedBottomKey != null) {
-            val localPos = dragBottomFingerRoot - canvasOrigin
+        // Floating drag ghost preview (Row 0 side keys + Row 1 Bottom Functional Row)
+        val draggedFuncKey = draggingFunctionalId?.let { id -> functionalKeys.firstOrNull { it.id == id } }
+        if (draggedFuncKey != null) {
+            val localPos = dragFingerRoot - canvasOrigin
             Surface(
                 shape = RoundedCornerShape(keyCorner),
                 color = MaterialTheme.colorScheme.primary,
@@ -2759,19 +2879,19 @@ private fun StudioKeyboardCanvas(
                     .size(width = 64.dp, height = 44.dp),
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    val dragIcon = draggedBottomKey.displayIconResId(activeBottomContext, activePage, studioTheme.spaceBarLabel)
+                    val dragIcon = draggedFuncKey.displayIconResId(activeBottomContext, activePage, studioTheme.spaceBarLabel)
                     if (dragIcon != null) {
                         Icon(
                             painter = painterResource(dragIcon),
-                            contentDescription = draggedBottomKey.configFor(activeBottomContext).label,
+                            contentDescription = draggedFuncKey.configFor(activeBottomContext).label,
                             tint = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier
                                 .size(20.dp)
-                                .rotate(draggedBottomKey.displayIconRotationDegrees(activeBottomContext, activePage, studioTheme.spaceBarLabel)),
+                                .rotate(draggedFuncKey.displayIconRotationDegrees(activeBottomContext, activePage, studioTheme.spaceBarLabel)),
                         )
                     } else {
                         Text(
-                            text = draggedBottomKey.displayCapLabel(activeBottomContext, activePage, popupResolver, studioTheme.spaceBarLabel),
+                            text = draggedFuncKey.displayCapLabel(activeBottomContext, activePage, popupResolver, studioTheme.spaceBarLabel),
                             color = MaterialTheme.colorScheme.onPrimary,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold,
@@ -2788,7 +2908,6 @@ private fun StudioKeyboardCanvas(
 private fun FunctionalKeyCap(
     bk: VisualBottomKey,
     isSelected: Boolean,
-    isDropTarget: Boolean = false,
     activeContext: BottomRowContext,
     activePage: StudioPage,
     popupResolver: PopupSourceResolver?,
@@ -2827,7 +2946,6 @@ private fun FunctionalKeyCap(
         shape = cornerShape,
         color = bgColor,
         border = when {
-            isDropTarget -> BorderStroke(2.dp, MaterialTheme.colorScheme.tertiary)
             isPlaceholder -> null
             isSelected -> BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
             !studioTheme.hasKeyBorders && !isActionPill && !isSpace ->
