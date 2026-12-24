@@ -1004,6 +1004,112 @@ class VisualLayoutStudioTest {
             LayoutParser.clearCache()
         }
     }
+
+    @Test fun studioMatchesRealKeyboardAcrossAllPagesForArAndEnUs() {
+        val localesToTest = listOf(Locale("ar"), Locale.US)
+        val rawFunc = LayoutUtils.getContent(LayoutType.FUNCTIONAL, "functional_keys", latinIME)
+
+        val pagesAndElements = listOf(
+            StudioPage.MAIN to KeyboardId.ELEMENT_ALPHABET,
+            StudioPage.SYMBOLS to KeyboardId.ELEMENT_SYMBOLS,
+            StudioPage.MORE_SYMBOLS to KeyboardId.ELEMENT_SYMBOLS_SHIFTED,
+            StudioPage.DPAD to KeyboardId.ELEMENT_DPAD,
+            StudioPage.NUMBER to KeyboardId.ELEMENT_NUMBER,
+            StudioPage.NUMPAD to KeyboardId.ELEMENT_NUMPAD,
+            StudioPage.PHONE to KeyboardId.ELEMENT_PHONE,
+            StudioPage.PHONE_SYMBOLS to KeyboardId.ELEMENT_PHONE_SYMBOLS,
+        )
+
+        for (loc in localesToTest) {
+            val subtype = com.macboard.keyboard.latin.utils.SubtypeSettings
+                .getResourceSubtypesForLocale(loc).first().toSettingsSubtype()
+            val resolver = PopupSourceResolver.create(latinIME, loc, subtype)
+            val hasNoShiftKey = resolver.hasNoShiftKey
+            val (row0, byMode) = FunctionalLayoutSerializer.loadBottomRowsByMode(rawFunc, resolver)
+
+            val richSubtype = com.macboard.keyboard.latin.RichInputMethodSubtype.get(subtype.toAdditionalSubtype())
+            val editorInfo = android.view.inputmethod.EditorInfo().apply {
+                inputType = android.text.InputType.TYPE_CLASS_TEXT
+            }
+            val layoutSet = KeyboardLayoutSet.Builder(latinIME, editorInfo)
+                .setKeyboardGeometry(1080, 600)
+                .setSubtype(richSubtype)
+                .build()
+
+            for ((page, elementId) in pagesAndElements) {
+                val layoutType = page.toLayoutType()
+                val layoutName = subtype.layoutName(layoutType)
+                    ?: com.macboard.keyboard.latin.settings.Settings.readDefaultLayoutName(
+                        layoutType,
+                        com.macboard.keyboard.latin.utils.DeviceProtectedUtils.getSharedPreferences(latinIME),
+                    )
+                val rawContent = if (layoutType == LayoutType.MAIN) {
+                    LayoutUtils.getContentWithPlus(layoutName, loc, latinIME)
+                } else {
+                    LayoutUtils.getContent(layoutType, layoutName, latinIME)
+                }
+
+                val state = VisualLayoutSerializer.loadFromLayout(
+                    rawContent,
+                    loc,
+                    if (layoutType == LayoutType.MAIN) resolver else null,
+                    baseLayoutName = layoutName,
+                )
+                val funcKeysForPage = row0 + byMode[page.functionalRowMode()].orEmpty()
+                val plan = StudioCanvasRowPlan.build(state, funcKeysForPage, page, hasNoShiftKey)
+
+                val realKb = layoutSet.getKeyboard(elementId)
+                // Group real non-spacer keys by Y coordinate to get exact real rows & key counts
+                val realRows = realKb.sortedKeys
+                    .filter { !it.isSpacer }
+                    .groupBy { it.y }
+                    .toSortedMap()
+                    .values
+                    .toList()
+
+                assertEquals(
+                    realRows.size,
+                    plan.totalVisualRowCount,
+                    "Row count mismatch for locale=$loc page=$page (real=${realRows.size}, studio=${plan.totalVisualRowCount})",
+                )
+                for (rIdx in realRows.indices) {
+                    assertEquals(
+                        realRows[rIdx].size,
+                        plan.keyCountInVisualRow(rIdx),
+                        "Key count mismatch for locale=$loc page=$page row=$rIdx",
+                    )
+                }
+
+                // Detailed assertions on More Symbols (exact 4-row layout, resolved $$$1..4, zero raw ! hints)
+                if (page == StudioPage.MORE_SYMBOLS) {
+                    assertEquals(4, plan.totalVisualRowCount, "More Symbols must be exactly 4 rows ($loc)")
+                    assertEquals(10, plan.keyCountInVisualRow(0))
+                    assertEquals(9, plan.keyCountInVisualRow(1))
+                    assertEquals(9, plan.keyCountInVisualRow(2))
+                    assertEquals(5, plan.keyCountInVisualRow(3))
+
+                    // Row 1 currency placeholders $$$1..$$$4 must resolve to real symbols (zero $$$ literals)
+                    val row1Caps = plan.contentRows[1].keys.map { it.displayCapLabel(false, resolver.currencySymbol, resolver) }
+                    assertTrue(row1Caps.none { it.contains("$$$") }, "No literal $$$ allowed in More Symbols Row 1: $row1Caps")
+                    assertTrue("£" in row1Caps && "¢" in row1Caps && "€" in row1Caps && "¥" in row1Caps, "Expected £ ¢ € ¥ in Row 1: $row1Caps")
+
+                    // Row 3 (bottom row) must be [ABC/أ‌ب‌ج, <, Space, >, Enter] with zero raw '!' hints
+                    val bottomMerged = plan.bottomSlots.filterIsInstance<StudioBottomSlot.MergedContent>()
+                    assertEquals(listOf("<", ">"), bottomMerged.map { it.key.label })
+                    bottomMerged.forEach { slot ->
+                        val hint = slot.key.popups.primaryHintLabel(resolver.currencySymbol, resolver)
+                        assertTrue(hint == null || !hint.startsWith("!"), "Raw '!' directive leaked into hint of ${slot.key.label}: $hint")
+                    }
+
+                    // Action/Enter key must NOT show 'Clip' action text as a corner hint
+                    val actionSlot = plan.bottomSlots.filterIsInstance<StudioBottomSlot.Functional>()
+                        .first { it.key.role == BottomKeyRole.ACTION }
+                    assertEquals(null, actionSlot.key.configFor(BottomRowContext.NORMAL).primaryHintLabel())
+                }
+            }
+        }
+    }
 }
+
 
 

@@ -35,11 +35,10 @@ class PopupSourceResolver private constructor(
         val seen = LinkedHashSet<String>()
         val items = mutableListOf<VisualPopupItem>()
         for (entry in raw) {
-            if (entry.isBlank()) continue
-            // Skip internal HeliBoard column-order directives like !fixedColumnOrder!5
-            if (entry.startsWith("!") && entry.endsWith("!")) continue
-            if (seen.add(entry)) {
-                items.add(VisualPopupItem(label = entry, keyType = VisualKeyType.CHARACTER))
+            if (entry.isBlank() || isHeliBoardDirective(entry)) continue
+            val cleaned = cleanHeliBoardPopupToken(entry)
+            if (cleaned.isNotEmpty() && !isHeliBoardDirective(cleaned) && seen.add(cleaned)) {
+                items.add(VisualPopupItem(label = cleaned, keyType = VisualKeyType.CHARACTER))
             }
         }
         return items
@@ -83,10 +82,9 @@ class PopupSourceResolver private constructor(
         val seen = LinkedHashSet<String>()
         val items = mutableListOf<VisualPopupItem>()
         for (entry in raw) {
-            if (entry.isBlank()) continue
-            if (entry.startsWith("!") && (entry.endsWith("!") || entry.startsWith("!autoColumnOrder!") || entry.startsWith("!fixedColumnOrder!"))) continue
-            val cleaned = entry.replace("\\,", ",").replace("\\%", "%").replace("\\!", "!")
-            if (cleaned.isNotEmpty() && seen.add(cleaned)) {
+            if (entry.isBlank() || isHeliBoardDirective(entry)) continue
+            val cleaned = cleanHeliBoardPopupToken(entry)
+            if (cleaned.isNotEmpty() && !isHeliBoardDirective(cleaned) && seen.add(cleaned)) {
                 items.add(VisualPopupItem(label = cleaned, keyType = VisualKeyType.CHARACTER))
             }
         }
@@ -98,8 +96,7 @@ class PopupSourceResolver private constructor(
         val seen = LinkedHashSet<String>()
         val items = mutableListOf<VisualPopupItem>()
         for (entry in raw) {
-            if (entry.isBlank()) continue
-            if (entry.startsWith("!") && entry.endsWith("!")) continue
+            if (entry.isBlank() || isHeliBoardDirective(entry)) continue
             if (seen.add(entry)) {
                 items.add(VisualPopupItem(label = entry, keyType = VisualKeyType.PHRASE))
             }

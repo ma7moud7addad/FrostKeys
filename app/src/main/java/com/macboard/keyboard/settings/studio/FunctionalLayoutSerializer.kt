@@ -59,12 +59,8 @@ object FunctionalLayoutSerializer {
         }
 
         val bottomAbstractRow = parsedRows.lastOrNull().orEmpty()
-        val hasExplicitMoreSymbols = bottomAbstractRow.any {
-            it is KeyboardStateSelector && it.moreSymbols != null
-        }
-
         val byMode = FunctionalRowMode.entries.associateWith { mode ->
-            extractRow1ForMode(bottomAbstractRow, mode, hasExplicitMoreSymbols, popupResolver)
+            extractRow1ForMode(bottomAbstractRow, mode, popupResolver)
         }
         return row0Result to byMode
     }
@@ -72,7 +68,6 @@ object FunctionalLayoutSerializer {
     private fun extractRow1ForMode(
         bottomAbstractRow: List<AbstractKeyData>,
         mode: FunctionalRowMode,
-        hasExplicitMoreSymbols: Boolean,
         popupResolver: PopupSourceResolver?,
     ): List<VisualBottomKey> {
         val hasZwnj = popupResolver?.hasZwnjKey == true
@@ -85,9 +80,8 @@ object FunctionalLayoutSerializer {
                     else when (mode) {
                         FunctionalRowMode.ALPHABET -> node.alphabet ?: node.default
                         FunctionalRowMode.SYMBOLS -> node.symbols ?: node.default
-                        FunctionalRowMode.MORE_SYMBOLS ->
-                            if (hasExplicitMoreSymbols) (node.moreSymbols ?: node.default)
-                            else (node.symbols ?: node.default)
+                        FunctionalRowMode.MORE_SYMBOLS -> node.moreSymbols ?: node.default
+                        FunctionalRowMode.DPAD -> node.dpad ?: node.default
                     }
                 }
                 else -> node
@@ -116,10 +110,10 @@ object FunctionalLayoutSerializer {
     }
 
     /**
-     * Compiles Row 0 side keys and per-mode Row 1 lists (`ALPHABET`, `SYMBOLS`, `MORE_SYMBOLS`)
+     * Compiles Row 0 side keys and per-mode Row 1 lists (`ALPHABET`, `SYMBOLS`, `MORE_SYMBOLS`, `DPAD`)
      * into a 100% valid HeliBoard `LayoutType.FUNCTIONAL` JSON using native `keyboard_state_selector`
-     * branches so edits on `Main` never leak into `Symbols` or `More Symbols` (and vice versa),
-     * while preserving `dpad` bottom row and dynamic `languageKeyEnabled`/`emojiKeyEnabled` toggles.
+     * branches so edits on `Main` never leak into `Symbols`, `More Symbols`, or `D-Pad` (and vice versa),
+     * while preserving dynamic `languageKeyEnabled`/`emojiKeyEnabled` toggles.
      */
     fun compileFunctionalJsonByMode(
         originalFunctionalContent: String,
@@ -137,8 +131,7 @@ object FunctionalLayoutSerializer {
         val toggleSelectors = origBottom.filterIsInstance<KeyboardStateSelector>().filter {
             it.emojiKeyEnabled != null || it.languageKeyEnabled != null
         }
-        // Extract dpad-applicable nodes from originalFunctionalContent so D-Pad bottom row stays 100% intact
-        val dpadNodes = origBottom.mapNotNull { node ->
+        val origDpadNodes = origBottom.mapNotNull { node ->
             when (node) {
                 is KeyboardStateSelector -> {
                     if (node.emojiKeyEnabled != null || node.languageKeyEnabled != null) null
@@ -152,6 +145,7 @@ object FunctionalLayoutSerializer {
         val alphaRow1 = bottomKeysByMode[FunctionalRowMode.ALPHABET].orEmpty()
         val symRow1 = bottomKeysByMode[FunctionalRowMode.SYMBOLS].orEmpty()
         val moreRow1 = bottomKeysByMode[FunctionalRowMode.MORE_SYMBOLS].orEmpty()
+        val dpadRow1 = bottomKeysByMode[FunctionalRowMode.DPAD].orEmpty()
 
         val rootArray = buildJsonArray {
             if (originalRows.size < 2) {
@@ -205,9 +199,16 @@ object FunctionalLayoutSerializer {
                     if (bk.role == BottomKeyRole.ZWNJ && !bk.isEdited() && !hasExplicitZwnjInOrig) continue
                     add(wrapStateSelector("moreSymbols", compileBottomKeyToJson(bk)))
                 }
-                // 4. D-Pad branch (preserved from original functional_keys.json)
-                for (dpadNode in dpadNodes) {
-                    add(wrapStateSelector("dpad", serializeOriginalNode(dpadNode)))
+                // 4. D-Pad branch
+                if (dpadRow1.isNotEmpty()) {
+                    for (bk in dpadRow1) {
+                        if (bk.role == BottomKeyRole.ZWNJ && !bk.isEdited() && !hasExplicitZwnjInOrig) continue
+                        add(wrapStateSelector("dpad", compileBottomKeyToJson(bk)))
+                    }
+                } else {
+                    for (dpadNode in origDpadNodes) {
+                        add(wrapStateSelector("dpad", serializeOriginalNode(dpadNode)))
+                    }
                 }
             })
         }
@@ -220,7 +221,7 @@ object FunctionalLayoutSerializer {
     }
 
     /**
-     * Backwards-compatible compiler for single-list callers: preserves existing `symbols`/`moreSymbols`
+     * Backwards-compatible compiler for single-list callers: preserves existing `symbols`/`moreSymbols`/`dpad`
      * from [originalFunctionalContent] while applying [bottomKeys] to Row 0 and `ALPHABET` Row 1.
      */
     fun compileFunctionalJson(
@@ -237,6 +238,7 @@ object FunctionalLayoutSerializer {
                 FunctionalRowMode.ALPHABET to row1Alpha,
                 FunctionalRowMode.SYMBOLS to origByMode[FunctionalRowMode.SYMBOLS].orEmpty(),
                 FunctionalRowMode.MORE_SYMBOLS to origByMode[FunctionalRowMode.MORE_SYMBOLS].orEmpty(),
+                FunctionalRowMode.DPAD to origByMode[FunctionalRowMode.DPAD].orEmpty(),
             ),
         )
     }
@@ -823,17 +825,22 @@ object FunctionalLayoutSerializer {
         val items = mutableListOf<VisualPopupItem>()
         if (popup is SimplePopups) {
             popup.popupKeys.orEmpty().forEach { raw ->
-                if (raw.isNotBlank() && !(raw.startsWith("!") && raw.endsWith("!"))) {
-                    items.add(VisualPopupItem(label = raw, keyType = classifyKeyType(raw)))
+                if (raw.isNotBlank() && !isHeliBoardDirective(raw)) {
+                    val cleaned = cleanHeliBoardPopupToken(raw)
+                    if (cleaned.isNotEmpty() && !isHeliBoardDirective(cleaned)) {
+                        items.add(VisualPopupItem(label = cleaned, keyType = classifyKeyType(cleaned)))
+                    }
                 }
             }
         } else {
-            (popup.main as? KeyData)?.label?.takeIf { it.isNotBlank() }?.let {
-                items.add(VisualPopupItem(label = it, keyType = classifyKeyType(it)))
+            (popup.main as? KeyData)?.label?.takeIf { it.isNotBlank() && !isHeliBoardDirective(it) }?.let {
+                val cleaned = cleanHeliBoardPopupToken(it)
+                if (cleaned.isNotEmpty()) items.add(VisualPopupItem(label = cleaned, keyType = classifyKeyType(cleaned)))
             }
             popup.relevant.orEmpty().forEach { rel ->
-                (rel as? KeyData)?.label?.takeIf { it.isNotBlank() }?.let {
-                    items.add(VisualPopupItem(label = it, keyType = classifyKeyType(it)))
+                (rel as? KeyData)?.label?.takeIf { it.isNotBlank() && !isHeliBoardDirective(it) }?.let {
+                    val cleaned = cleanHeliBoardPopupToken(it)
+                    if (cleaned.isNotEmpty()) items.add(VisualPopupItem(label = cleaned, keyType = classifyKeyType(cleaned)))
                 }
             }
         }

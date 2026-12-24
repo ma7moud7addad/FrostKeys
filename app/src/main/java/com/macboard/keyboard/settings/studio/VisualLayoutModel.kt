@@ -26,6 +26,43 @@ enum class VisualPopupSource {
 }
 
 /**
+ * Returns `true` for internal HeliBoard popup/key metadata directives (such as `!fixedColumnOrder!3`,
+ * `!autoColumnOrder!7`, `!needsDividers!`, `!noPanelAutoMoreKey!`, `!hasLabels!`, `!icon/...`,
+ * `!code/...`, `!text/...`) while preserving a literal single `"!"` exclamation mark.
+ */
+fun isHeliBoardDirective(raw: String): Boolean {
+    val t = raw.trim()
+    return t.length > 1 && t.startsWith("!")
+}
+
+/**
+ * Unescapes HeliBoard simple-layout escape sequences (`\!`, `\,`, `\%`, `\\`) for display.
+ */
+fun cleanHeliBoardPopupToken(raw: String): String =
+    raw.replace("\\!", "!").replace("\\,", ",").replace("\\%", "%").replace("\\\\", "\\")
+
+/**
+ * Resolves all HeliBoard currency placeholders (`$$$`, `$$$1`..`$$$5`) into real locale currency
+ * symbols using [resolver], with standard fallback symbols (`£`, `¢`, `€`, `¥`, `¤`).
+ */
+fun resolveCurrencyPlaceholder(
+    raw: String,
+    resolver: PopupSourceResolver? = null,
+    fallbackPrimary: String = "$",
+): String {
+    if (resolver != null) return resolver.resolveCurrencyLabel(raw)
+    return when (raw) {
+        KeyLabel.CURRENCY -> fallbackPrimary
+        KeyLabel.CURRENCY1 -> "£"
+        KeyLabel.CURRENCY2 -> "¢"
+        KeyLabel.CURRENCY3 -> "€"
+        KeyLabel.CURRENCY4 -> "¥"
+        KeyLabel.CURRENCY5 -> "¤"
+        else -> raw
+    }
+}
+
+/**
  * Single popup entry attached to a [VisualKey].
  */
 data class VisualPopupItem(
@@ -33,12 +70,11 @@ data class VisualPopupItem(
     val label: String,
     val keyType: VisualKeyType = VisualKeyType.CHARACTER,
 ) {
-    fun displayLabel(currencySymbol: String = "$"): String {
+    fun displayLabel(currencySymbol: String = "$", resolver: PopupSourceResolver? = null): String {
         if (keyType == VisualKeyType.ACTION) {
             StudioToolPresets.byJsonLabel(label)?.shortCapLabel?.let { return it }
         }
-        if (label == KeyLabel.CURRENCY) return currencySymbol
-        return label
+        return resolveCurrencyPlaceholder(cleanHeliBoardPopupToken(label), resolver, currencySymbol)
     }
 }
 
@@ -68,7 +104,7 @@ data class VisualKeyPopups(
         }
         val deduped = LinkedHashMap<String, VisualPopupItem>()
         for (item in raw) {
-            if (item.label.isNotEmpty() && !deduped.containsKey(item.label)) {
+            if (item.label.isNotEmpty() && !isHeliBoardDirective(item.label) && !deduped.containsKey(item.label)) {
                 deduped[item.label] = item
             }
         }
@@ -83,12 +119,11 @@ data class VisualKeyPopups(
         return list
     }
 
-    /** Top-right corner hint label displayed on the keycap preview. */
-    fun primaryHintLabel(currencySymbol: String = "$"): String? {
-        val first = allItemsInOrder().firstOrNull() ?: return null
-        if (first.keyType == VisualKeyType.ACTION) return first.displayLabel(currencySymbol)
-        val lbl = first.displayLabel(currencySymbol)
-        return lbl.takeIf { it.isNotEmpty() }
+    /** Top-right corner hint label displayed on the keycap preview (skips internal directives & action labels). */
+    fun primaryHintLabel(currencySymbol: String = "$", resolver: PopupSourceResolver? = null): String? {
+        val first = allItemsInOrder().firstOrNull { it.keyType != VisualKeyType.ACTION } ?: return null
+        val lbl = first.displayLabel(currencySymbol, resolver)
+        return lbl.takeIf { it.isNotEmpty() && !isHeliBoardDirective(it) }
     }
 
     fun totalCount(): Int = allItemsInOrder().size
@@ -121,7 +156,7 @@ enum class StudioPage {
     }
 
     fun takesSideFunctionalKeys(): Boolean =
-        this == MAIN || this == SHIFT || this == SYMBOLS || this == MORE_SYMBOLS
+        this == MAIN || this == SHIFT || this == SYMBOLS || this == MORE_SYMBOLS || this == DPAD
 
     fun takesBottomFunctionalRow(): Boolean =
         this == MAIN || this == SHIFT || this == SYMBOLS || this == MORE_SYMBOLS || this == DPAD
@@ -129,18 +164,20 @@ enum class StudioPage {
     fun functionalRowMode(): FunctionalRowMode = when (this) {
         SYMBOLS -> FunctionalRowMode.SYMBOLS
         MORE_SYMBOLS -> FunctionalRowMode.MORE_SYMBOLS
+        DPAD -> FunctionalRowMode.DPAD
         else -> FunctionalRowMode.ALPHABET
     }
 }
 
 /**
  * Mode selector for `LayoutType.FUNCTIONAL` Row 1 (Bottom Functional Row) so editing Main's
- * bottom row never leaks into Symbols or More Symbols, and Symbols natively exposes `1234` + `D-Pad`.
+ * bottom row never leaks into Symbols, More Symbols, or D-Pad.
  */
 enum class FunctionalRowMode {
     ALPHABET,
     SYMBOLS,
     MORE_SYMBOLS,
+    DPAD,
 }
 
 /**
@@ -209,9 +246,10 @@ data class BottomRowContextConfig(
     val isEdited: Boolean get() = labelEdited || popupsEdited
 
     fun primaryHintLabel(): String? {
-        val first = popups.firstOrNull() ?: return null
-        if (first.keyType == VisualKeyType.ACTION) return first.displayLabel()
-        return first.label.takeIf { it.isNotEmpty() }
+        val first = popups.firstOrNull { it.keyType != VisualKeyType.ACTION && !isHeliBoardDirective(it.label) }
+            ?: return null
+        val cleaned = cleanHeliBoardPopupToken(first.label)
+        return cleaned.takeIf { it.isNotEmpty() && !isHeliBoardDirective(it) }
     }
 
     fun resetToDefault(): BottomRowContextConfig = copy(
@@ -350,18 +388,22 @@ data class VisualKey(
     val shiftEdited: Boolean = false,
 ) {
     /** Display label rendered on the Studio's WYSIWYG keycap. */
-    fun displayCapLabel(shiftLayer: Boolean = false, currencySymbol: String = "$"): String {
+    fun displayCapLabel(
+        shiftLayer: Boolean = false,
+        currencySymbol: String = "$",
+        resolver: PopupSourceResolver? = null,
+    ): String {
         if (keyType == VisualKeyType.PLACEHOLDER) return ""
         if (shiftLayer && shiftLabel != null) {
             if (shiftKeyType == VisualKeyType.ACTION) {
                 StudioToolPresets.byJsonLabel(shiftLabel)?.shortCapLabel?.let { return it }
             }
-            return formatSpecialDisplayLabel(shiftLabel, currencySymbol)
+            return formatSpecialDisplayLabel(shiftLabel, currencySymbol, resolver)
         }
         if (keyType == VisualKeyType.ACTION) {
             StudioToolPresets.byJsonLabel(label)?.shortCapLabel?.let { return it }
         }
-        return formatSpecialDisplayLabel(label, currencySymbol)
+        return formatSpecialDisplayLabel(label, currencySymbol, resolver)
     }
 
     /** Optional pure VectorDrawable icon resource for action/tool keys. */
@@ -382,8 +424,17 @@ data class VisualKey(
         return if (keyType == VisualKeyType.ACTION) StudioToolPresets.byJsonLabel(label)?.iconRotationDegrees ?: 0f else 0f
     }
 
-    private fun formatSpecialDisplayLabel(raw: String, currencySymbol: String): String = when (raw) {
-        KeyLabel.CURRENCY -> currencySymbol
+    private fun formatSpecialDisplayLabel(
+        raw: String,
+        currencySymbol: String,
+        resolver: PopupSourceResolver?,
+    ): String = when (raw) {
+        KeyLabel.CURRENCY,
+        KeyLabel.CURRENCY1,
+        KeyLabel.CURRENCY2,
+        KeyLabel.CURRENCY3,
+        KeyLabel.CURRENCY4,
+        KeyLabel.CURRENCY5 -> resolveCurrencyPlaceholder(raw, resolver, currencySymbol)
         "!string/label_pause_key" -> "Pause"
         "!string/label_wait_key" -> "Wait"
         "\\#" -> "#"
@@ -447,6 +498,103 @@ data class VisualLayoutState(
         bottomKeys.any { it.isEdited() } || bottomKeysByMode.values.any { list -> list.any { it.isEdited() } }
 
     fun totalKeyCount(): Int = rows.sumOf { it.keys.size }
+}
+
+/**
+ * Pure-Kotlin 1:1 mirror of `KeyboardParser.adjustBottomFunctionalRowAndBaseKeys`:
+ * when a page that takes functional keys (e.g. `More Symbols` / `symbols_shifted.txt`) ends with a
+ * 2-key row (`[<, >]`), those 2 keys replace `COMMA` and `PERIOD` inside Row 4 (the Bottom Row)
+ * instead of rendering as an extra row, and Row 0 side keys (`?123`/`؟٣٢١` + `Delete`) wrap Row 2
+ * — producing the exact 4-row layout of the live keyboard.
+ */
+sealed interface StudioBottomSlot {
+    data class Functional(val key: VisualBottomKey) : StudioBottomSlot
+    data class MergedContent(val key: VisualKey, val originalRowIndex: Int, val originalKeyIndex: Int) : StudioBottomSlot
+}
+
+data class StudioCanvasRowPlan(
+    val contentRows: List<VisualKeyRow>,
+    val mergedBottomCommaKey: VisualKey?,
+    val mergedBottomPeriodKey: VisualKey?,
+    val shiftSideKey: VisualBottomKey?,
+    val deleteSideKey: VisualBottomKey?,
+    val showLeftShiftOnLastRow: Boolean,
+    val showRightDeleteOnLastRow: Boolean,
+    val bottomSlots: List<StudioBottomSlot>,
+) {
+    val totalVisualRowCount: Int
+        get() = contentRows.size + if (bottomSlots.isNotEmpty()) 1 else 0
+
+    fun keyCountInVisualRow(rowIndex: Int): Int {
+        if (rowIndex in contentRows.indices) {
+            val base = contentRows[rowIndex].keys.size
+            val isLast = rowIndex == contentRows.lastIndex
+            val extraLeft = if (isLast && showLeftShiftOnLastRow) 1 else 0
+            val extraRight = if (isLast && showRightDeleteOnLastRow) 1 else 0
+            return base + extraLeft + extraRight
+        }
+        if (rowIndex == contentRows.size && bottomSlots.isNotEmpty()) {
+            return bottomSlots.size
+        }
+        return 0
+    }
+
+    companion object {
+        fun build(
+            state: VisualLayoutState,
+            functionalKeys: List<VisualBottomKey>,
+            activePage: StudioPage,
+            hasNoShiftKey: Boolean,
+        ): StudioCanvasRowPlan {
+            val shiftSide = functionalKeys.firstOrNull { it.functionalRow == 0 && it.role == BottomKeyRole.SHIFT_SIDE }
+            val deleteSide = functionalKeys.firstOrNull { it.functionalRow == 0 && it.role == BottomKeyRole.DELETE_SIDE }
+            val row1Keys = functionalKeys.filter { it.functionalRow == 1 }
+
+            val hasTwoKeyBottomMerge = activePage.takesBottomFunctionalRow() &&
+                row1Keys.isNotEmpty() &&
+                state.rows.size >= 2 &&
+                state.rows.last().keys.size == 2
+
+            val contentRows = if (hasTwoKeyBottomMerge) state.rows.dropLast(1) else state.rows
+            val mergedComma = if (hasTwoKeyBottomMerge) state.rows.last().keys[0] else null
+            val mergedPeriod = if (hasTwoKeyBottomMerge) state.rows.last().keys[1] else null
+
+            val showLeftShift = activePage.takesSideFunctionalKeys() && shiftSide != null && (
+                activePage == StudioPage.SYMBOLS || activePage == StudioPage.MORE_SYMBOLS || activePage == StudioPage.DPAD || !hasNoShiftKey
+            )
+            val showRightDelete = activePage.takesSideFunctionalKeys() && deleteSide != null
+
+            val bottomSlots: List<StudioBottomSlot> = if (activePage.takesBottomFunctionalRow() && row1Keys.isNotEmpty()) {
+                var replacedComma = false
+                var replacedPeriod = false
+                val lastRowIdx = state.rows.lastIndex
+                row1Keys.map { bk ->
+                    when {
+                        mergedComma != null && !replacedComma && bk.role == BottomKeyRole.COMMA -> {
+                            replacedComma = true
+                            StudioBottomSlot.MergedContent(mergedComma, lastRowIdx, 0)
+                        }
+                        mergedPeriod != null && !replacedPeriod && bk.role == BottomKeyRole.PERIOD -> {
+                            replacedPeriod = true
+                            StudioBottomSlot.MergedContent(mergedPeriod, lastRowIdx, 1)
+                        }
+                        else -> StudioBottomSlot.Functional(bk)
+                    }
+                }
+            } else emptyList()
+
+            return StudioCanvasRowPlan(
+                contentRows = contentRows,
+                mergedBottomCommaKey = mergedComma,
+                mergedBottomPeriodKey = mergedPeriod,
+                shiftSideKey = shiftSide,
+                deleteSideKey = deleteSide,
+                showLeftShiftOnLastRow = showLeftShift,
+                showRightDeleteOnLastRow = showRightDelete,
+                bottomSlots = bottomSlots,
+            )
+        }
+    }
 }
 
 private val visualIdCounter = AtomicLong(1L)

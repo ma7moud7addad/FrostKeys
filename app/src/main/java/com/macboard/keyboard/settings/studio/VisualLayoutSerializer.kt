@@ -163,18 +163,21 @@ object VisualLayoutSerializer {
         val items = mutableListOf<VisualPopupItem>()
         if (popup is SimplePopups) {
             popup.popupKeys.orEmpty().forEach { raw ->
-                if (raw.isNotBlank() && !(raw.startsWith("!") && raw.endsWith("!"))) {
-                    items.add(labelToPopupItem(raw))
+                if (raw.isNotBlank() && !isHeliBoardDirective(raw)) {
+                    val cleaned = cleanHeliBoardPopupToken(raw)
+                    if (cleaned.isNotEmpty() && !isHeliBoardDirective(cleaned)) {
+                        items.add(labelToPopupItem(cleaned))
+                    }
                 }
             }
         } else {
-            popup.main?.let { extractPrimaryKeyData(it)?.label }?.takeIf { it.isNotBlank() }?.let {
-                items.add(labelToPopupItem(it))
-            }
+            popup.main?.let { extractPrimaryKeyData(it)?.label }
+                ?.takeIf { it.isNotBlank() && !isHeliBoardDirective(it) }
+                ?.let { items.add(labelToPopupItem(cleanHeliBoardPopupToken(it))) }
             popup.relevant.orEmpty().forEach { rel ->
-                extractPrimaryKeyData(rel)?.label?.takeIf { it.isNotBlank() }?.let {
-                    items.add(labelToPopupItem(it))
-                }
+                extractPrimaryKeyData(rel)?.label
+                    ?.takeIf { it.isNotBlank() && !isHeliBoardDirective(it) }
+                    ?.let { items.add(labelToPopupItem(cleanHeliBoardPopupToken(it))) }
             }
         }
         return items
