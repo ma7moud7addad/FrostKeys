@@ -114,6 +114,7 @@ fun <T>DropDownField(
     selectedItem: T,
     onSelected: (T) -> Unit,
     extraButton: @Composable (() -> Unit)? = null,
+    selectedItemContent: (@Composable (T) -> Unit)? = null,
     itemContent: @Composable (T) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -125,7 +126,8 @@ fun <T>DropDownField(
             modifier = Modifier.padding(start = 8.dp, bottom = 4.dp)
         ) {
             Box(Modifier.weight(1f)) {
-                itemContent(selectedItem)
+                if (selectedItemContent != null) selectedItemContent(selectedItem)
+                else itemContent(selectedItem)
             }
             ExpandButton(items.size > 1) { expanded = !expanded }
             if (extraButton != null)

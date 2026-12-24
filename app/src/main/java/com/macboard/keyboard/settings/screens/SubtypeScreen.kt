@@ -37,6 +37,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.macboard.keyboard.keyboard.KeyboardSwitcher
 import com.macboard.keyboard.keyboard.internal.KeyboardIconsSet
 import com.macboard.keyboard.keyboard.internal.keyboard_parser.POPUP_KEYS_ALL
 import com.macboard.keyboard.keyboard.internal.keyboard_parser.POPUP_KEYS_MAIN
@@ -145,23 +146,17 @@ fun SubtypeScreen(
     var showMorePopupsDialog by remember { mutableStateOf(false) }
     var showMasterStudio by remember { mutableStateOf(false) }
     var masterCodeEditor by remember { mutableStateOf<Triple<LayoutType, String, String?>?>(null) }
+    var pendingDeleteSecondary by remember { mutableStateOf<Pair<LayoutType, String>?>(null) }
     val scrollState = rememberScrollState()
     val customMainLayouts = LayoutUtilsCustom.getLayoutFiles(LayoutType.MAIN, ctx, currentSubtype.locale).map { it.name }
     SearchScreen(
         onClickBack = onClickBack,
         icon = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { showMasterStudio = true }) {
-                    Icon(
-                        painterResource(R.drawable.ic_edit),
-                        contentDescription = stringResource(R.string.edit_layout),
-                    )
-                }
-                if (currentSubtype.isAdditionalSubtype(prefs)) DeleteButton {
-                    SubtypeUtilsAdditional.removeAdditionalSubtype(ctx, currentSubtype.toAdditionalSubtype())
-                    SubtypeSettings.removeEnabledSubtype(ctx, currentSubtype.toAdditionalSubtype())
-                    onClickBack()
-                }
+            IconButton(onClick = { showMasterStudio = true }) {
+                Icon(
+                    painterResource(R.drawable.ic_edit),
+                    contentDescription = stringResource(R.string.edit_layout),
+                )
             }
         },
         title = { Text(currentSubtype.toAdditionalSubtype().displayName()) },
@@ -274,21 +269,53 @@ fun SubtypeScreen(
                                     setCurrentSubtype(currentSubtype.withoutLayout(type))
                                 }
                             },
+                            selectedItemContent = { selected ->
+                                val selectedDisplay =
+                                    if (LayoutUtilsCustom.isCustomLayout(selected)) LayoutUtilsCustom.getDisplayName(selected)
+                                    else selected.getStringResourceOrName("layout_", ctx)
+                                Text(selectedDisplay)
+                            },
                         ) {
+                            val isCustom = LayoutUtilsCustom.isCustomLayout(it)
                             val displayName =
-                                if (LayoutUtilsCustom.isCustomLayout(it)) LayoutUtilsCustom.getDisplayName(it)
+                                if (isCustom) LayoutUtilsCustom.getDisplayName(it)
                                 else it.getStringResourceOrName("layout_", ctx)
                             Row(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier.widthIn(min = 200.dp).fillMaxWidth()
                             ) {
                                 Text(displayName)
+                                if (isCustom) {
+                                    IconButton(onClick = { pendingDeleteSecondary = type to it }) {
+                                        Icon(painterResource(R.drawable.ic_bin), stringResource(R.string.delete))
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
+        if (pendingDeleteSecondary != null) {
+            val (delType, delName) = pendingDeleteSecondary!!
+            val others = SubtypeSettings.getAdditionalSubtypes()
+                .filter { st -> st.toSettingsSubtype().layoutName(delType) == delName }
+                .any { st -> st.toSettingsSubtype() != currentSubtype }
+            ConfirmationDialog(
+                onDismissRequest = { pendingDeleteSecondary = null },
+                confirmButtonText = stringResource(R.string.delete),
+                title = { Text(stringResource(R.string.delete_layout, LayoutUtilsCustom.getDisplayName(delName))) },
+                content = { if (others) Text(stringResource(R.string.layout_in_use)) },
+                onConfirmed = {
+                    if (delName == currentSubtype.layoutName(delType)) {
+                        setCurrentSubtype(currentSubtype.withoutLayout(delType))
+                    }
+                    LayoutUtilsCustom.deleteLayout(delName, delType, ctx)
+                    (ctx.getActivity() as? SettingsActivity)?.prefChanged()
+                    KeyboardSwitcher.getInstance().setThemeNeedsReload()
+                }
+            )
+        }
         if (showMasterStudio) {
             val activeMainName = currentSubtype.mainLayoutName() ?: SubtypeLocaleUtils.QWERTY
             val activeMainContent = runCatching {
@@ -458,6 +485,7 @@ private fun MainLayoutRow(
         val appLayouts = LayoutUtils.getAvailableLayouts(LayoutType.MAIN, ctx, currentSubtype.locale)
         var showAddLayoutDialog by remember { mutableStateOf(false) }
         var showLayoutEditDialog: Triple<LayoutType, String, String?>? by remember { mutableStateOf(null) }
+        var pendingDeleteMainLayout by remember { mutableStateOf<String?>(null) }
         val layoutPicker = layoutFilePicker { content, name ->
             showLayoutEditDialog = Triple(LayoutType.MAIN, name ?: "new layout", content)
         }
@@ -474,39 +502,46 @@ private fun MainLayoutRow(
             extraButton = {
                 IconButton({ showAddLayoutDialog = true })
                 { Icon(painterResource(R.drawable.ic_plus), stringResource(R.string.button_title_add_custom_layout)) }
-            }
+            },
+            selectedItemContent = { selected ->
+                Text(SubtypeLocaleUtils.getLayoutDisplayNameInSystemLocale(selected, currentSubtype.locale))
+            },
         ) {
-            var showLayoutDeleteDialog by remember { mutableStateOf(false) }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier.widthIn(min = 200.dp).fillMaxWidth()
             ) {
                 Text(SubtypeLocaleUtils.getLayoutDisplayNameInSystemLocale(it, currentSubtype.locale))
-                if (it in customLayouts)
-                    IconButton({ showLayoutDeleteDialog = true }) { Icon(painterResource(R.drawable.ic_bin), stringResource(R.string.delete)) }
-            }
-            if (showLayoutDeleteDialog) {
-                val others = SubtypeSettings.getAdditionalSubtypes().filter { st -> st.mainLayoutName() == it }
-                    .any { st -> st.toSettingsSubtype() != currentSubtype }
-                ConfirmationDialog(
-                    onDismissRequest = { showLayoutDeleteDialog = false },
-                    confirmButtonText = stringResource(R.string.delete),
-                    title = { Text(stringResource(R.string.delete_layout, LayoutUtilsCustom.getDisplayName(it))) },
-                    content = { if (others) Text(stringResource(R.string.layout_in_use)) },
-                    onConfirmed = {
-                        if (it == currentSubtype.mainLayoutName()) {
-                            // similar to what is done in SubtypeSettings.onRenameLayout
-                            val defaultLayout = SubtypeSettings.getResourceSubtypesForLocale(currentSubtype.locale).firstOrNull()?.mainLayoutName()
-                            val newSubtype = if (defaultLayout == null) currentSubtype.withoutLayout(LayoutType.MAIN)
-                                else currentSubtype.withLayout(LayoutType.MAIN, defaultLayout)
-                            setCurrentSubtype(newSubtype)
-                        }
-                        LayoutUtilsCustom.deleteLayout(it, LayoutType.MAIN, ctx)
-                        (ctx.getActivity() as? SettingsActivity)?.prefChanged()
+                if (it in customLayouts) {
+                    IconButton({ pendingDeleteMainLayout = it }) {
+                        Icon(painterResource(R.drawable.ic_bin), stringResource(R.string.delete))
                     }
-                )
+                }
             }
+        }
+        if (pendingDeleteMainLayout != null) {
+            val layoutToDelete = pendingDeleteMainLayout!!
+            val others = SubtypeSettings.getAdditionalSubtypes().filter { st -> st.mainLayoutName() == layoutToDelete }
+                .any { st -> st.toSettingsSubtype() != currentSubtype }
+            ConfirmationDialog(
+                onDismissRequest = { pendingDeleteMainLayout = null },
+                confirmButtonText = stringResource(R.string.delete),
+                title = { Text(stringResource(R.string.delete_layout, LayoutUtilsCustom.getDisplayName(layoutToDelete))) },
+                content = { if (others) Text(stringResource(R.string.layout_in_use)) },
+                onConfirmed = {
+                    if (layoutToDelete == currentSubtype.mainLayoutName()) {
+                        // similar to what is done in SubtypeSettings.onRenameLayout
+                        val defaultLayout = SubtypeSettings.getResourceSubtypesForLocale(currentSubtype.locale).firstOrNull()?.mainLayoutName()
+                        val newSubtype = if (defaultLayout == null) currentSubtype.withoutLayout(LayoutType.MAIN)
+                            else currentSubtype.withLayout(LayoutType.MAIN, defaultLayout)
+                        setCurrentSubtype(newSubtype)
+                    }
+                    LayoutUtilsCustom.deleteLayout(layoutToDelete, LayoutType.MAIN, ctx)
+                    (ctx.getActivity() as? SettingsActivity)?.prefChanged()
+                    KeyboardSwitcher.getInstance().setThemeNeedsReload()
+                }
+            )
         }
         if (showLayoutEditDialog != null) {
             val (editType, layoutName, explicitStart) = showLayoutEditDialog!!
