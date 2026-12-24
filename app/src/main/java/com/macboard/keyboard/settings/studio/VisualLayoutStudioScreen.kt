@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package com.macboard.keyboard.settings.studio
 
+import android.content.Context
 import android.widget.Toast
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -81,6 +83,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
@@ -214,31 +217,30 @@ fun VisualLayoutStudioDialog(
     val rawMainContent = remember(startContent, mainLayoutName, primaryLayoutType) {
         if (primaryLayoutType == LayoutType.MAIN) startContent
         else runCatching {
-            if (LayoutUtilsCustom.isCustomLayout(mainLayoutName)) {
-                LayoutUtilsCustom.getLayoutFile(mainLayoutName, LayoutType.MAIN, ctx).readText()
-            } else {
-                LayoutUtils.getContentWithPlus(mainLayoutName, locale, ctx)
-            }
+            readStudioLayoutContent(LayoutType.MAIN, mainLayoutName, locale, ctx)
         }.getOrDefault(startContent)
     }
     val rawFunctionalContent = remember(startContent, functionalLayoutName, primaryLayoutType) {
         if (primaryLayoutType == LayoutType.FUNCTIONAL) startContent
         else runCatching {
-            LayoutUtils.getContent(LayoutType.FUNCTIONAL, functionalLayoutName, ctx)
+            readStudioLayoutContent(LayoutType.FUNCTIONAL, functionalLayoutName, locale, ctx)
         }.getOrDefault("")
     }
 
     val mainController = remember(rawMainContent, rawFunctionalContent, popupResolver) {
-        val functionalKeys = FunctionalLayoutSerializer.loadBottomRow(rawFunctionalContent, popupResolver)
+        val (row0Keys, byMode) = FunctionalLayoutSerializer.loadBottomRowsByMode(rawFunctionalContent, popupResolver)
+        val alphaRow1 = byMode[FunctionalRowMode.ALPHABET].orEmpty()
+        val combinedAlpha = row0Keys + alphaRow1
         val initial = VisualLayoutSerializer.loadFromLayout(
             rawMainContent,
             locale,
             popupResolver,
-            functionalKeys,
+            bottomKeys = combinedAlpha,
             baseLayoutName = mainLayoutName,
-        )
-        val adjusted = if (initialSelectBottomRow && functionalKeys.isNotEmpty()) {
-            val preferred = functionalKeys.firstOrNull { it.role == BottomKeyRole.COMMA } ?: functionalKeys.first()
+            bottomKeysByMode = byMode,
+        ).copy(activeFunctionalMode = initialPage.functionalRowMode())
+        val adjusted = if (initialSelectBottomRow && alphaRow1.isNotEmpty()) {
+            val preferred = alphaRow1.firstOrNull { it.role == BottomKeyRole.COMMA } ?: alphaRow1.first()
             initial.copy(selectedKeyId = null, selectedBottomKeyId = preferred.id)
         } else initial
         VisualLayoutStudioController(initialState = adjusted, popupResolver = popupResolver)
@@ -249,7 +251,7 @@ fun VisualLayoutStudioDialog(
             val secName = secondaryNames[type]!!
             val raw = if (primaryLayoutType == type) startContent
             else runCatching {
-                LayoutUtils.getContent(type, secName, ctx)
+                readStudioLayoutContent(type, secName, locale, ctx)
             }.getOrDefault("")
             VisualLayoutStudioController(
                 initialState = VisualLayoutSerializer.loadFromLayout(
@@ -263,6 +265,27 @@ fun VisualLayoutStudioDialog(
         }
     }
 
+    val fallbackSurface = MaterialTheme.colorScheme.surfaceContainerLow
+    val fallbackKeyBg = MaterialTheme.colorScheme.surfaceContainerHighest
+    val fallbackFuncBg = MaterialTheme.colorScheme.secondaryContainer
+    val fallbackActionBg = MaterialTheme.colorScheme.tertiaryContainer
+    val fallbackText = MaterialTheme.colorScheme.onSurface
+    val fallbackHint = MaterialTheme.colorScheme.onSurfaceVariant
+    val fallbackActionIcon = MaterialTheme.colorScheme.onTertiaryContainer
+    val studioTheme = remember(ctx, locale) {
+        StudioKeyboardTheme.resolve(
+            context = ctx,
+            locale = locale,
+            fallbackSurface = fallbackSurface,
+            fallbackKeyBg = fallbackKeyBg,
+            fallbackFuncBg = fallbackFuncBg,
+            fallbackActionBg = fallbackActionBg,
+            fallbackText = fallbackText,
+            fallbackHint = fallbackHint,
+            fallbackActionIcon = fallbackActionIcon,
+        )
+    }
+
     var revision by remember { mutableIntStateOf(0) }
     val pageController = when (activePage) {
         StudioPage.MAIN, StudioPage.SHIFT -> mainController
@@ -270,6 +293,7 @@ fun VisualLayoutStudioDialog(
     }
     val pageState = remember(revision, activePage) { pageController.state }
     val functionalState = remember(revision) { mainController.state }
+    val activeModeFunctionalKeys = functionalState.bottomKeysForMode(activePage.functionalRowMode())
     val selectedFunctionalKey = if (activePage.takesBottomFunctionalRow()) functionalState.selectedBottomKey() else null
     val selectedKey = if (selectedFunctionalKey == null) pageState.selectedKey() else null
     val effectiveController = if (selectedFunctionalKey != null) mainController else pageController
@@ -292,7 +316,7 @@ fun VisualLayoutStudioDialog(
             fingerRoot.y >= bRect.top - 10f && fingerRoot.y <= bRect.bottom + 24f &&
             fingerRoot.x >= bRect.left - 16f && fingerRoot.x <= bRect.right + 16f
         ) {
-            val row1 = mainController.state.bottomKeys.filter { it.functionalRow == 1 }
+            val row1 = mainController.state.row1FunctionalKeys(activePage.functionalRowMode())
             var insertIdx = row1.size
             for (i in row1.indices) {
                 val rect = sharedBottomKeyBounds[row1[i].id] ?: continue
@@ -341,6 +365,11 @@ fun VisualLayoutStudioDialog(
             return null
         }
         val origIsCustom = LayoutUtilsCustom.isCustomLayout(originalName)
+        if (origIsCustom && type != primaryLayoutType) {
+            // Update the already-active custom functional/secondary layout in-place
+            LayoutUtilsCustom.getLayoutFile(originalName, type, ctx).writeText(compiledJson)
+            return originalName
+        }
         val existingNames = LayoutUtilsCustom.getLayoutFiles(type, ctx, if (type == LayoutType.MAIN) locale else null).map { it.name }.toSet()
         var candidateDisplay = preferredDisplayName.trim().ifEmpty { "custom" }
         var newName = LayoutUtilsCustom.getLayoutName(candidateDisplay, type, if (type == LayoutType.MAIN) locale else null)
@@ -381,9 +410,13 @@ fun VisualLayoutStudioDialog(
             }
         }
 
-        // 2. Functional layout (ONLY if Row 0/Row 1 functional keys changed)
+        // 2. Functional layout (ONLY if Row 0/Row 1 functional keys changed — isolated per mode!)
         if (LayoutType.FUNCTIONAL in toSave) {
-            val compiledFunc = FunctionalLayoutSerializer.compileFunctionalJson(rawFunctionalContent, mainController.state.bottomKeys)
+            val compiledFunc = FunctionalLayoutSerializer.compileFunctionalJsonByMode(
+                originalFunctionalContent = rawFunctionalContent,
+                row0Keys = mainController.state.row0FunctionalKeys(),
+                bottomKeysByMode = mainController.state.effectiveBottomKeysByMode(),
+            )
             val funcDisplay = if (primaryLayoutType == LayoutType.FUNCTIONAL) baseLabel else "${baseLabel}_functional"
             val savedFunc = saveSingleLayout(LayoutType.FUNCTIONAL, compiledFunc, functionalLayoutName, funcDisplay) ?: return false
             saved[LayoutType.FUNCTIONAL] = savedFunc
@@ -421,15 +454,7 @@ fun VisualLayoutStudioDialog(
     fun switchPagePreset(page: StudioPage, chosenLayoutName: String) {
         val type = page.toLayoutType()
         val raw = runCatching {
-            if (type == LayoutType.MAIN) {
-                if (LayoutUtilsCustom.isCustomLayout(chosenLayoutName)) {
-                    LayoutUtilsCustom.getLayoutFile(chosenLayoutName, LayoutType.MAIN, ctx).readText()
-                } else {
-                    LayoutUtils.getContentWithPlus(chosenLayoutName, locale, ctx)
-                }
-            } else {
-                LayoutUtils.getContent(type, chosenLayoutName, ctx)
-            }
+            readStudioLayoutContent(type, chosenLayoutName, locale, ctx)
         }.getOrNull() ?: return
 
         val resolverForPage = if (type == LayoutType.MAIN) popupResolver else null
@@ -491,8 +516,11 @@ fun VisualLayoutStudioDialog(
                         },
                         onSelectPage = { page ->
                             activePage = page
-                            if (!page.takesBottomFunctionalRow() || page == StudioPage.SHIFT) {
-                                applyChange { mainController.clearBottomKeySelection() }
+                            applyChange {
+                                mainController.setActiveFunctionalMode(page.functionalRowMode())
+                                if (!page.takesBottomFunctionalRow() || page == StudioPage.SHIFT) {
+                                    mainController.clearBottomKeySelection()
+                                }
                             }
                         },
                         onSwitchPageLayout = { page, chosenLayoutName ->
@@ -501,14 +529,14 @@ fun VisualLayoutStudioDialog(
                     )
                     HorizontalDivider()
 
-                    // ── Top Section: Compact 3-Tab Picker Palette (~30% height) with Direct Drag-and-Drop ──
+                    // ── Top Section: Flexible 3-Tab Picker Palette (fills remaining upper space with zero dead gap) ──
                     val isShiftPage = activePage == StudioPage.SHIFT
                     StudioPickerPalette(
                         locale = locale,
                         isPopupsMode = inspectorMode == InspectorMode.POPUPS,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(0.32f),
+                            .weight(1f),
                         onPickTool = { preset ->
                             applyChange {
                                 when {
@@ -584,6 +612,7 @@ fun VisualLayoutStudioDialog(
                                             pageController.insertFromPalette(target.rowIndex, target.insertIndex, dragged)
                                         }
                                         is PaletteDropTarget.BottomRow -> {
+                                            mainController.setActiveFunctionalMode(activePage.functionalRowMode())
                                             mainController.insertBottomFromPalette(target.insertIndex, dragged)
                                         }
                                     }
@@ -636,7 +665,7 @@ fun VisualLayoutStudioDialog(
                     // ── Compact Editor Action Bar ───────────────────────────────
                     val isPrimaryKeySelected = selectedFunctionalKey == null
                     val isRow1BottomSelected = selectedFunctionalKey?.functionalRow == 1
-                    val row1BottomCount = functionalState.bottomKeys.count { it.functionalRow == 1 }
+                    val row1BottomCount = functionalState.row1FunctionalKeys(activePage.functionalRowMode()).size
                     StudioActionBar(
                         canUndo = effectiveController.canUndo,
                         canRedo = effectiveController.canRedo,
@@ -679,48 +708,47 @@ fun VisualLayoutStudioDialog(
                         onMoveDown = { applyChange { pageController.moveSelectedKey(0, 1) } },
                     )
 
-                    // ── Bottom Section: Enlarged 1:1 Interactive WYSIWYG Keyboard Canvas ──
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(0.68f)
-                            .background(MaterialTheme.colorScheme.surfaceContainerLow),
-                        contentAlignment = Alignment.BottomCenter,
-                    ) {
-                        StudioKeyboardCanvas(
-                            state = pageState,
-                            functionalKeys = functionalState.bottomKeys,
-                            selectedFunctionalKeyId = selectedFunctionalKey?.id,
-                            activeBottomContext = functionalState.activeBottomContext,
-                            activePage = activePage,
-                            hasNoShiftKey = hasNoShiftKey,
-                            currencySymbol = currencySymbol,
-                            popupResolver = popupResolver,
-                            paletteDropTarget = activePaletteDropTarget,
-                            onRowBoundsChanged = { rIdx, rect -> sharedRowBounds[rIdx] = rect },
-                            onKeyBoundsChanged = { kId, rect -> sharedKeyBounds[kId] = rect },
-                            onBottomRowBoundsChanged = { rect -> sharedBottomRowRect = rect },
-                            onBottomKeyBoundsChanged = { bkId, rect -> sharedBottomKeyBounds[bkId] = rect },
-                            onSelectKey = { id ->
-                                applyChange {
-                                    mainController.clearBottomKeySelection()
-                                    pageController.selectKey(id)
-                                }
-                            },
-                            onSelectFunctionalKey = { id ->
-                                applyChange { mainController.selectBottomKey(id) }
-                            },
-                            onMoveKeyTo = { srcId, dstRow, dstIdx ->
-                                applyChange {
-                                    mainController.clearBottomKeySelection()
-                                    pageController.moveKeyTo(srcId, dstRow, dstIdx)
-                                }
-                            },
-                            onMoveBottomKeyTo = { srcId, dstIdx ->
-                                applyChange { mainController.moveBottomKeyTo(srcId, dstIdx) }
-                            },
-                        )
-                    }
+                    // ── Bottom Section: True Live-Themed 1:1 Interactive Keyboard Canvas (Zero Gap!) ──
+                    StudioKeyboardCanvas(
+                        state = pageState,
+                        functionalKeys = activeModeFunctionalKeys,
+                        selectedFunctionalKeyId = selectedFunctionalKey?.id,
+                        activeBottomContext = functionalState.activeBottomContext,
+                        activePage = activePage,
+                        hasNoShiftKey = hasNoShiftKey,
+                        currencySymbol = currencySymbol,
+                        popupResolver = popupResolver,
+                        studioTheme = studioTheme,
+                        paletteDropTarget = activePaletteDropTarget,
+                        onRowBoundsChanged = { rIdx, rect -> sharedRowBounds[rIdx] = rect },
+                        onKeyBoundsChanged = { kId, rect -> sharedKeyBounds[kId] = rect },
+                        onBottomRowBoundsChanged = { rect -> sharedBottomRowRect = rect },
+                        onBottomKeyBoundsChanged = { bkId, rect -> sharedBottomKeyBounds[bkId] = rect },
+                        onSelectKey = { id ->
+                            applyChange {
+                                mainController.clearBottomKeySelection()
+                                pageController.selectKey(id)
+                            }
+                        },
+                        onSelectFunctionalKey = { id ->
+                            applyChange {
+                                mainController.setActiveFunctionalMode(activePage.functionalRowMode())
+                                mainController.selectBottomKey(id)
+                            }
+                        },
+                        onMoveKeyTo = { srcId, dstRow, dstIdx ->
+                            applyChange {
+                                mainController.clearBottomKeySelection()
+                                pageController.moveKeyTo(srcId, dstRow, dstIdx)
+                            }
+                        },
+                        onMoveBottomKeyTo = { srcId, dstIdx ->
+                            applyChange {
+                                mainController.setActiveFunctionalMode(activePage.functionalRowMode())
+                                mainController.moveBottomKeyTo(srcId, dstIdx)
+                            }
+                        },
+                    )
                 }
 
                 // ── Root-Level Floating Drag Ghost for Palette-to-Keyboard Drag-and-Drop ──
@@ -765,7 +793,11 @@ fun VisualLayoutStudioDialog(
     if (showInStudioCodeEditor) {
         val currentPageJson = VisualLayoutSerializer.compileToHeliBoardJson(pageController.state)
         val currentFuncJson = if (activePage.takesBottomFunctionalRow()) {
-            FunctionalLayoutSerializer.compileFunctionalJson(rawFunctionalContent, mainController.state.bottomKeys)
+            FunctionalLayoutSerializer.compileFunctionalJsonByMode(
+                originalFunctionalContent = rawFunctionalContent,
+                row0Keys = mainController.state.row0FunctionalKeys(),
+                bottomKeysByMode = mainController.state.effectiveBottomKeysByMode(),
+            )
         } else null
         StudioCodeEditorOverlay(
             pageTitle = ctx.getString(activePage.toLayoutType().displayNameId),
@@ -775,8 +807,8 @@ fun VisualLayoutStudioDialog(
             onDismiss = { showInStudioCodeEditor = false },
             onApplyJson = { isFunctional, validatedJson ->
                 if (isFunctional) {
-                    val parsedFunc = FunctionalLayoutSerializer.loadBottomRow(validatedJson, popupResolver)
-                    applyChange { mainController.applyParsedFunctionalKeys(parsedFunc) }
+                    val (parsedRow0, parsedByMode) = FunctionalLayoutSerializer.loadBottomRowsByMode(validatedJson, popupResolver)
+                    applyChange { mainController.applyParsedFunctionalKeysByMode(parsedRow0, parsedByMode) }
                 } else {
                     val resolverForPage = if (activePage.toLayoutType() == LayoutType.MAIN) popupResolver else null
                     val parsedState = VisualLayoutSerializer.loadFromLayout(validatedJson, locale, resolverForPage)
@@ -2172,6 +2204,20 @@ private fun ActionChipButton(
     }
 }
 
+private fun readStudioLayoutContent(
+    type: LayoutType,
+    layoutName: String,
+    locale: Locale,
+    ctx: Context,
+): String = when {
+    LayoutUtilsCustom.isCustomLayout(layoutName) ->
+        LayoutUtilsCustom.getLayoutFile(layoutName, type, ctx).readText()
+    type == LayoutType.MAIN ->
+        LayoutUtils.getContentWithPlus(layoutName, locale, ctx)
+    else ->
+        LayoutUtils.getContent(type, layoutName, ctx)
+}
+
 @Composable
 private fun StudioKeyboardCanvas(
     state: VisualLayoutState,
@@ -2182,6 +2228,7 @@ private fun StudioKeyboardCanvas(
     hasNoShiftKey: Boolean,
     currencySymbol: String,
     popupResolver: PopupSourceResolver?,
+    studioTheme: StudioKeyboardTheme,
     paletteDropTarget: PaletteDropTarget?,
     onRowBoundsChanged: (Int, Rect) -> Unit,
     onKeyBoundsChanged: (String, Rect) -> Unit,
@@ -2215,6 +2262,12 @@ private fun StudioKeyboardCanvas(
     )
     val showRightDeleteOnLastRow = activePage.takesSideFunctionalKeys() && deleteSideKey != null
     val showBottomRow = activePage.takesBottomFunctionalRow() && bottomRowKeys.isNotEmpty()
+
+    val keyCorner = if (studioTheme.isRoundedStyle) 8.dp else 5.dp
+    val canvasShape = RoundedCornerShape(
+        topStart = studioTheme.keyboardCornerRadius,
+        topEnd = studioTheme.keyboardCornerRadius,
+    )
 
     fun resolveBottomDropTarget(fingerRoot: Offset): Int {
         var targetIdx = bottomRowKeys.lastIndex.coerceAtLeast(0)
@@ -2252,13 +2305,24 @@ private fun StudioKeyboardCanvas(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surfaceContainerLow)
-            .onGloballyPositioned { canvasOrigin = it.boundsInRoot().topLeft }
-            .padding(horizontal = 4.dp, vertical = 8.dp),
+            .clip(canvasShape)
+            .background(studioTheme.mainBackground)
+            .onGloballyPositioned { canvasOrigin = it.boundsInRoot().topLeft },
     ) {
+        if (studioTheme.backgroundImage != null) {
+            Image(
+                bitmap = studioTheme.backgroundImage,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.matchParentSize(),
+            )
+        }
+
         Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = studioTheme.sidePadding, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(studioTheme.keyGapVertical),
         ) {
             state.rows.forEachIndexed { rowIdx, row ->
                 val isLastRow = rowIdx == state.rows.lastIndex
@@ -2268,13 +2332,13 @@ private fun StudioKeyboardCanvas(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(60.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .height(studioTheme.rowHeight)
+                        .clip(RoundedCornerShape(keyCorner))
                         .then(
                             if (isDropRow) Modifier.border(
                                 1.5.dp,
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
-                                RoundedCornerShape(8.dp)
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.75f),
+                                RoundedCornerShape(keyCorner)
                             ) else Modifier
                         )
                         .onGloballyPositioned { coords ->
@@ -2282,17 +2346,18 @@ private fun StudioKeyboardCanvas(
                             rowBounds[rowIdx] = rect
                             onRowBoundsChanged(rowIdx, rect)
                         },
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(studioTheme.keyGapHorizontal),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     // Functional Row 0 Left Edge: Shift (Main if !NoShiftKey) / =\< (Symbols) / ?123 (More Symbols)
-                    if (isLastRow && showLeftShiftOnLastRow && shiftSideKey != null) {
+                    if (isLastRow && showLeftShiftOnLastRow) {
                         FunctionalKeyCap(
                             bk = shiftSideKey,
                             isSelected = shiftSideKey.id == selectedFunctionalKeyId,
                             activeContext = activeBottomContext,
                             activePage = activePage,
                             popupResolver = popupResolver,
+                            studioTheme = studioTheme,
                             modifier = Modifier
                                 .weight(shiftSideKey.width.coerceIn(0.5f, 3.0f))
                                 .fillMaxSize(),
@@ -2305,7 +2370,7 @@ private fun StudioKeyboardCanvas(
                             Box(
                                 modifier = Modifier
                                     .width(3.dp)
-                                    .height(48.dp)
+                                    .height(studioTheme.rowHeight - 10.dp)
                                     .clip(RoundedCornerShape(2.dp))
                                     .background(MaterialTheme.colorScheme.primary)
                             )
@@ -2317,21 +2382,23 @@ private fun StudioKeyboardCanvas(
                         val isPlaceholder = key.keyType == VisualKeyType.PLACEHOLDER
                         val cornerHint = if (isShiftLayer) key.label else key.popups.primaryHintLabel(currencySymbol)
                         val iconRes = key.displayIconResId(isShiftLayer)
-                        val dashColor = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                        val dashColor = if (isSelected) MaterialTheme.colorScheme.primary else studioTheme.keyHintText.copy(alpha = 0.7f)
+                        val keyBg = when {
+                            isPlaceholder -> if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent
+                            key.keyType == VisualKeyType.ACTION -> studioTheme.functionalKeyBackground
+                            else -> studioTheme.keyBackground
+                        }
+                        val keyFg = if (key.keyType == VisualKeyType.ACTION) studioTheme.functionalKeyText else studioTheme.keyText
 
                         Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = when {
-                                isPlaceholder -> if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f) else Color.Transparent
-                                isSelected -> MaterialTheme.colorScheme.primaryContainer
-                                key.keyType == VisualKeyType.ACTION -> MaterialTheme.colorScheme.secondaryContainer
-                                else -> MaterialTheme.colorScheme.surfaceContainerHighest
-                            },
+                            shape = RoundedCornerShape(keyCorner),
+                            color = keyBg,
                             border = when {
                                 isPlaceholder -> null
                                 isDropSlot -> BorderStroke(2.dp, MaterialTheme.colorScheme.tertiary)
                                 isSelected -> BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
-                                else -> BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
+                                !studioTheme.hasKeyBorders -> BorderStroke(0.5.dp, studioTheme.keyHintText.copy(alpha = 0.16f))
+                                else -> null
                             },
                             modifier = Modifier
                                 .weight(weight)
@@ -2341,7 +2408,7 @@ private fun StudioKeyboardCanvas(
                                     if (isPlaceholder) Modifier.drawBehind {
                                         drawRoundRect(
                                             color = dashColor,
-                                            cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx()),
+                                            cornerRadius = CornerRadius(keyCorner.toPx(), keyCorner.toPx()),
                                             style = Stroke(
                                                 width = if (isSelected) 2.dp.toPx() else 1.25.dp.toPx(),
                                                 pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f),
@@ -2390,29 +2457,28 @@ private fun StudioKeyboardCanvas(
                                     Icon(
                                         painter = painterResource(R.drawable.ic_studio_placeholder),
                                         contentDescription = stringResource(R.string.visual_studio_placeholder),
-                                        tint = dashColor.copy(alpha = 0.65f),
+                                        tint = dashColor.copy(alpha = 0.7f),
                                         modifier = Modifier.size(16.dp).align(Alignment.Center),
                                     )
                                 } else {
                                     if (cornerHint != null) {
                                         Text(
                                             text = cornerHint,
-                                            fontSize = 10.sp,
+                                            fontSize = (10f * studioTheme.fontScale).coerceIn(8f, 13f).sp,
                                             lineHeight = 11.sp,
-                                            color = (if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
-                                            else MaterialTheme.colorScheme.onSurfaceVariant).copy(alpha = 0.78f),
+                                            fontFamily = studioTheme.customFontFamily,
+                                            color = studioTheme.keyHintText.copy(alpha = 0.85f),
                                             maxLines = 1,
                                             modifier = Modifier
                                                 .align(Alignment.TopEnd)
-                                                .padding(top = 2.dp, end = 2.dp),
+                                                .padding(top = 2.dp, end = 3.dp),
                                         )
                                     }
                                     if (iconRes != null) {
                                         Icon(
                                             painter = painterResource(iconRes),
                                             contentDescription = key.label,
-                                            tint = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
-                                            else MaterialTheme.colorScheme.onSurface,
+                                            tint = if (key.keyType == VisualKeyType.ACTION) studioTheme.keyIcon else keyFg,
                                             modifier = Modifier
                                                 .size(20.dp)
                                                 .rotate(key.displayIconRotationDegrees(isShiftLayer))
@@ -2420,12 +2486,13 @@ private fun StudioKeyboardCanvas(
                                         )
                                     } else {
                                         val cap = key.displayCapLabel(isShiftLayer, currencySymbol)
+                                        val baseSp = if (cap.length > 3) 11f else 19.5f
                                         Text(
                                             text = cap,
-                                            fontSize = if (cap.length > 3) 11.sp else 19.sp,
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                            color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
-                                            else MaterialTheme.colorScheme.onSurface,
+                                            fontSize = (baseSp * studioTheme.fontScale).coerceIn(9f, 26f).sp,
+                                            fontFamily = studioTheme.customFontFamily,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                            color = keyFg,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                             textAlign = TextAlign.Center,
@@ -2441,20 +2508,21 @@ private fun StudioKeyboardCanvas(
                         Box(
                             modifier = Modifier
                                 .width(3.dp)
-                                .height(48.dp)
+                                .height(studioTheme.rowHeight - 10.dp)
                                 .clip(RoundedCornerShape(2.dp))
                                 .background(MaterialTheme.colorScheme.primary)
                         )
                     }
 
                     // Functional Row 0 Right Edge: Delete (⌫)
-                    if (isLastRow && showRightDeleteOnLastRow && deleteSideKey != null) {
+                    if (isLastRow && showRightDeleteOnLastRow) {
                         FunctionalKeyCap(
                             bk = deleteSideKey,
                             isSelected = deleteSideKey.id == selectedFunctionalKeyId,
                             activeContext = activeBottomContext,
                             activePage = activePage,
                             popupResolver = popupResolver,
+                            studioTheme = studioTheme,
                             modifier = Modifier
                                 .weight(deleteSideKey.width.coerceIn(0.5f, 3.0f))
                                 .fillMaxSize(),
@@ -2464,23 +2532,23 @@ private fun StudioKeyboardCanvas(
                 }
             }
 
-            // Functional Row 1: Bottom Functional Row (drag-and-drop reorderable + palette drop target)
+            // Functional Row 1: Bottom Functional Row (per-mode isolated, drag-and-drop reorderable + palette drop target)
             if (showBottomRow) {
                 val paletteBottomInsertIdx = (paletteDropTarget as? PaletteDropTarget.BottomRow)?.insertIndex
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(52.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .height(studioTheme.bottomRowHeight)
+                        .clip(RoundedCornerShape(keyCorner))
                         .then(
                             if (paletteBottomInsertIdx != null) Modifier.border(
                                 1.5.dp,
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
-                                RoundedCornerShape(8.dp)
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.75f),
+                                RoundedCornerShape(keyCorner)
                             ) else Modifier
                         )
                         .onGloballyPositioned { coords -> onBottomRowBoundsChanged(coords.boundsInRoot()) },
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(studioTheme.keyGapHorizontal),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     bottomRowKeys.forEachIndexed { bIdx, bk ->
@@ -2488,7 +2556,7 @@ private fun StudioKeyboardCanvas(
                             Box(
                                 modifier = Modifier
                                     .width(3.dp)
-                                    .height(42.dp)
+                                    .height(studioTheme.bottomRowHeight - 10.dp)
                                     .clip(RoundedCornerShape(2.dp))
                                     .background(MaterialTheme.colorScheme.primary)
                             )
@@ -2506,6 +2574,7 @@ private fun StudioKeyboardCanvas(
                             activeContext = activeBottomContext,
                             activePage = activePage,
                             popupResolver = popupResolver,
+                            studioTheme = studioTheme,
                             modifier = Modifier
                                 .weight(weight)
                                 .fillMaxSize()
@@ -2551,7 +2620,7 @@ private fun StudioKeyboardCanvas(
                         Box(
                             modifier = Modifier
                                 .width(3.dp)
-                                .height(42.dp)
+                                .height(studioTheme.bottomRowHeight - 10.dp)
                                 .clip(RoundedCornerShape(2.dp))
                                 .background(MaterialTheme.colorScheme.primary)
                         )
@@ -2565,7 +2634,7 @@ private fun StudioKeyboardCanvas(
         if (draggedKey != null) {
             val localPos = dragFingerRoot - canvasOrigin
             Surface(
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(keyCorner),
                 color = MaterialTheme.colorScheme.primary,
                 shadowElevation = 6.dp,
                 modifier = Modifier
@@ -2602,7 +2671,7 @@ private fun StudioKeyboardCanvas(
         if (draggedBottomKey != null) {
             val localPos = dragBottomFingerRoot - canvasOrigin
             Surface(
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(keyCorner),
                 color = MaterialTheme.colorScheme.primary,
                 shadowElevation = 6.dp,
                 modifier = Modifier
@@ -2610,7 +2679,7 @@ private fun StudioKeyboardCanvas(
                     .size(width = 64.dp, height = 44.dp),
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    val dragIcon = draggedBottomKey.displayIconResId(activeBottomContext, activePage)
+                    val dragIcon = draggedBottomKey.displayIconResId(activeBottomContext, activePage, studioTheme.spaceBarLabel)
                     if (dragIcon != null) {
                         Icon(
                             painter = painterResource(dragIcon),
@@ -2618,11 +2687,11 @@ private fun StudioKeyboardCanvas(
                             tint = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier
                                 .size(20.dp)
-                                .rotate(draggedBottomKey.displayIconRotationDegrees(activeBottomContext, activePage)),
+                                .rotate(draggedBottomKey.displayIconRotationDegrees(activeBottomContext, activePage, studioTheme.spaceBarLabel)),
                         )
                     } else {
                         Text(
-                            text = draggedBottomKey.displayCapLabel(activeBottomContext, activePage, popupResolver),
+                            text = draggedBottomKey.displayCapLabel(activeBottomContext, activePage, popupResolver, studioTheme.spaceBarLabel),
                             color = MaterialTheme.colorScheme.onPrimary,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold,
@@ -2643,30 +2712,47 @@ private fun FunctionalKeyCap(
     activeContext: BottomRowContext,
     activePage: StudioPage,
     popupResolver: PopupSourceResolver?,
+    studioTheme: StudioKeyboardTheme,
     modifier: Modifier,
     onClick: () -> Unit,
 ) {
     val cfg = bk.configFor(activeContext)
     val isPlaceholder = cfg.keyType == VisualKeyType.PLACEHOLDER
     val hint = if (isPlaceholder) null else cfg.primaryHintLabel()
-    val iconRes = bk.displayIconResId(activeContext, activePage)
-    val dashColor = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+    val spaceLabel = if (bk.role == BottomKeyRole.SPACE) studioTheme.spaceBarLabel else null
+    val iconRes = bk.displayIconResId(activeContext, activePage, spaceLabel)
+    val dashColor = if (isSelected) MaterialTheme.colorScheme.primary else studioTheme.keyHintText.copy(alpha = 0.7f)
+
+    val isActionPill = bk.role == BottomKeyRole.ACTION
+    val isSpace = bk.role == BottomKeyRole.SPACE
+    val cornerShape = when {
+        isActionPill && studioTheme.isRoundedStyle -> RoundedCornerShape(percent = 50)
+        studioTheme.isRoundedStyle -> RoundedCornerShape(8.dp)
+        else -> RoundedCornerShape(5.dp)
+    }
+
+    val bgColor = when {
+        isPlaceholder -> if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent
+        isActionPill -> studioTheme.actionKeyBackground
+        isSpace -> studioTheme.spaceBarBackground
+        else -> studioTheme.functionalKeyBackground
+    }
+    val fgColor = when {
+        isActionPill -> studioTheme.actionKeyIcon
+        isSpace -> studioTheme.spaceBarText
+        else -> studioTheme.functionalKeyText
+    }
 
     Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = when {
-            isPlaceholder -> if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f) else Color.Transparent
-            isSelected -> MaterialTheme.colorScheme.primaryContainer
-            bk.role == BottomKeyRole.ACTION -> MaterialTheme.colorScheme.tertiaryContainer
-            bk.role == BottomKeyRole.SPACE -> MaterialTheme.colorScheme.surfaceContainerHighest
-            else -> MaterialTheme.colorScheme.secondaryContainer
-        },
+        shape = cornerShape,
+        color = bgColor,
         border = when {
             isDropTarget -> BorderStroke(2.dp, MaterialTheme.colorScheme.tertiary)
             isPlaceholder -> null
             isSelected -> BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
-            bk.isEdited() -> BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f))
-            else -> BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
+            !studioTheme.hasKeyBorders && !isActionPill && !isSpace ->
+                BorderStroke(0.5.dp, studioTheme.keyHintText.copy(alpha = 0.16f))
+            else -> null
         },
         modifier = modifier
             .then(
@@ -2688,42 +2774,46 @@ private fun FunctionalKeyCap(
                 Icon(
                     painter = painterResource(R.drawable.ic_studio_placeholder),
                     contentDescription = stringResource(R.string.visual_studio_placeholder),
-                    tint = dashColor.copy(alpha = 0.65f),
+                    tint = dashColor.copy(alpha = 0.7f),
                     modifier = Modifier.size(16.dp).align(Alignment.Center),
                 )
             } else {
                 if (hint != null) {
                     Text(
                         text = hint,
-                        fontSize = 9.sp,
+                        fontSize = (9f * studioTheme.fontScale).coerceIn(7.5f, 12f).sp,
                         lineHeight = 10.sp,
-                        color = (if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
-                        else MaterialTheme.colorScheme.onSurfaceVariant).copy(alpha = 0.75f),
+                        fontFamily = studioTheme.customFontFamily,
+                        color = studioTheme.keyHintText.copy(alpha = 0.85f),
                         maxLines = 1,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(top = 2.dp, end = 2.dp),
+                            .padding(top = 2.dp, end = 3.dp),
                     )
                 }
                 if (iconRes != null) {
                     Icon(
                         painter = painterResource(iconRes),
                         contentDescription = cfg.label,
-                        tint = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
-                        else MaterialTheme.colorScheme.onSurface,
+                        tint = if (isActionPill) studioTheme.actionKeyIcon else studioTheme.keyIcon,
                         modifier = Modifier
                             .size(19.dp)
-                            .rotate(bk.displayIconRotationDegrees(activeContext, activePage))
+                            .rotate(bk.displayIconRotationDegrees(activeContext, activePage, spaceLabel))
                             .align(Alignment.Center),
                     )
                 } else {
-                    val cap = bk.displayCapLabel(activeContext, activePage, popupResolver)
+                    val cap = bk.displayCapLabel(activeContext, activePage, popupResolver, spaceLabel)
+                    val baseSp = when {
+                        isSpace -> 13f
+                        cap.length > 3 -> 11f
+                        else -> 16f
+                    }
                     Text(
                         text = cap,
-                        fontSize = if (cap.length > 3) 11.sp else 16.sp,
+                        fontSize = (baseSp * studioTheme.fontScale).coerceIn(9f, 22f).sp,
+                        fontFamily = studioTheme.customFontFamily,
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                        color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
-                        else MaterialTheme.colorScheme.onSurface,
+                        color = fgColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.Center,

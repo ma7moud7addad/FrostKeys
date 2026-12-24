@@ -125,6 +125,22 @@ enum class StudioPage {
 
     fun takesBottomFunctionalRow(): Boolean =
         this == MAIN || this == SHIFT || this == SYMBOLS || this == MORE_SYMBOLS || this == DPAD
+
+    fun functionalRowMode(): FunctionalRowMode = when (this) {
+        SYMBOLS -> FunctionalRowMode.SYMBOLS
+        MORE_SYMBOLS -> FunctionalRowMode.MORE_SYMBOLS
+        else -> FunctionalRowMode.ALPHABET
+    }
+}
+
+/**
+ * Mode selector for `LayoutType.FUNCTIONAL` Row 1 (Bottom Functional Row) so editing Main's
+ * bottom row never leaks into Symbols or More Symbols, and Symbols natively exposes `1234` + `D-Pad`.
+ */
+enum class FunctionalRowMode {
+    ALPHABET,
+    SYMBOLS,
+    MORE_SYMBOLS,
 }
 
 /**
@@ -168,8 +184,10 @@ enum class BottomKeyRole {
     DELETE_SIDE,
     SYMBOL_ALPHA,
     COMMA,
+    NUMPAD,
     SPACE,
     ZWNJ,
+    DPAD,
     PERIOD,
     ACTION,
     OTHER,
@@ -234,6 +252,7 @@ data class VisualBottomKey(
         context: BottomRowContext,
         page: StudioPage = StudioPage.MAIN,
         resolver: PopupSourceResolver? = null,
+        spaceBarText: String? = null,
     ): String {
         val cfg = configFor(context)
         if (cfg.keyType == VisualKeyType.PLACEHOLDER) return ""
@@ -251,15 +270,22 @@ data class VisualBottomKey(
                     else -> resolver?.labelAlphabet ?: "ABC"
                 }
             }
+            if (role == BottomKeyRole.SPACE && !spaceBarText.isNullOrBlank()) {
+                return spaceBarText
+            }
+            if (role == BottomKeyRole.NUMPAD) return "1234"
+            if (role == BottomKeyRole.DPAD) return "❖"
         }
         if (cfg.keyType == VisualKeyType.ACTION) {
             StudioToolPresets.byJsonLabel(cfg.label)?.shortCapLabel?.let { return it }
         }
         return when (cfg.label) {
             KeyLabel.SYMBOL_ALPHA -> if (page == StudioPage.MAIN || page == StudioPage.SHIFT) resolver?.labelSymbol ?: "?123" else resolver?.labelAlphabet ?: "ABC"
-            KeyLabel.SPACE -> "␣"
+            KeyLabel.SPACE -> spaceBarText?.takeIf { it.isNotBlank() } ?: "␣"
             KeyLabel.ACTION -> "↵"
             KeyLabel.ZWNJ -> "ZWNJ"
+            KeyLabel.NUMPAD -> "1234"
+            KeyLabel.DPAD -> "❖"
             else -> cfg.label
         }
     }
@@ -268,11 +294,15 @@ data class VisualBottomKey(
     fun displayIconResId(
         context: BottomRowContext,
         page: StudioPage = StudioPage.MAIN,
+        spaceBarText: String? = null,
     ): Int? {
         val cfg = configFor(context)
         if (cfg.keyType == VisualKeyType.PLACEHOLDER) return R.drawable.ic_studio_placeholder
         if (!cfg.labelEdited && role == BottomKeyRole.SHIFT_SIDE && (page == StudioPage.SYMBOLS || page == StudioPage.MORE_SYMBOLS)) {
             return null // Show text label `=\<` or `?123` on Symbols / More Symbols
+        }
+        if (!cfg.labelEdited && role == BottomKeyRole.SPACE && !spaceBarText.isNullOrBlank()) {
+            return null // Show user's custom spacebar text (e.g. مسافة / space)
         }
         return if (cfg.keyType == VisualKeyType.ACTION) {
             StudioToolPresets.byJsonLabel(cfg.label)?.iconResId
@@ -282,8 +312,9 @@ data class VisualBottomKey(
     fun displayIconRotationDegrees(
         context: BottomRowContext,
         page: StudioPage = StudioPage.MAIN,
+        spaceBarText: String? = null,
     ): Float {
-        if (displayIconResId(context, page) == null) return 0f
+        if (displayIconResId(context, page, spaceBarText) == null) return 0f
         val cfg = configFor(context)
         return if (cfg.keyType == VisualKeyType.ACTION) {
             StudioToolPresets.byJsonLabel(cfg.label)?.iconRotationDegrees ?: 0f
@@ -369,10 +400,23 @@ data class VisualLayoutState(
     val rows: List<VisualKeyRow>,
     val selectedKeyId: String? = null,
     val bottomKeys: List<VisualBottomKey> = emptyList(),
+    val bottomKeysByMode: Map<FunctionalRowMode, List<VisualBottomKey>> = emptyMap(),
+    val activeFunctionalMode: FunctionalRowMode = FunctionalRowMode.ALPHABET,
     val selectedBottomKeyId: String? = null,
     val activeBottomContext: BottomRowContext = BottomRowContext.NORMAL,
     val baseLayoutName: String = "",
 ) {
+    fun row0FunctionalKeys(): List<VisualBottomKey> = bottomKeys.filter { it.functionalRow == 0 }
+
+    fun row1FunctionalKeys(mode: FunctionalRowMode = activeFunctionalMode): List<VisualBottomKey> =
+        bottomKeysByMode[mode] ?: bottomKeys.filter { it.functionalRow == 1 }
+
+    fun bottomKeysForMode(mode: FunctionalRowMode = activeFunctionalMode): List<VisualBottomKey> =
+        row0FunctionalKeys() + row1FunctionalKeys(mode)
+
+    fun effectiveBottomKeysByMode(): Map<FunctionalRowMode, List<VisualBottomKey>> =
+        FunctionalRowMode.entries.associateWith { mode -> row1FunctionalKeys(mode) }
+
     fun findKeyPosition(keyId: String?): Pair<Int, Int>? {
         if (keyId == null) return null
         rows.forEachIndexed { rIdx, row ->
@@ -387,13 +431,20 @@ data class VisualLayoutState(
         return rows.getOrNull(rIdx)?.keys?.getOrNull(kIdx)
     }
 
-    fun selectedBottomKey(): VisualBottomKey? =
-        selectedBottomKeyId?.let { id -> bottomKeys.firstOrNull { it.id == id } }
+    fun selectedBottomKey(): VisualBottomKey? {
+        val id = selectedBottomKeyId ?: return null
+        bottomKeys.firstOrNull { it.id == id }?.let { return it }
+        bottomKeysByMode.values.forEach { list ->
+            list.firstOrNull { it.id == id }?.let { return it }
+        }
+        return null
+    }
 
     fun hasShiftLayer(): Boolean =
         rows.any { row -> row.keys.any { it.shiftLabel != null || it.preservedRawNode is com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.ShiftStateSelector } }
 
-    fun hasBottomRowEdits(): Boolean = bottomKeys.any { it.isEdited() }
+    fun hasBottomRowEdits(): Boolean =
+        bottomKeys.any { it.isEdited() } || bottomKeysByMode.values.any { list -> list.any { it.isEdited() } }
 
     fun totalKeyCount(): Int = rows.sumOf { it.keys.size }
 }

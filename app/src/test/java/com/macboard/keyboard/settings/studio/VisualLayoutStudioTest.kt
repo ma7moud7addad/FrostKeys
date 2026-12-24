@@ -882,5 +882,128 @@ class VisualLayoutStudioTest {
         assertTrue(mainCtrl.applyParsedFunctionalKeys(reparsedFunc))
         assertTrue(mainCtrl.canUndo)
     }
+
+    @Test fun widthRoundTripAndPerModeBottomRowIsolationWorkEndToEnd() {
+        val enSubtype = com.macboard.keyboard.latin.utils.SubtypeSettings
+            .getResourceSubtypesForLocale(Locale.US).first().toSettingsSubtype()
+        val resolver = PopupSourceResolver.create(latinIME, Locale.US, enSubtype)
+        val rawMain = LayoutUtils.getContent(LayoutType.MAIN, "qwerty", latinIME)
+        val rawFunc = LayoutUtils.getContent(LayoutType.FUNCTIONAL, "functional_keys", latinIME)
+
+        val (row0, byMode) = FunctionalLayoutSerializer.loadBottomRowsByMode(rawFunc, resolver)
+
+        // 1. Symbols bottom row MUST include 1234 (Numpad) and D-Pad, while Main does NOT
+        val alphaRow1 = byMode[FunctionalRowMode.ALPHABET].orEmpty()
+        val symRow1 = byMode[FunctionalRowMode.SYMBOLS].orEmpty()
+        assertFalse(alphaRow1.any { it.role == BottomKeyRole.NUMPAD }, "Main bottom row must not contain Numpad")
+        assertFalse(alphaRow1.any { it.role == BottomKeyRole.DPAD }, "Main bottom row must not contain D-Pad")
+        assertTrue(symRow1.any { it.role == BottomKeyRole.NUMPAD }, "Symbols bottom row must contain 1234 Numpad")
+        assertTrue(symRow1.any { it.role == BottomKeyRole.DPAD }, "Symbols bottom row must contain D-Pad")
+
+        val initial = VisualLayoutSerializer.loadFromLayout(
+            rawMain,
+            Locale.US,
+            resolver,
+            bottomKeys = row0 + alphaRow1,
+            baseLayoutName = "qwerty",
+            bottomKeysByMode = byMode,
+        )
+        val ctrl = VisualLayoutStudioController(initial, resolver)
+
+        // 2. Resize a Main key to 1.7x, and on Main bottom row resize Comma to 1.5x, Period to 1.6x, and insert Clipboard
+        val firstMainKeyId = ctrl.state.rows[0].keys[0].id
+        ctrl.selectKey(firstMainKeyId)
+        ctrl.setSelectedKeyWidth(1.7f)
+
+        val commaId = ctrl.state.row1FunctionalKeys(FunctionalRowMode.ALPHABET).first { it.role == BottomKeyRole.COMMA }.id
+        ctrl.selectBottomKey(commaId)
+        ctrl.setSelectedBottomKeyWidth(1.5f)
+
+        val periodId = ctrl.state.row1FunctionalKeys(FunctionalRowMode.ALPHABET).first { it.role == BottomKeyRole.PERIOD }.id
+        ctrl.selectBottomKey(periodId)
+        ctrl.setSelectedBottomKeyWidth(1.6f)
+        assertTrue(ctrl.insertBottomFromPalette(1, PaletteDragItem("clipboard", VisualKeyType.ACTION, KeyCode.CLIPBOARD)))
+
+        // Symbols bottom row must remain 100% untouched in controller
+        val symRowAfterAlphaEdit = ctrl.state.row1FunctionalKeys(FunctionalRowMode.SYMBOLS)
+        assertEquals(symRow1.size, symRowAfterAlphaEdit.size)
+        assertTrue(symRowAfterAlphaEdit.any { it.role == BottomKeyRole.NUMPAD })
+        assertTrue(symRowAfterAlphaEdit.any { it.role == BottomKeyRole.DPAD })
+        assertEquals(1.0f, symRowAfterAlphaEdit.first { it.role == BottomKeyRole.PERIOD }.width, 0.001f)
+        assertEquals(1.0f, symRowAfterAlphaEdit.first { it.role == BottomKeyRole.COMMA }.width, 0.001f)
+
+        // 3. Compile both Main & Functional JSON and verify 100% width & mode round-trip on re-open
+        val compiledMain = VisualLayoutSerializer.compileToHeliBoardJson(ctrl.state)
+        val compiledFunc = FunctionalLayoutSerializer.compileFunctionalJsonByMode(
+            rawFunc,
+            ctrl.state.row0FunctionalKeys(),
+            ctrl.state.effectiveBottomKeysByMode(),
+        )
+        assertTrue(LayoutUtilsCustom.checkLayout(compiledMain, latinIME), "Compiled main JSON must pass checkLayout")
+        assertTrue(LayoutUtilsCustom.checkLayout(compiledFunc, latinIME), "Compiled per-mode functional JSON must pass checkLayout")
+
+        val (reloadedRow0, reloadedByMode) = FunctionalLayoutSerializer.loadBottomRowsByMode(compiledFunc, resolver)
+        val reloadedMain = VisualLayoutSerializer.loadFromLayout(
+            compiledMain,
+            Locale.US,
+            resolver,
+            bottomKeys = reloadedRow0 + reloadedByMode[FunctionalRowMode.ALPHABET].orEmpty(),
+            baseLayoutName = "custom_main",
+            bottomKeysByMode = reloadedByMode,
+        )
+        assertEquals(1.7f, reloadedMain.rows[0].keys[0].width, 0.001f)
+        val reloadedAlpha = reloadedByMode[FunctionalRowMode.ALPHABET].orEmpty()
+        assertEquals(1.5f, reloadedAlpha.first { it.role == BottomKeyRole.COMMA }.width, 0.001f)
+        assertEquals(1.6f, reloadedAlpha.first { it.role == BottomKeyRole.PERIOD }.width, 0.001f)
+        assertTrue(reloadedAlpha.any { it.configFor(BottomRowContext.NORMAL).label == "clipboard" })
+
+        val reloadedSym = reloadedByMode[FunctionalRowMode.SYMBOLS].orEmpty()
+        assertTrue(reloadedSym.any { it.role == BottomKeyRole.NUMPAD })
+        assertTrue(reloadedSym.any { it.role == BottomKeyRole.DPAD })
+        assertEquals(1.0f, reloadedSym.first { it.role == BottomKeyRole.COMMA }.width, 0.001f)
+        assertEquals(1.0f, reloadedSym.first { it.role == BottomKeyRole.PERIOD }.width, 0.001f)
+        assertFalse(reloadedSym.any { it.configFor(BottomRowContext.NORMAL).label == "clipboard" })
+
+        // Re-opening saved layout must start clean (not falsely dirty!)
+        val reopenedCtrl = VisualLayoutStudioController(reloadedMain, resolver)
+        assertFalse(reopenedCtrl.isDirty, "Freshly re-opened saved layout must start clean")
+        assertFalse(reopenedCtrl.isBottomRowDirty, "Freshly re-opened saved functional layout must start clean")
+
+        // 4. Parse through real KeyboardLayoutSet for both ELEMENT_ALPHABET and ELEMENT_SYMBOLS
+        val funcCustomName = LayoutUtilsCustom.getLayoutName("test_per_mode_func", LayoutType.FUNCTIONAL)
+        val funcFile = LayoutUtilsCustom.getLayoutFile(funcCustomName, LayoutType.FUNCTIONAL, latinIME)
+        try {
+            funcFile.parentFile?.mkdirs()
+            funcFile.writeText(compiledFunc)
+            LayoutUtilsCustom.onLayoutFileChanged()
+            LayoutParser.clearCache()
+
+            val customSubtype = enSubtype.withLayout(LayoutType.FUNCTIONAL, funcCustomName)
+            val richSubtype = com.macboard.keyboard.latin.RichInputMethodSubtype.get(
+                customSubtype.toAdditionalSubtype()
+            )
+            val editorInfo = android.view.inputmethod.EditorInfo().apply {
+                inputType = android.text.InputType.TYPE_CLASS_TEXT
+            }
+            val layoutSet = KeyboardLayoutSet.Builder(latinIME, editorInfo)
+                .setKeyboardGeometry(1080, 600)
+                .setSubtype(richSubtype)
+                .build()
+
+            val alphaKb = layoutSet.getKeyboard(KeyboardId.ELEMENT_ALPHABET)
+            assertTrue(alphaKb.sortedKeys.any { it.code == KeyCode.CLIPBOARD }, "Main keyboard must have added Clipboard key")
+            assertFalse(alphaKb.sortedKeys.any { it.code == KeyCode.NUMPAD }, "Main keyboard must not have Symbols Numpad key")
+
+            val symKb = layoutSet.getKeyboard(KeyboardId.ELEMENT_SYMBOLS)
+            assertTrue(symKb.sortedKeys.any { it.code == KeyCode.NUMPAD }, "Symbols keyboard must still have 1234 Numpad key")
+            assertTrue(symKb.sortedKeys.any { it.code == KeyCode.DPAD }, "Symbols keyboard must still have D-Pad key")
+            assertFalse(symKb.sortedKeys.any { it.code == KeyCode.CLIPBOARD }, "Main's Clipboard key must NOT leak into Symbols")
+        } finally {
+            funcFile.delete()
+            LayoutUtilsCustom.onLayoutFileChanged()
+            LayoutParser.clearCache()
+        }
+    }
 }
+
 

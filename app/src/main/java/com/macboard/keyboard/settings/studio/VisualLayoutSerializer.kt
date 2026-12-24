@@ -44,6 +44,7 @@ object VisualLayoutSerializer {
         popupResolver: PopupSourceResolver? = null,
         bottomKeys: List<VisualBottomKey> = emptyList(),
         baseLayoutName: String = "",
+        bottomKeysByMode: Map<FunctionalRowMode, List<VisualBottomKey>> = emptyMap(),
     ): VisualLayoutState {
         val trimmed = rawContent.trimStart()
         val parsedRows: List<List<VisualKey>> = if (trimmed.startsWith("[") || trimmed.startsWith("//")) {
@@ -76,6 +77,7 @@ object VisualLayoutSerializer {
             rows = rows,
             selectedKeyId = firstKeyId,
             bottomKeys = bottomKeys,
+            bottomKeysByMode = bottomKeysByMode,
             baseLayoutName = baseLayoutName,
         )
     }

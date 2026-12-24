@@ -37,8 +37,10 @@ class VisualLayoutStudioController(
     val hasContentEdits: Boolean
         get() = state.rows != (baselineRowsByBaseName[state.baseLayoutName] ?: initialState.rows)
     val isMainDirty: Boolean get() = hasSwitchedBaseLayout || hasContentEdits
-    val isBottomRowDirty: Boolean get() = state.bottomKeys != initialState.bottomKeys || state.hasBottomRowEdits()
-    val isDirty: Boolean get() = isMainDirty || state.bottomKeys != initialState.bottomKeys
+    val isBottomRowDirty: Boolean
+        get() = state.bottomKeys != initialState.bottomKeys ||
+            state.bottomKeysByMode != initialState.bottomKeysByMode
+    val isDirty: Boolean get() = isMainDirty || isBottomRowDirty
 
     /**
      * Switches this controller to another preset or existing custom layout, recording its unmodified
@@ -74,14 +76,40 @@ class VisualLayoutStudioController(
     }
 
     /**
-     * Replaces functional keys from in-Studio Code Editor (`</>` -> Apply), pushing onto Undo/Redo.
+     * Replaces functional keys (Row 0 + per-mode Row 1) from in-Studio Code Editor (`</>` -> Apply).
+     */
+    fun applyParsedFunctionalKeysByMode(
+        row0Keys: List<VisualBottomKey>,
+        byMode: Map<FunctionalRowMode, List<VisualBottomKey>>,
+    ): Boolean {
+        val alphaRow1 = byMode[FunctionalRowMode.ALPHABET].orEmpty()
+        if (alphaRow1.isEmpty()) return false
+        val newBottomKeys = row0Keys + alphaRow1
+        val allIds = (newBottomKeys + byMode.values.flatten()).mapTo(HashSet()) { it.id }
+        val keepSelected = state.selectedBottomKeyId?.takeIf { it in allIds }
+        commit(
+            state.copy(
+                bottomKeys = newBottomKeys,
+                bottomKeysByMode = byMode,
+                selectedBottomKeyId = keepSelected,
+            )
+        )
+        return true
+    }
+
+    /**
+     * Backwards-compatible functional key replacement for single-list callers.
      */
     fun applyParsedFunctionalKeys(newFunctionalKeys: List<VisualBottomKey>): Boolean {
         if (newFunctionalKeys.none { it.functionalRow == 1 }) return false
+        val row0 = newFunctionalKeys.filter { it.functionalRow == 0 }
+        val row1 = newFunctionalKeys.filter { it.functionalRow == 1 }
+        val updatedByMode = state.effectiveBottomKeysByMode() + (state.activeFunctionalMode to row1)
         val keepSelected = state.selectedBottomKeyId?.takeIf { id -> newFunctionalKeys.any { it.id == id } }
         commit(
             state.copy(
-                bottomKeys = newFunctionalKeys,
+                bottomKeys = row0 + (updatedByMode[FunctionalRowMode.ALPHABET] ?: row1),
+                bottomKeysByMode = updatedByMode,
                 selectedBottomKeyId = keepSelected,
             )
         )
@@ -117,11 +145,11 @@ class VisualLayoutStudioController(
 
     /**
      * Inserts a brand-new key dragged directly from the top palette into Row 1 (Bottom Functional
-     * Row) at [insertRow1Index], marking ONLY `LayoutType.FUNCTIONAL` dirty.
+     * Row) of the active [FunctionalRowMode] at [insertRow1Index], marking ONLY `LayoutType.FUNCTIONAL` dirty.
      */
     fun insertBottomFromPalette(insertRow1Index: Int, item: PaletteDragItem): Boolean {
-        val row0 = state.bottomKeys.filter { it.functionalRow == 0 }
-        val row1 = state.bottomKeys.filter { it.functionalRow == 1 }.toMutableList()
+        val mode = state.activeFunctionalMode
+        val row1 = state.row1FunctionalKeys(mode).toMutableList()
         if (row1.size >= MAX_KEYS_PER_ROW) return false
         val clampedIdx = insertRow1Index.coerceIn(0, row1.size)
         val newKey = VisualBottomKey(
@@ -145,8 +173,18 @@ class VisualLayoutStudioController(
             ),
         )
         row1.add(clampedIdx, newKey)
-        commit(state.copy(bottomKeys = row0 + row1, selectedKeyId = null, selectedBottomKeyId = newKey.id))
+        commitModeRow1(mode, row1, selectedBottomId = newKey.id)
         return true
+    }
+
+    fun setActiveFunctionalMode(mode: FunctionalRowMode) {
+        if (state.activeFunctionalMode == mode) return
+        val selected = state.selectedBottomKey()
+        val keepSelection = selected != null && selected.functionalRow == 0
+        state = state.copy(
+            activeFunctionalMode = mode,
+            selectedBottomKeyId = if (keepSelection) state.selectedBottomKeyId else null,
+        )
     }
 
     fun selectKey(keyId: String) {
@@ -156,7 +194,9 @@ class VisualLayoutStudioController(
     }
 
     fun selectBottomKey(bottomKeyId: String) {
-        if (state.bottomKeys.any { it.id == bottomKeyId }) {
+        val exists = state.bottomKeys.any { it.id == bottomKeyId } ||
+            state.bottomKeysByMode.values.any { list -> list.any { it.id == bottomKeyId } }
+        if (exists) {
             state = state.copy(selectedKeyId = null, selectedBottomKeyId = bottomKeyId)
         }
     }
@@ -302,8 +342,8 @@ class VisualLayoutStudioController(
     fun addBottomKeyAfterSelected(): Boolean {
         val selected = state.selectedBottomKey() ?: return false
         if (selected.functionalRow != 1) return false
-        val row0 = state.bottomKeys.filter { it.functionalRow == 0 }
-        val row1 = state.bottomKeys.filter { it.functionalRow == 1 }.toMutableList()
+        val mode = state.activeFunctionalMode
+        val row1 = state.row1FunctionalKeys(mode).toMutableList()
         if (row1.size >= MAX_KEYS_PER_ROW) return false
         val idx = row1.indexOfFirst { it.id == selected.id }
         if (idx < 0) return false
@@ -328,21 +368,21 @@ class VisualLayoutStudioController(
             ),
         )
         row1.add(idx + 1, newKey)
-        commit(state.copy(bottomKeys = row0 + row1, selectedKeyId = null, selectedBottomKeyId = newKey.id))
+        commitModeRow1(mode, row1, selectedBottomId = newKey.id)
         return true
     }
 
     fun deleteSelectedBottomKey(): Boolean {
         val selected = state.selectedBottomKey() ?: return false
         if (selected.functionalRow != 1) return false
-        val row0 = state.bottomKeys.filter { it.functionalRow == 0 }
-        val row1 = state.bottomKeys.filter { it.functionalRow == 1 }.toMutableList()
+        val mode = state.activeFunctionalMode
+        val row1 = state.row1FunctionalKeys(mode).toMutableList()
         if (row1.size <= 1) return false
         val idx = row1.indexOfFirst { it.id == selected.id }
         if (idx < 0) return false
         row1.removeAt(idx)
         val nextId = row1.getOrNull(idx.coerceAtMost(row1.lastIndex))?.id
-        commit(state.copy(bottomKeys = row0 + row1, selectedKeyId = null, selectedBottomKeyId = nextId))
+        commitModeRow1(mode, row1, selectedBottomId = nextId)
         return true
     }
 
@@ -350,7 +390,8 @@ class VisualLayoutStudioController(
         if (dx == 0) return false
         val selected = state.selectedBottomKey() ?: return false
         if (selected.functionalRow != 1) return false
-        val row1 = state.bottomKeys.filter { it.functionalRow == 1 }
+        val mode = state.activeFunctionalMode
+        val row1 = state.row1FunctionalKeys(mode)
         val idx = row1.indexOfFirst { it.id == selected.id }
         if (idx < 0) return false
         val target = (idx + dx).coerceIn(0, row1.lastIndex)
@@ -359,15 +400,15 @@ class VisualLayoutStudioController(
     }
 
     fun moveBottomKeyTo(sourceBottomKeyId: String, targetRow1Index: Int): Boolean {
-        val row0 = state.bottomKeys.filter { it.functionalRow == 0 }
-        val row1 = state.bottomKeys.filter { it.functionalRow == 1 }.toMutableList()
+        val mode = state.activeFunctionalMode
+        val row1 = state.row1FunctionalKeys(mode).toMutableList()
         val srcIdx = row1.indexOfFirst { it.id == sourceBottomKeyId }
         if (srcIdx < 0) return false
         val clampedTarget = targetRow1Index.coerceIn(0, row1.lastIndex)
         if (clampedTarget == srcIdx) return false
         val moved = row1.removeAt(srcIdx)
         row1.add(clampedTarget, moved)
-        commit(state.copy(bottomKeys = row0 + row1, selectedKeyId = null, selectedBottomKeyId = moved.id))
+        commitModeRow1(mode, row1, selectedBottomId = moved.id)
         return true
     }
 
@@ -460,16 +501,63 @@ class VisualLayoutStudioController(
         mutateSelectedBottomKey { key -> key.resetToDefault() }
     }
 
+    private fun commitModeRow1(
+        mode: FunctionalRowMode,
+        newRow1: List<VisualBottomKey>,
+        selectedBottomId: String? = state.selectedBottomKeyId,
+    ) {
+        val row0 = state.row0FunctionalKeys()
+        val updatedByMode = state.effectiveBottomKeysByMode() + (mode to newRow1)
+        val newBottomKeys = if (mode == FunctionalRowMode.ALPHABET) row0 + newRow1 else state.bottomKeys
+        commit(
+            state.copy(
+                bottomKeys = newBottomKeys,
+                bottomKeysByMode = updatedByMode,
+                selectedKeyId = null,
+                selectedBottomKeyId = selectedBottomId,
+            )
+        )
+    }
+
     private fun mutateSelectedBottomKey(transform: (VisualBottomKey) -> VisualBottomKey) {
         val targetId = state.selectedBottomKeyId ?: return
-        val idx = state.bottomKeys.indexOfFirst { it.id == targetId }
-        if (idx < 0) return
-        val oldKey = state.bottomKeys[idx]
-        val newKey = transform(oldKey)
-        if (newKey == oldKey) return
-        val newList = state.bottomKeys.toMutableList()
-        newList[idx] = newKey
-        commit(state.copy(bottomKeys = newList))
+        // Check Row 0 first (shared Shift / Delete side keys)
+        val row0Idx = state.bottomKeys.indexOfFirst { it.id == targetId && it.functionalRow == 0 }
+        if (row0Idx >= 0) {
+            val oldKey = state.bottomKeys[row0Idx]
+            val newKey = transform(oldKey)
+            if (newKey == oldKey) return
+            val newList = state.bottomKeys.toMutableList()
+            newList[row0Idx] = newKey
+            commit(state.copy(bottomKeys = newList))
+            return
+        }
+        // Check active mode's Row 1 (or fallback search across all modes)
+        val mode = state.activeFunctionalMode
+        val activeRow1 = state.row1FunctionalKeys(mode)
+        val idxInActive = activeRow1.indexOfFirst { it.id == targetId }
+        if (idxInActive >= 0) {
+            val oldKey = activeRow1[idxInActive]
+            val newKey = transform(oldKey)
+            if (newKey == oldKey) return
+            val updated = activeRow1.toMutableList()
+            updated[idxInActive] = newKey
+            commitModeRow1(mode, updated, selectedBottomId = targetId)
+            return
+        }
+        for (m in FunctionalRowMode.entries) {
+            val list = state.row1FunctionalKeys(m)
+            val idx = list.indexOfFirst { it.id == targetId }
+            if (idx >= 0) {
+                val oldKey = list[idx]
+                val newKey = transform(oldKey)
+                if (newKey == oldKey) return
+                val updated = list.toMutableList()
+                updated[idx] = newKey
+                commitModeRow1(m, updated, selectedBottomId = targetId)
+                return
+            }
+        }
     }
 
     // ── Phase 2: Multi-Source Per-Key Popup & Hint Operations ───────────────
