@@ -24,14 +24,130 @@ class VisualLayoutStudioController(
     var state: VisualLayoutState = initialState
         private set
 
+    private val baselineRowsByBaseName = mutableMapOf<String, List<VisualKeyRow>>(
+        initialState.baseLayoutName to initialState.rows
+    )
     private val undoStack = ArrayDeque<VisualLayoutState>()
     private val redoStack = ArrayDeque<VisualLayoutState>()
 
     val canUndo: Boolean get() = undoStack.isNotEmpty()
     val canRedo: Boolean get() = redoStack.isNotEmpty()
-    val isMainDirty: Boolean get() = state.rows != initialState.rows
+    val selectedBaseLayoutName: String get() = state.baseLayoutName
+    val hasSwitchedBaseLayout: Boolean get() = state.baseLayoutName != initialState.baseLayoutName
+    val hasContentEdits: Boolean
+        get() = state.rows != (baselineRowsByBaseName[state.baseLayoutName] ?: initialState.rows)
+    val isMainDirty: Boolean get() = hasSwitchedBaseLayout || hasContentEdits
     val isBottomRowDirty: Boolean get() = state.bottomKeys != initialState.bottomKeys || state.hasBottomRowEdits()
     val isDirty: Boolean get() = isMainDirty || state.bottomKeys != initialState.bottomKeys
+
+    /**
+     * Switches this controller to another preset or existing custom layout, recording its unmodified
+     * rows as the new baseline so saving unmodified simply binds that layout without cloning it.
+     */
+    fun switchBaseLayout(newBaseLayoutName: String, newRows: List<VisualKeyRow>): Boolean {
+        if (newRows.isEmpty()) return false
+        baselineRowsByBaseName[newBaseLayoutName] = newRows
+        commit(
+            state.copy(
+                rows = newRows,
+                selectedKeyId = newRows.firstOrNull()?.keys?.firstOrNull()?.id,
+                selectedBottomKeyId = null,
+                baseLayoutName = newBaseLayoutName,
+            )
+        )
+        return true
+    }
+
+    /**
+     * Replaces content rows from in-Studio Code Editor (`</>` -> Apply), pushing onto Undo/Redo.
+     */
+    fun applyParsedRows(newRows: List<VisualKeyRow>): Boolean {
+        if (newRows.isEmpty()) return false
+        commit(
+            state.copy(
+                rows = newRows,
+                selectedKeyId = newRows.firstOrNull()?.keys?.firstOrNull()?.id,
+                selectedBottomKeyId = null,
+            )
+        )
+        return true
+    }
+
+    /**
+     * Replaces functional keys from in-Studio Code Editor (`</>` -> Apply), pushing onto Undo/Redo.
+     */
+    fun applyParsedFunctionalKeys(newFunctionalKeys: List<VisualBottomKey>): Boolean {
+        if (newFunctionalKeys.none { it.functionalRow == 1 }) return false
+        val keepSelected = state.selectedBottomKeyId?.takeIf { id -> newFunctionalKeys.any { it.id == id } }
+        commit(
+            state.copy(
+                bottomKeys = newFunctionalKeys,
+                selectedBottomKeyId = keepSelected,
+            )
+        )
+        return true
+    }
+
+    /**
+     * Inserts a brand-new key dragged directly from the top palette (`Tools`, `Emojis`, `Unicodes`)
+     * into content row [rowIndex] at [insertIndex], selecting it and pushing onto Undo/Redo.
+     */
+    fun insertFromPalette(rowIndex: Int, insertIndex: Int, item: PaletteDragItem): Boolean {
+        val targetRow = state.rows.getOrNull(rowIndex) ?: return false
+        if (targetRow.keys.size >= MAX_KEYS_PER_ROW) return false
+        val clampedIdx = insertIndex.coerceIn(0, targetRow.keys.size)
+        val popups = if (item.keyType == VisualKeyType.CHARACTER) {
+            popupResolver?.resolveDefaultsForKey(item.label, rowIndex, clampedIdx) ?: VisualKeyPopups()
+        } else VisualKeyPopups()
+        val newKey = VisualKey(
+            label = item.label,
+            keyCode = item.keyCode,
+            width = 1.0f,
+            keyType = item.keyType,
+            popups = popups,
+            contentEdited = true,
+        )
+        val newKeys = targetRow.keys.toMutableList()
+        newKeys.add(clampedIdx, newKey)
+        val newRows = state.rows.toMutableList()
+        newRows[rowIndex] = targetRow.copy(keys = newKeys)
+        commit(state.copy(rows = newRows, selectedKeyId = newKey.id, selectedBottomKeyId = null))
+        return true
+    }
+
+    /**
+     * Inserts a brand-new key dragged directly from the top palette into Row 1 (Bottom Functional
+     * Row) at [insertRow1Index], marking ONLY `LayoutType.FUNCTIONAL` dirty.
+     */
+    fun insertBottomFromPalette(insertRow1Index: Int, item: PaletteDragItem): Boolean {
+        val row0 = state.bottomKeys.filter { it.functionalRow == 0 }
+        val row1 = state.bottomKeys.filter { it.functionalRow == 1 }.toMutableList()
+        if (row1.size >= MAX_KEYS_PER_ROW) return false
+        val clampedIdx = insertRow1Index.coerceIn(0, row1.size)
+        val newKey = VisualBottomKey(
+            role = BottomKeyRole.OTHER,
+            functionalRow = 1,
+            width = 1.0f,
+            defaultWidth = 1.0f,
+            widthEdited = false,
+            supportsContexts = false,
+            contexts = mapOf(
+                BottomRowContext.NORMAL to BottomRowContextConfig(
+                    label = item.label,
+                    keyType = item.keyType,
+                    labelEdited = true,
+                    popups = emptyList(),
+                    popupsEdited = false,
+                    defaultLabel = item.label,
+                    defaultKeyType = item.keyType,
+                    defaultPopups = emptyList(),
+                )
+            ),
+        )
+        row1.add(clampedIdx, newKey)
+        commit(state.copy(bottomKeys = row0 + row1, selectedKeyId = null, selectedBottomKeyId = newKey.id))
+        return true
+    }
 
     fun selectKey(keyId: String) {
         if (state.findKeyPosition(keyId) != null) {

@@ -128,8 +128,21 @@ enum class StudioPage {
 }
 
 /**
+ * Drag payload for direct palette-to-keyboard insertion from Tools, Emojis, or Unicodes.
+ */
+data class PaletteDragItem(
+    val label: String,
+    val keyType: VisualKeyType,
+    val keyCode: Int? = null,
+    val displayCap: String = label,
+    @param:DrawableRes val iconResId: Int? = null,
+    val iconRotationDegrees: Float = 0f,
+)
+
+/**
  * Pure-Kotlin helper ("watching eye") that determines the exact set of [LayoutType]s modified
- * across the Studio session so Save only writes and binds the layouts that actually changed.
+ * across the Studio session (including switching a page's active preset OR editing its content)
+ * so Save only writes/binds the layouts that actually changed.
  */
 object StudioDirtyTracker {
     fun dirtyLayoutTypes(
@@ -358,6 +371,7 @@ data class VisualLayoutState(
     val bottomKeys: List<VisualBottomKey> = emptyList(),
     val selectedBottomKeyId: String? = null,
     val activeBottomContext: BottomRowContext = BottomRowContext.NORMAL,
+    val baseLayoutName: String = "",
 ) {
     fun findKeyPosition(keyId: String?): Pair<Int, Int>? {
         if (keyId == null) return null

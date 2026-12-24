@@ -332,6 +332,9 @@
     <string name="visual_studio_page_dpad">D-Pad</string>
     <string name="visual_studio_page_numpad_landscape">Numpad (landscape)</string>
     <string name="visual_studio_saved_layouts">Saved: %s</string>
+    <string name="visual_studio_code_invalid">Invalid JSON layout. Please check syntax.</string>
+    <string name="visual_studio_code_page_tab">Page JSON</string>
+    <string name="visual_studio_code_functional_tab">Functional JSON</string>
     <string name="visual_studio_placeholder">Placeholder</string>
     <!-- Preferences item and dialog title for backup and restore -->
     <string name="backup_restore_title">Backup and restore</string>

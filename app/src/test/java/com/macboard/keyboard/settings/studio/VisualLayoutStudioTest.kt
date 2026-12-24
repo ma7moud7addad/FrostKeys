@@ -787,4 +787,100 @@ class VisualLayoutStudioTest {
         assertEquals(enSubtype.layoutName(LayoutType.FUNCTIONAL), updatedSubtype.layoutName(LayoutType.FUNCTIONAL))
         assertEquals(enSubtype.layoutName(LayoutType.SYMBOLS), updatedSubtype.layoutName(LayoutType.SYMBOLS))
     }
+
+    @Test fun inStudioCodeApplyPaletteDropAndPresetSwitchingWorkCleanly() {
+        val arLocale = Locale("ar")
+        val arSubtype = com.macboard.keyboard.latin.utils.SubtypeSettings
+            .getResourceSubtypesForLocale(arLocale).first().toSettingsSubtype()
+        val resolver = PopupSourceResolver.create(latinIME, arLocale, arSubtype)
+        val rawArabic = LayoutUtils.getContent(LayoutType.MAIN, "arabic", latinIME)
+        val rawHijai = LayoutUtils.getContent(LayoutType.MAIN, "arabic_hijai", latinIME)
+        val rawFunc = LayoutUtils.getContent(LayoutType.FUNCTIONAL, "functional_keys_arabic", latinIME)
+
+        val mainCtrl = VisualLayoutStudioController(
+            VisualLayoutSerializer.loadFromLayout(
+                rawArabic,
+                arLocale,
+                resolver,
+                FunctionalLayoutSerializer.loadBottomRow(rawFunc, resolver),
+                baseLayoutName = "arabic",
+            ),
+            resolver,
+        )
+
+        // 1. Preset switching via active page chip dropdown (arabic -> arabic_hijai)
+        val hijaiState = VisualLayoutSerializer.loadFromLayout(
+            rawHijai, arLocale, resolver, baseLayoutName = "arabic_hijai"
+        )
+        assertTrue(mainCtrl.switchBaseLayout("arabic_hijai", hijaiState.rows))
+        assertEquals("arabic_hijai", mainCtrl.selectedBaseLayoutName)
+        assertTrue(mainCtrl.hasSwitchedBaseLayout, "Switching preset must set hasSwitchedBaseLayout")
+        assertFalse(mainCtrl.hasContentEdits, "Unmodified preset switch must NOT mark hasContentEdits (Smart Save binds directly)")
+        assertTrue(mainCtrl.isMainDirty, "Main must be dirty so Save binds the newly selected preset")
+        assertFalse(mainCtrl.isBottomRowDirty, "Switching Main preset must not dirty Functional")
+
+        // Editing after switching flips hasContentEdits -> true (Save will compile a custom file)
+        mainCtrl.assignCharacter("پ")
+        assertTrue(mainCtrl.hasContentEdits, "Editing after preset switch must set hasContentEdits = true")
+
+        // Undo reverts the edit (back to unmodified arabic_hijai) and second Undo reverts back to arabic
+        assertTrue(mainCtrl.undo())
+        assertFalse(mainCtrl.hasContentEdits)
+        assertTrue(mainCtrl.hasSwitchedBaseLayout)
+        assertTrue(mainCtrl.undo())
+        assertEquals("arabic", mainCtrl.selectedBaseLayoutName)
+        assertFalse(mainCtrl.isMainDirty)
+
+        // 2. Direct Palette-to-Keyboard drag-and-drop insertion into a content row
+        val row0Before = mainCtrl.state.rows[0].keys.size
+        val emojiDrop = PaletteDragItem(label = "🔥", keyType = VisualKeyType.EMOJI)
+        assertTrue(mainCtrl.insertFromPalette(rowIndex = 0, insertIndex = 2, item = emojiDrop))
+        assertEquals(row0Before + 1, mainCtrl.state.rows[0].keys.size)
+        assertEquals("🔥", mainCtrl.state.rows[0].keys[2].label)
+        assertEquals(mainCtrl.state.rows[0].keys[2].id, mainCtrl.state.selectedKeyId)
+        assertTrue(mainCtrl.isMainDirty)
+        assertFalse(mainCtrl.isBottomRowDirty, "Content-row palette drop must NOT dirty Functional")
+        assertTrue(mainCtrl.undo())
+        assertEquals(row0Before, mainCtrl.state.rows[0].keys.size)
+        assertFalse(mainCtrl.isMainDirty)
+
+        // 3. Direct Palette-to-Keyboard drag-and-drop insertion into Bottom Functional Row
+        val row1Before = mainCtrl.state.bottomKeys.count { it.functionalRow == 1 }
+        val toolDrop = PaletteDragItem(label = "clipboard", keyType = VisualKeyType.ACTION, keyCode = KeyCode.CLIPBOARD)
+        assertTrue(mainCtrl.insertBottomFromPalette(insertRow1Index = 1, item = toolDrop))
+        val row1After = mainCtrl.state.bottomKeys.filter { it.functionalRow == 1 }
+        assertEquals(row1Before + 1, row1After.size)
+        assertEquals("clipboard", row1After[1].configFor(BottomRowContext.NORMAL).label)
+        assertFalse(mainCtrl.isMainDirty, "Bottom-row palette drop must NOT dirty Main")
+        assertTrue(mainCtrl.isBottomRowDirty, "Bottom-row palette drop must mark ONLY Functional dirty")
+        assertTrue(mainCtrl.undo())
+        assertEquals(row1Before, mainCtrl.state.bottomKeys.count { it.functionalRow == 1 })
+        assertFalse(mainCtrl.isBottomRowDirty)
+
+        // 4. In-Studio Code Editor (`</>` -> Apply) re-parses JSON directly into live visual state + Undo/Redo
+        val editedJson = """
+            [
+              [{"label":"ض"},{"label":"ص"},{"label":"ث"},{"label":"⭐"}],
+              [{"label":"ش"},{"label":"س"},{"label":"ي"}]
+            ]
+        """.trimIndent()
+        assertTrue(LayoutUtilsCustom.checkLayout(editedJson, latinIME))
+        val reparsed = VisualLayoutSerializer.loadFromLayout(
+            editedJson, arLocale, resolver, baseLayoutName = mainCtrl.selectedBaseLayoutName
+        )
+        assertTrue(mainCtrl.applyParsedRows(reparsed.rows))
+        assertEquals(2, mainCtrl.state.rows.size)
+        assertEquals("⭐", mainCtrl.state.rows[0].keys[3].label)
+        assertTrue(mainCtrl.hasContentEdits)
+        assertTrue(mainCtrl.undo())
+        assertFalse(mainCtrl.hasContentEdits)
+
+        // And Functional JSON Apply re-parses bottom keys cleanly
+        val compiledFunc = FunctionalLayoutSerializer.compileFunctionalJson(rawFunc, mainCtrl.state.bottomKeys)
+        assertTrue(LayoutUtilsCustom.checkLayout(compiledFunc, latinIME))
+        val reparsedFunc = FunctionalLayoutSerializer.loadBottomRow(compiledFunc, resolver)
+        assertTrue(mainCtrl.applyParsedFunctionalKeys(reparsedFunc))
+        assertTrue(mainCtrl.canUndo)
+    }
 }
+

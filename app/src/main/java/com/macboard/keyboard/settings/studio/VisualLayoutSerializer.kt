@@ -43,6 +43,7 @@ object VisualLayoutSerializer {
         @Suppress("UNUSED_PARAMETER") locale: Locale? = null,
         popupResolver: PopupSourceResolver? = null,
         bottomKeys: List<VisualBottomKey> = emptyList(),
+        baseLayoutName: String = "",
     ): VisualLayoutState {
         val trimmed = rawContent.trimStart()
         val parsedRows: List<List<VisualKey>> = if (trimmed.startsWith("[") || trimmed.startsWith("//")) {
@@ -75,6 +76,7 @@ object VisualLayoutSerializer {
             rows = rows,
             selectedKeyId = firstKeyId,
             bottomKeys = bottomKeys,
+            baseLayoutName = baseLayoutName,
         )
     }
 

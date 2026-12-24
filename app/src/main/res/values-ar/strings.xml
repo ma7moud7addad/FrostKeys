@@ -171,6 +171,9 @@
     <string name="visual_studio_page_dpad">لوحة الاتجاهات</string>
     <string name="visual_studio_page_numpad_landscape">لوحة الأرقام (أفقي)</string>
     <string name="visual_studio_saved_layouts">تم الحفظ: %s</string>
+    <string name="visual_studio_code_invalid">تخطيط JSON غير صالح. يرجى التحقق من الصيغة.</string>
+    <string name="visual_studio_code_page_tab">كود الصفحة</string>
+    <string name="visual_studio_code_functional_tab">كود الصف السفلي</string>
     <string name="visual_studio_placeholder">مسافة فارغة</string>
     <string name="show_hints">أظهِر تلميحات المفاتيح</string>
     <string name="select_input_method">"اختيار أسلوب الإدخال"</string>
