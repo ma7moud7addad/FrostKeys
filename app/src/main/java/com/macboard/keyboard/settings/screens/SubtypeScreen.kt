@@ -143,15 +143,27 @@ fun SubtypeScreen(
     var showKeyOrderDialog by remember { mutableStateOf(false) }
     var showHintOrderDialog by remember { mutableStateOf(false) }
     var showMorePopupsDialog by remember { mutableStateOf(false) }
+    var showMasterStudio by remember { mutableStateOf(false) }
+    var masterCodeEditor by remember { mutableStateOf<Triple<LayoutType, String, String?>?>(null) }
     val scrollState = rememberScrollState()
     val customMainLayouts = LayoutUtilsCustom.getLayoutFiles(LayoutType.MAIN, ctx, currentSubtype.locale).map { it.name }
     SearchScreen(
         onClickBack = onClickBack,
-        icon = { if (currentSubtype.isAdditionalSubtype(prefs)) DeleteButton {
-            SubtypeUtilsAdditional.removeAdditionalSubtype(ctx, currentSubtype.toAdditionalSubtype())
-            SubtypeSettings.removeEnabledSubtype(ctx, currentSubtype.toAdditionalSubtype())
-            onClickBack()
-        } },
+        icon = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { showMasterStudio = true }) {
+                    Icon(
+                        painterResource(R.drawable.ic_edit),
+                        contentDescription = stringResource(R.string.edit_layout),
+                    )
+                }
+                if (currentSubtype.isAdditionalSubtype(prefs)) DeleteButton {
+                    SubtypeUtilsAdditional.removeAdditionalSubtype(ctx, currentSubtype.toAdditionalSubtype())
+                    SubtypeSettings.removeEnabledSubtype(ctx, currentSubtype.toAdditionalSubtype())
+                    onClickBack()
+                }
+            }
+        },
         title = { Text(currentSubtype.toAdditionalSubtype().displayName()) },
         itemContent = { },
         filteredItems = { emptyList<String>() }
@@ -246,24 +258,11 @@ fun SubtypeScreen(
                 )
                 LayoutType.entries.forEach { type ->
                     if (type == LayoutType.MAIN) return@forEach
-                    val supportsStudio = type in setOf(
-                        LayoutType.SYMBOLS,
-                        LayoutType.MORE_SYMBOLS,
-                        LayoutType.FUNCTIONAL,
-                        LayoutType.NUMBER_ROW,
-                        LayoutType.NUMBER,
-                        LayoutType.NUMPAD,
-                        LayoutType.PHONE,
-                        LayoutType.PHONE_SYMBOLS,
-                        LayoutType.DPAD,
-                    )
                     WithSmallTitle(stringResource(type.displayNameId)) {
                         val explicitLayout = currentSubtype.layoutName(type)
                         val layout = explicitLayout ?: Settings.readDefaultLayoutName(type, prefs)
                         val defaultLayouts = LayoutUtils.getAvailableLayouts(type, ctx)
                         val customLayouts = LayoutUtilsCustom.getLayoutFiles(type, ctx).map { it.name }
-                        var studioSecondaryTarget by remember { mutableStateOf<String?>(null) }
-                        var codeSecondaryTarget by remember { mutableStateOf<Pair<String, String?>?>(null) }
                         DropDownField(
                             items = defaultLayouts + customLayouts,
                             selectedItem = layout,
@@ -285,76 +284,61 @@ fun SubtypeScreen(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(displayName)
-                                if (supportsStudio || LayoutUtilsCustom.isCustomLayout(it))
-                                    IconButton({
-                                        if (supportsStudio) studioSecondaryTarget = it
-                                        else codeSecondaryTarget = it to null
-                                    }) {
-                                        Icon(
-                                            painterResource(R.drawable.ic_edit),
-                                            stringResource(R.string.edit_layout)
-                                        )
-                                    }
                             }
-                        }
-                        if (studioSecondaryTarget != null) {
-                            val targetName = studioSecondaryTarget!!
-                            val startContent = runCatching {
-                                LayoutUtils.getContent(type, targetName, ctx)
-                            }.getOrDefault("")
-                            val startPage = when (type) {
-                                LayoutType.SYMBOLS -> StudioPage.SYMBOLS
-                                LayoutType.MORE_SYMBOLS -> StudioPage.MORE_SYMBOLS
-                                LayoutType.NUMBER_ROW -> StudioPage.NUMBER_ROW
-                                LayoutType.NUMBER -> StudioPage.NUMBER
-                                LayoutType.NUMPAD -> StudioPage.NUMPAD
-                                LayoutType.PHONE -> StudioPage.PHONE
-                                LayoutType.PHONE_SYMBOLS -> StudioPage.PHONE_SYMBOLS
-                                LayoutType.DPAD -> StudioPage.DPAD
-                                else -> StudioPage.MAIN
-                            }
-                            VisualLayoutStudioDialog(
-                                initialLayoutName = targetName,
-                                startContent = startContent,
-                                locale = currentSubtype.locale,
-                                subtype = currentSubtype,
-                                initialPage = startPage,
-                                initialSelectBottomRow = type == LayoutType.FUNCTIONAL,
-                                isNameValid = { it !in customLayouts },
-                                onDismissRequest = { studioSecondaryTarget = null },
-                                onOpenCodeEditor = { codeType, codeName, compiledJson, _ ->
-                                    studioSecondaryTarget = null
-                                    if (codeType == type) {
-                                        codeSecondaryTarget = codeName to compiledJson
-                                    } else {
-                                        codeSecondaryTarget = targetName to compiledJson
-                                    }
-                                },
-                                onSavedLayouts = { savedByType ->
-                                    var updated = currentSubtype
-                                    savedByType.forEach { (savedType, savedName) ->
-                                        updated = updated.withLayout(savedType, savedName)
-                                    }
-                                    if (updated != currentSubtype) setCurrentSubtype(updated)
-                                },
-                            )
-                        }
-                        if (codeSecondaryTarget != null) {
-                            val (codeName, codeStart) = codeSecondaryTarget!!
-                            LayoutEditDialog(
-                                onDismissRequest = { codeSecondaryTarget = null },
-                                layoutType = type,
-                                initialLayoutName = codeName,
-                                startContent = codeStart,
-                                isNameValid = if (LayoutUtilsCustom.isCustomLayout(codeName)) null else { { it !in customLayouts } },
-                                onEdited = { newName ->
-                                    setCurrentSubtype(currentSubtype.withLayout(type, newName))
-                                },
-                            )
                         }
                     }
                 }
             }
+        if (showMasterStudio) {
+            val activeMainName = currentSubtype.mainLayoutName() ?: SubtypeLocaleUtils.QWERTY
+            val activeMainContent = runCatching {
+                if (LayoutUtilsCustom.isCustomLayout(activeMainName)) {
+                    LayoutUtilsCustom.getLayoutFile(activeMainName, LayoutType.MAIN, ctx).readText()
+                } else {
+                    LayoutUtils.getContentWithPlus(activeMainName, currentSubtype.locale, ctx)
+                }
+            }.getOrDefault("")
+            VisualLayoutStudioDialog(
+                initialLayoutName = activeMainName,
+                startContent = activeMainContent,
+                locale = currentSubtype.locale,
+                subtype = currentSubtype,
+                initialPage = StudioPage.MAIN,
+                initialSelectBottomRow = false,
+                isNameValid = { it !in customMainLayouts },
+                onDismissRequest = { showMasterStudio = false },
+                onOpenCodeEditor = { codeType, codeName, compiledJson, _ ->
+                    showMasterStudio = false
+                    masterCodeEditor = Triple(codeType, codeName, compiledJson)
+                },
+                onSavedLayouts = { savedByType ->
+                    var updated = currentSubtype
+                    savedByType.forEach { (savedType, savedName) ->
+                        updated = updated.withLayout(savedType, savedName)
+                    }
+                    if (updated != currentSubtype) setCurrentSubtype(updated)
+                },
+            )
+        }
+        if (masterCodeEditor != null) {
+            val (editType, editName, editStart) = masterCodeEditor!!
+            val typeCustomLayouts = LayoutUtilsCustom.getLayoutFiles(
+                editType,
+                ctx,
+                if (editType == LayoutType.MAIN) currentSubtype.locale else null,
+            ).map { it.name }
+            LayoutEditDialog(
+                onDismissRequest = { masterCodeEditor = null },
+                layoutType = editType,
+                initialLayoutName = editName,
+                startContent = editStart,
+                locale = if (editType == LayoutType.MAIN) currentSubtype.locale else null,
+                isNameValid = if (LayoutUtilsCustom.isCustomLayout(editName)) null else { { it !in typeCustomLayouts } },
+                onEdited = { newName ->
+                    setCurrentSubtype(currentSubtype.withLayout(editType, newName))
+                },
+            )
+        }
         if (showSecondaryLocaleDialog)
             MultiListPickerDialog(
                 onDismissRequest = { showSecondaryLocaleDialog = false },
@@ -473,7 +457,6 @@ private fun MainLayoutRow(
     WithSmallTitle(stringResource(R.string.keyboard_layout_set)) {
         val appLayouts = LayoutUtils.getAvailableLayouts(LayoutType.MAIN, ctx, currentSubtype.locale)
         var showAddLayoutDialog by remember { mutableStateOf(false) }
-        var showVisualStudio: Pair<String, String?>? by remember { mutableStateOf(null) }
         var showLayoutEditDialog: Triple<LayoutType, String, String?>? by remember { mutableStateOf(null) }
         val layoutPicker = layoutFilePicker { content, name ->
             showLayoutEditDialog = Triple(LayoutType.MAIN, name ?: "new layout", content)
@@ -500,11 +483,8 @@ private fun MainLayoutRow(
                 modifier = Modifier.widthIn(min = 200.dp).fillMaxWidth()
             ) {
                 Text(SubtypeLocaleUtils.getLayoutDisplayNameInSystemLocale(it, currentSubtype.locale))
-                Row (verticalAlignment = Alignment.CenterVertically) {
-                    IconButton({ showVisualStudio = it to null }) { Icon(painterResource(R.drawable.ic_edit), stringResource(R.string.edit_layout)) }
-                    if (it in customLayouts)
-                        IconButton({ showLayoutDeleteDialog = true }) { Icon(painterResource(R.drawable.ic_bin), stringResource(R.string.delete)) }
-                }
+                if (it in customLayouts)
+                    IconButton({ showLayoutDeleteDialog = true }) { Icon(painterResource(R.drawable.ic_bin), stringResource(R.string.delete)) }
             }
             if (showLayoutDeleteDialog) {
                 val others = SubtypeSettings.getAdditionalSubtypes().filter { st -> st.mainLayoutName() == it }
@@ -527,33 +507,6 @@ private fun MainLayoutRow(
                     }
                 )
             }
-        }
-        if (showVisualStudio != null) {
-            val layoutName = showVisualStudio!!.first
-            val startContent = showVisualStudio?.second
-                ?: if (layoutName in appLayouts) LayoutUtils.getContentWithPlus(layoutName, currentSubtype.locale, ctx)
-                else LayoutUtilsCustom.getLayoutFile(layoutName, LayoutType.MAIN, ctx).readText()
-            VisualLayoutStudioDialog(
-                initialLayoutName = layoutName,
-                startContent = startContent,
-                locale = currentSubtype.locale,
-                subtype = currentSubtype,
-                initialPage = StudioPage.MAIN,
-                initialSelectBottomRow = false,
-                isNameValid = { it !in customLayouts },
-                onDismissRequest = { showVisualStudio = null },
-                onOpenCodeEditor = { codeType, codeName, compiledJson, _ ->
-                    showVisualStudio = null
-                    showLayoutEditDialog = Triple(codeType, codeName, compiledJson)
-                },
-                onSavedLayouts = { savedByType ->
-                    var updated = currentSubtype
-                    savedByType.forEach { (savedType, savedName) ->
-                        updated = updated.withLayout(savedType, savedName)
-                    }
-                    if (updated != currentSubtype) setCurrentSubtype(updated)
-                },
-            )
         }
         if (showLayoutEditDialog != null) {
             val (editType, layoutName, explicitStart) = showLayoutEditDialog!!

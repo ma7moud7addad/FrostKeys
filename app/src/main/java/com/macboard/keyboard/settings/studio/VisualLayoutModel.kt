@@ -102,6 +102,7 @@ enum class StudioPage {
     NUMBER_ROW,
     NUMBER,
     NUMPAD,
+    NUMPAD_LANDSCAPE,
     PHONE,
     PHONE_SYMBOLS,
     DPAD;
@@ -113,6 +114,7 @@ enum class StudioPage {
         NUMBER_ROW -> com.macboard.keyboard.latin.utils.LayoutType.NUMBER_ROW
         NUMBER -> com.macboard.keyboard.latin.utils.LayoutType.NUMBER
         NUMPAD -> com.macboard.keyboard.latin.utils.LayoutType.NUMPAD
+        NUMPAD_LANDSCAPE -> com.macboard.keyboard.latin.utils.LayoutType.NUMPAD_LANDSCAPE
         PHONE -> com.macboard.keyboard.latin.utils.LayoutType.PHONE
         PHONE_SYMBOLS -> com.macboard.keyboard.latin.utils.LayoutType.PHONE_SYMBOLS
         DPAD -> com.macboard.keyboard.latin.utils.LayoutType.DPAD
@@ -123,6 +125,23 @@ enum class StudioPage {
 
     fun takesBottomFunctionalRow(): Boolean =
         this == MAIN || this == SHIFT || this == SYMBOLS || this == MORE_SYMBOLS || this == DPAD
+}
+
+/**
+ * Pure-Kotlin helper ("watching eye") that determines the exact set of [LayoutType]s modified
+ * across the Studio session so Save only writes and binds the layouts that actually changed.
+ */
+object StudioDirtyTracker {
+    fun dirtyLayoutTypes(
+        mainController: VisualLayoutStudioController,
+        secondaryControllers: Map<com.macboard.keyboard.latin.utils.LayoutType, VisualLayoutStudioController>,
+    ): Set<com.macboard.keyboard.latin.utils.LayoutType> = buildSet {
+        if (mainController.isMainDirty) add(com.macboard.keyboard.latin.utils.LayoutType.MAIN)
+        if (mainController.isBottomRowDirty) add(com.macboard.keyboard.latin.utils.LayoutType.FUNCTIONAL)
+        for ((type, ctrl) in secondaryControllers) {
+            if (ctrl.isDirty) add(type)
+        }
+    }
 }
 
 enum class BottomRowContext(val jsonField: String) {

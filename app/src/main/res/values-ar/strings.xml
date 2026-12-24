@@ -169,6 +169,8 @@
     <string name="visual_studio_page_phone">الهاتف</string>
     <string name="visual_studio_page_phone_symbols">رموز الهاتف</string>
     <string name="visual_studio_page_dpad">لوحة الاتجاهات</string>
+    <string name="visual_studio_page_numpad_landscape">لوحة الأرقام (أفقي)</string>
+    <string name="visual_studio_saved_layouts">تم الحفظ: %s</string>
     <string name="visual_studio_placeholder">مسافة فارغة</string>
     <string name="show_hints">أظهِر تلميحات المفاتيح</string>
     <string name="select_input_method">"اختيار أسلوب الإدخال"</string>

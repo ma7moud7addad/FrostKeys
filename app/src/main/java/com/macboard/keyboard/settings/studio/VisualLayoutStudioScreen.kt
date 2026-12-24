@@ -98,6 +98,7 @@ import com.macboard.keyboard.latin.R
 import com.macboard.keyboard.latin.settings.Settings
 import com.macboard.keyboard.latin.settings.SettingsSubtype
 import com.macboard.keyboard.latin.utils.LayoutType
+import com.macboard.keyboard.latin.utils.LayoutType.Companion.displayNameId
 import com.macboard.keyboard.latin.utils.LayoutUtils
 import com.macboard.keyboard.latin.utils.LayoutUtilsCustom
 import com.macboard.keyboard.latin.utils.SubtypeLocaleUtils
@@ -121,6 +122,7 @@ private val STUDIO_SECONDARY_TYPES: List<LayoutType> = listOf(
     LayoutType.NUMBER_ROW,
     LayoutType.NUMBER,
     LayoutType.NUMPAD,
+    LayoutType.NUMPAD_LANDSCAPE,
     LayoutType.PHONE,
     LayoutType.PHONE_SYMBOLS,
     LayoutType.DPAD,
@@ -242,9 +244,10 @@ fun VisualLayoutStudioDialog(
     val effectiveController = if (selectedFunctionalKey != null) mainController else pageController
 
     val hasShiftLayer = remember(revision) { mainController.state.hasShiftLayer() }
-    val isAnyDirty = remember(revision) {
-        mainController.isDirty || secondaryControllers.values.any { it.isDirty }
+    val dirtyTypes = remember(revision) {
+        StudioDirtyTracker.dirtyLayoutTypes(mainController, secondaryControllers)
     }
+    val isAnyDirty = dirtyTypes.isNotEmpty()
 
     fun applyChange(action: () -> Unit) {
         action()
@@ -287,36 +290,40 @@ fun VisualLayoutStudioDialog(
     }
 
     fun saveAllLayouts(dismissAfter: Boolean): Boolean {
+        val toSave = StudioDirtyTracker.dirtyLayoutTypes(mainController, secondaryControllers)
+        if (toSave.isEmpty()) {
+            if (dismissAfter) onDismissRequest()
+            return true
+        }
+
         val saved = LinkedHashMap<LayoutType, String>()
         val baseLabel = layoutDisplayName.trim().ifEmpty { initialDisplayName }
-        val anySecondaryDirty = secondaryControllers.values.any { it.isDirty }
 
-        // 1. Main layout
-        if (mainController.isMainDirty || (primaryLayoutType == LayoutType.MAIN && !mainController.isBottomRowDirty && !anySecondaryDirty)) {
+        // 1. Main layout (ONLY if Main/Shift content rows changed)
+        if (LayoutType.MAIN in toSave) {
             val compiledMain = VisualLayoutSerializer.compileToHeliBoardJson(mainController.state)
             val savedMain = saveSingleLayout(LayoutType.MAIN, compiledMain, mainLayoutName, baseLabel) ?: return false
             saved[LayoutType.MAIN] = savedMain
         }
 
-        // 2. Functional layout (ONLY when user actually edited, reordered, added, or deleted functional keys!)
-        if (mainController.isBottomRowDirty) {
+        // 2. Functional layout (ONLY if Row 0/Row 1 functional keys changed)
+        if (LayoutType.FUNCTIONAL in toSave) {
             val compiledFunc = FunctionalLayoutSerializer.compileFunctionalJson(rawFunctionalContent, mainController.state.bottomKeys)
             val funcDisplay = if (primaryLayoutType == LayoutType.FUNCTIONAL) baseLabel else "${baseLabel}_functional"
             val savedFunc = saveSingleLayout(LayoutType.FUNCTIONAL, compiledFunc, functionalLayoutName, funcDisplay) ?: return false
             saved[LayoutType.FUNCTIONAL] = savedFunc
         }
 
-        // 3. Secondary layouts (save ONLY modified pages, or primary page if opened directly and saved)
+        // 3. Secondary layouts (ONLY the specific secondary LayoutTypes that were edited)
         for (type in STUDIO_SECONDARY_TYPES) {
+            if (type !in toSave) continue
             val ctrl = secondaryControllers[type] ?: continue
-            if (ctrl.isDirty || (primaryLayoutType == type && saved.isEmpty())) {
-                val compiled = VisualLayoutSerializer.compileToHeliBoardJson(ctrl.state)
-                val suffix = type.name.lowercase(Locale.US)
-                val display = if (primaryLayoutType == type) baseLabel else "${baseLabel}_$suffix"
-                val origName = secondaryNames[type] ?: ""
-                val savedName = saveSingleLayout(type, compiled, origName, display) ?: return false
-                saved[type] = savedName
-            }
+            val compiled = VisualLayoutSerializer.compileToHeliBoardJson(ctrl.state)
+            val suffix = type.name.lowercase(Locale.US)
+            val display = if (primaryLayoutType == type) baseLabel else "${baseLabel}_$suffix"
+            val origName = secondaryNames[type] ?: ""
+            val savedName = saveSingleLayout(type, compiled, origName, display) ?: return false
+            saved[type] = savedName
         }
 
         if (saved.isNotEmpty()) {
@@ -325,6 +332,8 @@ fun VisualLayoutStudioDialog(
             onSavedLayouts(saved)
             (ctx.getActivity() as? SettingsActivity)?.prefChanged()
             KeyboardSwitcher.getInstance().setThemeNeedsReload()
+            val savedLabels = saved.keys.joinToString(", ") { ctx.getString(it.displayNameId) }
+            Toast.makeText(ctx, ctx.getString(R.string.visual_studio_saved_layouts, savedLabels), Toast.LENGTH_SHORT).show()
         }
         if (dismissAfter) onDismissRequest()
         return true
@@ -388,6 +397,7 @@ fun VisualLayoutStudioDialog(
                 StudioPageSwitcherRow(
                     activePage = activePage,
                     showShiftPage = hasShiftLayer,
+                    dirtyTypes = dirtyTypes,
                     onSelectPage = { page ->
                         activePage = page
                         if (!page.takesBottomFunctionalRow() || page == StudioPage.SHIFT) {
@@ -716,6 +726,7 @@ private fun StudioTopBar(
 private fun StudioPageSwitcherRow(
     activePage: StudioPage,
     showShiftPage: Boolean,
+    dirtyTypes: Set<LayoutType>,
     onSelectPage: (StudioPage) -> Unit,
 ) {
     val pages = remember(showShiftPage) {
@@ -727,6 +738,7 @@ private fun StudioPageSwitcherRow(
             add(StudioPage.NUMBER_ROW to R.string.visual_studio_page_number_row)
             add(StudioPage.NUMBER to R.string.visual_studio_page_number)
             add(StudioPage.NUMPAD to R.string.visual_studio_page_numpad)
+            add(StudioPage.NUMPAD_LANDSCAPE to R.string.visual_studio_page_numpad_landscape)
             add(StudioPage.PHONE to R.string.visual_studio_page_phone)
             add(StudioPage.PHONE_SYMBOLS to R.string.visual_studio_page_phone_symbols)
             add(StudioPage.DPAD to R.string.visual_studio_page_dpad)
@@ -739,10 +751,18 @@ private fun StudioPageSwitcherRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         items(pages, key = { it.first.name }) { (page, labelRes) ->
+            val isPageDirty = page.toLayoutType() in dirtyTypes
+            val labelText = stringResource(labelRes)
             FilterChip(
                 selected = activePage == page,
                 onClick = { onSelectPage(page) },
-                label = { Text(stringResource(labelRes), fontSize = 12.sp, maxLines = 1) },
+                label = {
+                    Text(
+                        text = if (isPageDirty) "$labelText •" else labelText,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                    )
+                },
                 modifier = Modifier.height(30.dp),
             )
         }

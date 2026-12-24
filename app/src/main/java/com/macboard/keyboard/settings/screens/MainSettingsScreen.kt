@@ -226,12 +226,6 @@ fun MainSettingsScreen(
                 onClick = onClickTextCorrection
             )
             Md3ePreference(
-                icon = "keyboard",
-                title = stringResource(R.string.settings_screen_secondary_layouts),
-                description = "Number row, symbols, and alternative characters",
-                onClick = onClickLayouts
-            )
-            Md3ePreference(
                 icon = "dictionary",
                 title = stringResource(R.string.dictionary_settings_category),
                 description = "Word suggestions, emoji prediction, and personal dictionary",

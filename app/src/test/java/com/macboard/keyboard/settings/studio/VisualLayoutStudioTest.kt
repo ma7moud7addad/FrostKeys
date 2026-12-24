@@ -725,4 +725,66 @@ class VisualLayoutStudioTest {
         assertFalse(controller.deleteSelectedBottomKey(), "Must refuse deleting the last remaining bottom-row key")
         assertEquals(1, controller.state.bottomKeys.count { it.functionalRow == 1 })
     }
+
+    @Test fun perLayoutDirtyTrackingNumpadLandscapeAndSelectiveBinding() {
+        val enSubtype = com.macboard.keyboard.latin.utils.SubtypeSettings
+            .getResourceSubtypesForLocale(Locale.US).first().toSettingsSubtype()
+        val resolver = PopupSourceResolver.create(latinIME, Locale.US, enSubtype)
+        val rawMain = LayoutUtils.getContent(LayoutType.MAIN, "qwerty", latinIME)
+        val rawFunc = LayoutUtils.getContent(LayoutType.FUNCTIONAL, "functional_keys", latinIME)
+        val rawSym = LayoutUtils.getContent(LayoutType.SYMBOLS, "symbols", latinIME)
+        val rawMore = LayoutUtils.getContent(LayoutType.MORE_SYMBOLS, "symbols_shifted", latinIME)
+        val rawNumpadLand = LayoutUtils.getContent(LayoutType.NUMPAD_LANDSCAPE, "numpad_landscape", latinIME)
+        val rawDpad = LayoutUtils.getContent(LayoutType.DPAD, "dpad", latinIME)
+
+        val mainCtrl = VisualLayoutStudioController(
+            VisualLayoutSerializer.loadFromLayout(rawMain, Locale.US, resolver, FunctionalLayoutSerializer.loadBottomRow(rawFunc, resolver)),
+            resolver,
+        )
+        val secondaryCtrls = mapOf(
+            LayoutType.SYMBOLS to VisualLayoutStudioController(VisualLayoutSerializer.loadFromLayout(rawSym, Locale.US)),
+            LayoutType.MORE_SYMBOLS to VisualLayoutStudioController(VisualLayoutSerializer.loadFromLayout(rawMore, Locale.US)),
+            LayoutType.NUMPAD_LANDSCAPE to VisualLayoutStudioController(VisualLayoutSerializer.loadFromLayout(rawNumpadLand, Locale.US)),
+            LayoutType.DPAD to VisualLayoutStudioController(VisualLayoutSerializer.loadFromLayout(rawDpad, Locale.US)),
+        )
+
+        // Initially nothing is dirty
+        assertEquals(emptySet(), StudioDirtyTracker.dirtyLayoutTypes(mainCtrl, secondaryCtrls))
+
+        // 1. Edit ONLY More Symbols -> ONLY MORE_SYMBOLS is dirty
+        secondaryCtrls[LayoutType.MORE_SYMBOLS]!!.assignCharacter("§")
+        assertEquals(setOf(LayoutType.MORE_SYMBOLS), StudioDirtyTracker.dirtyLayoutTypes(mainCtrl, secondaryCtrls))
+        // Undo More Symbols -> back to clean
+        assertTrue(secondaryCtrls[LayoutType.MORE_SYMBOLS]!!.undo())
+        assertEquals(emptySet(), StudioDirtyTracker.dirtyLayoutTypes(mainCtrl, secondaryCtrls))
+
+        // 2. Edit ONLY a Bottom Functional Row key -> ONLY FUNCTIONAL is dirty (MAIN, SYMBOLS, DPAD stay clean!)
+        val commaId = mainCtrl.state.bottomKeys.first { it.functionalRow == 1 && it.role == BottomKeyRole.COMMA }.id
+        mainCtrl.selectBottomKey(commaId)
+        mainCtrl.assignCharacter("-")
+        assertEquals(setOf(LayoutType.FUNCTIONAL), StudioDirtyTracker.dirtyLayoutTypes(mainCtrl, secondaryCtrls))
+        assertFalse(mainCtrl.isMainDirty)
+        assertFalse(secondaryCtrls[LayoutType.SYMBOLS]!!.isDirty)
+        assertFalse(secondaryCtrls[LayoutType.DPAD]!!.isDirty)
+
+        // 3. Edit Numpad (landscape) -> loads, edits, compiles, validates, and parses cleanly
+        val numpadLandCtrl = secondaryCtrls[LayoutType.NUMPAD_LANDSCAPE]!!
+        numpadLandCtrl.setSelectedKeyWidth(1.3f)
+        assertEquals(
+            setOf(LayoutType.FUNCTIONAL, LayoutType.NUMPAD_LANDSCAPE),
+            StudioDirtyTracker.dirtyLayoutTypes(mainCtrl, secondaryCtrls),
+        )
+        val compiledNumpadLand = VisualLayoutSerializer.compileToHeliBoardJson(numpadLandCtrl.state)
+        assertTrue(LayoutUtilsCustom.checkLayout(compiledNumpadLand, latinIME), "Compiled numpad_landscape JSON must pass checkLayout")
+        val parsedNumpadLand = LayoutParser.parseJsonString(compiledNumpadLand, strict = true)
+        assertEquals(numpadLandCtrl.state.rows.size, parsedNumpadLand.size)
+
+        // 4. Selective subtype binding updates ONLY the modified slot(s), leaving unmodified slots untouched
+        val customMoreName = LayoutUtilsCustom.getLayoutName("my_more_only", LayoutType.MORE_SYMBOLS)
+        val updatedSubtype = enSubtype.withLayout(LayoutType.MORE_SYMBOLS, customMoreName)
+        assertEquals(customMoreName, updatedSubtype.layoutName(LayoutType.MORE_SYMBOLS))
+        assertEquals(enSubtype.layoutName(LayoutType.MAIN), updatedSubtype.layoutName(LayoutType.MAIN))
+        assertEquals(enSubtype.layoutName(LayoutType.FUNCTIONAL), updatedSubtype.layoutName(LayoutType.FUNCTIONAL))
+        assertEquals(enSubtype.layoutName(LayoutType.SYMBOLS), updatedSubtype.layoutName(LayoutType.SYMBOLS))
+    }
 }
