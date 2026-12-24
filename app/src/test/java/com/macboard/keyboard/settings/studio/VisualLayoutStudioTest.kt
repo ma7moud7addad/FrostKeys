@@ -619,4 +619,110 @@ class VisualLayoutStudioTest {
             assertEquals(initial.rows.size, parsed.size, "$type/$layoutName row count must round-trip")
         }
     }
+
+    @Test fun bottomRowReorderAddDeleteAndRealParserVerification() {
+        val enSubtype = com.macboard.keyboard.latin.utils.SubtypeSettings
+            .getResourceSubtypesForLocale(Locale.US).first()
+        val resolver = PopupSourceResolver.create(latinIME, Locale.US, enSubtype.toSettingsSubtype())
+        val rawMain = LayoutUtils.getContent(LayoutType.MAIN, "qwerty", latinIME)
+        val rawFunc = LayoutUtils.getContent(LayoutType.FUNCTIONAL, "functional_keys", latinIME)
+
+        val funcKeys = FunctionalLayoutSerializer.loadBottomRow(rawFunc, resolver)
+        val controller = VisualLayoutStudioController(
+            VisualLayoutSerializer.loadFromLayout(rawMain, Locale.US, resolver, funcKeys),
+            resolver,
+        )
+        assertFalse(controller.isBottomRowDirty)
+
+        // 1. Reorder: move Period before Space (preserve its Normal/URL/Email contexts!)
+        val row1Initial = controller.state.bottomKeys.filter { it.functionalRow == 1 }
+        val periodKey = row1Initial.first { it.role == BottomKeyRole.PERIOD }
+        val spaceIdx = row1Initial.indexOfFirst { it.role == BottomKeyRole.SPACE }
+        assertTrue(controller.moveBottomKeyTo(periodKey.id, spaceIdx))
+        assertTrue(controller.isBottomRowDirty)
+
+        val row1AfterMove = controller.state.bottomKeys.filter { it.functionalRow == 1 }
+        val newPeriodIdx = row1AfterMove.indexOfFirst { it.role == BottomKeyRole.PERIOD }
+        val newSpaceIdx = row1AfterMove.indexOfFirst { it.role == BottomKeyRole.SPACE }
+        assertTrue(newPeriodIdx < newSpaceIdx, "Period should now be before Space ($newPeriodIdx < $newSpaceIdx)")
+        assertTrue(row1AfterMove[newPeriodIdx].supportsContexts, "Reordered Period must preserve Normal/URL/Email contexts")
+
+        // 2. Delete Comma via deleteSelectedBottomKey, verify Undo/Redo restores and re-deletes it
+        val commaKey = row1AfterMove.first { it.role == BottomKeyRole.COMMA }
+        controller.selectBottomKey(commaKey.id)
+        assertTrue(controller.deleteSelectedBottomKey())
+        assertTrue(controller.state.bottomKeys.none { it.role == BottomKeyRole.COMMA })
+        assertTrue(controller.undo())
+        assertTrue(controller.state.bottomKeys.any { it.role == BottomKeyRole.COMMA })
+        assertTrue(controller.redo())
+        assertTrue(controller.state.bottomKeys.none { it.role == BottomKeyRole.COMMA })
+
+        // 3. Add a Clipboard tool key + a Placeholder spacer (0.5x) via +Key
+        val spaceKey = controller.state.bottomKeys.first { it.functionalRow == 1 && it.role == BottomKeyRole.SPACE }
+        controller.selectBottomKey(spaceKey.id)
+        assertTrue(controller.addBottomKeyAfterSelected())
+        controller.assignTool(StudioToolPresets.byJsonLabel("clipboard")!!)
+        assertTrue(controller.addBottomKeyAfterSelected())
+        controller.assignTool(StudioToolPresets.byJsonLabel(StudioToolPresets.PLACEHOLDER_LABEL)!!)
+        controller.setSelectedBottomKeyWidth(0.5f)
+
+        // 4. Compile & verify through REAL KeyboardLayoutSet across Normal, URI, and EMAIL_ADDRESS
+        val compiledFunc = FunctionalLayoutSerializer.compileFunctionalJson(rawFunc, controller.state.bottomKeys)
+        assertTrue(LayoutUtilsCustom.checkLayout(compiledFunc, latinIME), "Compiled reordered functional JSON must pass checkLayout")
+        assertTrue(compiledFunc.contains("\"type\":\"placeholder\""), "Bottom row must include added Placeholder spacer")
+        assertTrue(compiledFunc.contains("\"label\":\"clipboard\""), "Bottom row must include added Clipboard key")
+
+        // Verify round-trip reload preserves order + added Placeholder & Clipboard
+        val reloadedFunc = FunctionalLayoutSerializer.loadBottomRow(compiledFunc, resolver)
+        val reloadedRow1 = reloadedFunc.filter { it.functionalRow == 1 }
+        assertTrue(reloadedRow1.indexOfFirst { it.role == BottomKeyRole.PERIOD } < reloadedRow1.indexOfFirst { it.role == BottomKeyRole.SPACE })
+        assertTrue(reloadedRow1.any { it.configFor(BottomRowContext.NORMAL).label == "clipboard" })
+        assertTrue(reloadedRow1.any { it.configFor(BottomRowContext.NORMAL).keyType == VisualKeyType.PLACEHOLDER })
+
+        val customFuncName = LayoutUtilsCustom.getLayoutName("phase3_reorder_func", LayoutType.FUNCTIONAL)
+        val funcFile = LayoutUtilsCustom.getLayoutFile(customFuncName, LayoutType.FUNCTIONAL, latinIME)
+        funcFile.writeText(compiledFunc)
+        LayoutUtilsCustom.onLayoutFileChanged()
+        LayoutParser.clearCache()
+        try {
+            val customSubtype = enSubtype.toSettingsSubtype()
+                .withLayout(LayoutType.FUNCTIONAL, customFuncName)
+                .toAdditionalSubtype()
+            val richSubtype = com.macboard.keyboard.latin.RichInputMethodSubtype.get(customSubtype)
+
+            val inputTypes = listOf(
+                android.text.InputType.TYPE_CLASS_TEXT,
+                android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI,
+                android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
+            )
+            for (inputTypeVal in inputTypes) {
+                val info = android.view.inputmethod.EditorInfo().apply { inputType = inputTypeVal }
+                val kb = KeyboardLayoutSet.Builder(latinIME, info)
+                    .setKeyboardGeometry(1080, 600)
+                    .setSubtype(richSubtype)
+                    .build()
+                    .getKeyboard(KeyboardId.ELEMENT_ALPHABET)
+                val period = kb.sortedKeys.first { it.label == "." }
+                val space = kb.sortedKeys.first { it.code == com.macboard.keyboard.latin.common.Constants.CODE_SPACE }
+                assertTrue(period.x < space.x, "Reordered Period must be positioned left of Space (inputType=$inputTypeVal)")
+                assertTrue(kb.sortedKeys.any { it.code == KeyCode.CLIPBOARD }, "Added Clipboard key must exist on bottom row")
+                assertFalse(kb.sortedKeys.any { it.label == "," }, "Deleted Comma key must not appear on bottom row")
+            }
+        } finally {
+            funcFile.delete()
+            LayoutUtilsCustom.onLayoutFileChanged()
+            LayoutParser.clearCache()
+        }
+
+        // 5. Guard against deleting the very last remaining Row 1 key
+        while (controller.state.bottomKeys.count { it.functionalRow == 1 } > 1) {
+            val firstRow1 = controller.state.bottomKeys.first { it.functionalRow == 1 }
+            controller.selectBottomKey(firstRow1.id)
+            assertTrue(controller.deleteSelectedBottomKey())
+        }
+        val lastRemaining = controller.state.bottomKeys.first { it.functionalRow == 1 }
+        controller.selectBottomKey(lastRemaining.id)
+        assertFalse(controller.deleteSelectedBottomKey(), "Must refuse deleting the last remaining bottom-row key")
+        assertEquals(1, controller.state.bottomKeys.count { it.functionalRow == 1 })
+    }
 }

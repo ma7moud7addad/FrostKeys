@@ -141,7 +141,10 @@ class VisualLayoutStudioController(
 
     fun assignTool(preset: ToolKeyPreset, shiftLayer: Boolean = false) {
         if (preset.jsonLabel == StudioToolPresets.PLACEHOLDER_LABEL) {
-            if (state.selectedBottomKeyId != null) return
+            if (state.selectedBottomKeyId != null) {
+                assignBottomKeyLabel(StudioToolPresets.PLACEHOLDER_LABEL, VisualKeyType.PLACEHOLDER)
+                return
+            }
             mutateSelectedKey { key ->
                 key.copy(
                     label = StudioToolPresets.PLACEHOLDER_LABEL,
@@ -179,6 +182,78 @@ class VisualLayoutStudioController(
     }
 
     // ── Phase 3: Interactive Bottom Functional Row Operations ───────────────
+
+    fun addBottomKeyAfterSelected(): Boolean {
+        val selected = state.selectedBottomKey() ?: return false
+        if (selected.functionalRow != 1) return false
+        val row0 = state.bottomKeys.filter { it.functionalRow == 0 }
+        val row1 = state.bottomKeys.filter { it.functionalRow == 1 }.toMutableList()
+        if (row1.size >= MAX_KEYS_PER_ROW) return false
+        val idx = row1.indexOfFirst { it.id == selected.id }
+        if (idx < 0) return false
+        val newKey = VisualBottomKey(
+            role = BottomKeyRole.OTHER,
+            functionalRow = 1,
+            width = 1.0f,
+            defaultWidth = 1.0f,
+            widthEdited = false,
+            supportsContexts = false,
+            contexts = mapOf(
+                BottomRowContext.NORMAL to BottomRowContextConfig(
+                    label = "?",
+                    keyType = VisualKeyType.CHARACTER,
+                    labelEdited = true,
+                    popups = emptyList(),
+                    popupsEdited = false,
+                    defaultLabel = "?",
+                    defaultKeyType = VisualKeyType.CHARACTER,
+                    defaultPopups = emptyList(),
+                )
+            ),
+        )
+        row1.add(idx + 1, newKey)
+        commit(state.copy(bottomKeys = row0 + row1, selectedKeyId = null, selectedBottomKeyId = newKey.id))
+        return true
+    }
+
+    fun deleteSelectedBottomKey(): Boolean {
+        val selected = state.selectedBottomKey() ?: return false
+        if (selected.functionalRow != 1) return false
+        val row0 = state.bottomKeys.filter { it.functionalRow == 0 }
+        val row1 = state.bottomKeys.filter { it.functionalRow == 1 }.toMutableList()
+        if (row1.size <= 1) return false
+        val idx = row1.indexOfFirst { it.id == selected.id }
+        if (idx < 0) return false
+        row1.removeAt(idx)
+        val nextId = row1.getOrNull(idx.coerceAtMost(row1.lastIndex))?.id
+        commit(state.copy(bottomKeys = row0 + row1, selectedKeyId = null, selectedBottomKeyId = nextId))
+        return true
+    }
+
+    fun moveSelectedBottomKey(dx: Int): Boolean {
+        if (dx == 0) return false
+        val selected = state.selectedBottomKey() ?: return false
+        if (selected.functionalRow != 1) return false
+        val row1 = state.bottomKeys.filter { it.functionalRow == 1 }
+        val idx = row1.indexOfFirst { it.id == selected.id }
+        if (idx < 0) return false
+        val target = (idx + dx).coerceIn(0, row1.lastIndex)
+        if (target == idx) return false
+        return moveBottomKeyTo(selected.id, target)
+    }
+
+    fun moveBottomKeyTo(sourceBottomKeyId: String, targetRow1Index: Int): Boolean {
+        val row0 = state.bottomKeys.filter { it.functionalRow == 0 }
+        val row1 = state.bottomKeys.filter { it.functionalRow == 1 }.toMutableList()
+        val srcIdx = row1.indexOfFirst { it.id == sourceBottomKeyId }
+        if (srcIdx < 0) return false
+        val clampedTarget = targetRow1Index.coerceIn(0, row1.lastIndex)
+        if (clampedTarget == srcIdx) return false
+        val moved = row1.removeAt(srcIdx)
+        row1.add(clampedTarget, moved)
+        commit(state.copy(bottomKeys = row0 + row1, selectedKeyId = null, selectedBottomKeyId = moved.id))
+        return true
+    }
 
     fun assignBottomKeyLabel(label: String, keyType: VisualKeyType) {
         mutateSelectedBottomKey { key ->

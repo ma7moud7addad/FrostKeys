@@ -298,8 +298,8 @@ fun VisualLayoutStudioDialog(
             saved[LayoutType.MAIN] = savedMain
         }
 
-        // 2. Functional layout (ONLY when user actually edited Row 0 or Row 1 functional keys!)
-        if (mainController.state.hasBottomRowEdits()) {
+        // 2. Functional layout (ONLY when user actually edited, reordered, added, or deleted functional keys!)
+        if (mainController.isBottomRowDirty) {
             val compiledFunc = FunctionalLayoutSerializer.compileFunctionalJson(rawFunctionalContent, mainController.state.bottomKeys)
             val funcDisplay = if (primaryLayoutType == LayoutType.FUNCTIONAL) baseLabel else "${baseLabel}_functional"
             val savedFunc = saveSingleLayout(LayoutType.FUNCTIONAL, compiledFunc, functionalLayoutName, funcDisplay) ?: return false
@@ -503,23 +503,46 @@ fun VisualLayoutStudioDialog(
 
                 // ── Compact Editor Action Bar ───────────────────────────────
                 val isPrimaryKeySelected = selectedFunctionalKey == null
+                val isRow1BottomSelected = selectedFunctionalKey?.functionalRow == 1
+                val row1BottomCount = functionalState.bottomKeys.count { it.functionalRow == 1 }
                 StudioActionBar(
                     canUndo = effectiveController.canUndo,
                     canRedo = effectiveController.canRedo,
-                    canAddKey = isPrimaryKeySelected,
-                    canDeleteKey = isPrimaryKeySelected && pageState.totalKeyCount() > 1,
+                    canAddKey = isPrimaryKeySelected || (isRow1BottomSelected && row1BottomCount < VisualLayoutStudioController.MAX_KEYS_PER_ROW),
+                    canDeleteKey = (isPrimaryKeySelected && pageState.totalKeyCount() > 1) || (isRow1BottomSelected && row1BottomCount > 1),
                     canAddRow = isPrimaryKeySelected && pageState.rows.size < VisualLayoutStudioController.MAX_ROWS,
                     canDeleteRow = isPrimaryKeySelected && pageState.rows.size > 1,
-                    canMove = isPrimaryKeySelected,
+                    canMoveHorizontal = isPrimaryKeySelected || isRow1BottomSelected,
+                    canMoveVertical = isPrimaryKeySelected,
                     onUndo = { applyChange { effectiveController.undo() } },
                     onRedo = { applyChange { effectiveController.redo() } },
-                    onAddKey = { applyChange { pageController.addKeyAfterSelected() } },
-                    onDeleteKey = { applyChange { pageController.deleteSelectedKey() } },
+                    onAddKey = {
+                        applyChange {
+                            if (isRow1BottomSelected) mainController.addBottomKeyAfterSelected()
+                            else pageController.addKeyAfterSelected()
+                        }
+                    },
+                    onDeleteKey = {
+                        applyChange {
+                            if (isRow1BottomSelected) mainController.deleteSelectedBottomKey()
+                            else pageController.deleteSelectedKey()
+                        }
+                    },
                     onAddRow = { applyChange { pageController.addRow() } },
                     onDeleteRow = { applyChange { pageController.deleteSelectedRow() } },
                     onReset = { applyChange { effectiveController.reset() } },
-                    onMoveLeft = { applyChange { pageController.moveSelectedKey(-1, 0) } },
-                    onMoveRight = { applyChange { pageController.moveSelectedKey(1, 0) } },
+                    onMoveLeft = {
+                        applyChange {
+                            if (isRow1BottomSelected) mainController.moveSelectedBottomKey(-1)
+                            else pageController.moveSelectedKey(-1, 0)
+                        }
+                    },
+                    onMoveRight = {
+                        applyChange {
+                            if (isRow1BottomSelected) mainController.moveSelectedBottomKey(1)
+                            else pageController.moveSelectedKey(1, 0)
+                        }
+                    },
                     onMoveUp = { applyChange { pageController.moveSelectedKey(0, -1) } },
                     onMoveDown = { applyChange { pageController.moveSelectedKey(0, 1) } },
                 )
@@ -548,6 +571,9 @@ fun VisualLayoutStudioDialog(
                             mainController.clearBottomKeySelection()
                             pageController.moveKeyTo(srcId, dstRow, dstIdx)
                         }
+                    },
+                    onMoveBottomKeyTo = { srcId, dstIdx ->
+                        applyChange { mainController.moveBottomKeyTo(srcId, dstIdx) }
                     },
                 )
             }
@@ -1716,7 +1742,8 @@ private fun StudioActionBar(
     canDeleteKey: Boolean,
     canAddRow: Boolean,
     canDeleteRow: Boolean,
-    canMove: Boolean,
+    canMoveHorizontal: Boolean,
+    canMoveVertical: Boolean,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
     onAddKey: () -> Unit,
@@ -1745,10 +1772,10 @@ private fun StudioActionBar(
         ActionChipButton("−Row", enabled = canDeleteRow, onClick = onDeleteRow)
         ActionChipButton("↻", enabled = true, onClick = onReset)
         Spacer(Modifier.width(4.dp))
-        ActionIconButton(R.drawable.ic_dpad_left_rounded, "Left", enabled = canMove, rotationDegrees = 0f, onClick = onMoveLeft)
-        ActionIconButton(R.drawable.ic_dpad_left_rounded, "Up", enabled = canMove, rotationDegrees = 90f, onClick = onMoveUp)
-        ActionIconButton(R.drawable.ic_dpad_left_rounded, "Down", enabled = canMove, rotationDegrees = 270f, onClick = onMoveDown)
-        ActionIconButton(R.drawable.ic_dpad_left_rounded, "Right", enabled = canMove, rotationDegrees = 180f, onClick = onMoveRight)
+        ActionIconButton(R.drawable.ic_dpad_left_rounded, "Left", enabled = canMoveHorizontal, rotationDegrees = 0f, onClick = onMoveLeft)
+        ActionIconButton(R.drawable.ic_dpad_left_rounded, "Up", enabled = canMoveVertical, rotationDegrees = 90f, onClick = onMoveUp)
+        ActionIconButton(R.drawable.ic_dpad_left_rounded, "Down", enabled = canMoveVertical, rotationDegrees = 270f, onClick = onMoveDown)
+        ActionIconButton(R.drawable.ic_dpad_left_rounded, "Right", enabled = canMoveHorizontal, rotationDegrees = 180f, onClick = onMoveRight)
     }
 }
 
@@ -1807,15 +1834,21 @@ private fun StudioKeyboardCanvas(
     onSelectKey: (String) -> Unit,
     onSelectFunctionalKey: (String) -> Unit,
     onMoveKeyTo: (sourceKeyId: String, targetRowIndex: Int, targetKeyIndex: Int) -> Unit,
+    onMoveBottomKeyTo: (sourceBottomKeyId: String, targetRow1Index: Int) -> Unit,
 ) {
     val isShiftLayer = activePage == StudioPage.SHIFT
     val rowBounds = remember { mutableStateMapOf<Int, Rect>() }
     val keyBounds = remember { mutableStateMapOf<String, Rect>() }
+    val bottomKeyBounds = remember { mutableStateMapOf<String, Rect>() }
     var canvasOrigin by remember { mutableStateOf(Offset.Zero) }
 
     var draggingKeyId by remember { mutableStateOf<String?>(null) }
     var dragFingerRoot by remember { mutableStateOf(Offset.Zero) }
     var dropTarget by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+
+    var draggingBottomKeyId by remember { mutableStateOf<String?>(null) }
+    var dragBottomFingerRoot by remember { mutableStateOf(Offset.Zero) }
+    var bottomDropTargetIdx by remember { mutableStateOf<Int?>(null) }
 
     val shiftSideKey = functionalKeys.firstOrNull { it.functionalRow == 0 && it.role == BottomKeyRole.SHIFT_SIDE }
     val deleteSideKey = functionalKeys.firstOrNull { it.functionalRow == 0 && it.role == BottomKeyRole.DELETE_SIDE }
@@ -1826,6 +1859,18 @@ private fun StudioKeyboardCanvas(
     )
     val showRightDeleteOnLastRow = activePage.takesSideFunctionalKeys() && deleteSideKey != null
     val showBottomRow = activePage.takesBottomFunctionalRow() && bottomRowKeys.isNotEmpty()
+
+    fun resolveBottomDropTarget(fingerRoot: Offset): Int {
+        var targetIdx = bottomRowKeys.lastIndex.coerceAtLeast(0)
+        for (i in bottomRowKeys.indices) {
+            val rect = bottomKeyBounds[bottomRowKeys[i].id] ?: continue
+            if (fingerRoot.x < rect.center.x) {
+                targetIdx = i
+                break
+            }
+        }
+        return targetIdx
+    }
 
     fun resolveDropTarget(fingerRoot: Offset): Pair<Int, Int>? {
         val targetRow = rowBounds.entries.minByOrNull { (_, rect) ->
@@ -2034,7 +2079,7 @@ private fun StudioKeyboardCanvas(
                 }
             }
 
-            // Functional Row 1: Bottom Functional Row (Main, Shift, Symbols, More Symbols, D-Pad)
+            // Functional Row 1: Bottom Functional Row (drag-and-drop reorderable across Main, Shift, Symbols, More Symbols, D-Pad)
             if (showBottomRow) {
                 Row(
                     modifier = Modifier
@@ -2043,20 +2088,54 @@ private fun StudioKeyboardCanvas(
                     horizontalArrangement = Arrangement.spacedBy(3.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    bottomRowKeys.forEach { bk ->
+                    bottomRowKeys.forEachIndexed { bIdx, bk ->
                         val weight = when {
                             bk.width < 0f -> 3.6f // Auto/Fill spacebar visual proportion
                             else -> bk.width.coerceIn(VisualLayoutSerializer.MIN_RELATIVE_WIDTH, VisualLayoutSerializer.MAX_RELATIVE_WIDTH)
                         }
+                        val isDraggingBottom = bk.id == draggingBottomKeyId
+                        val isBottomDropSlot = bottomDropTargetIdx == bIdx && draggingBottomKeyId != null
                         FunctionalKeyCap(
                             bk = bk,
                             isSelected = bk.id == selectedFunctionalKeyId,
+                            isDropTarget = isBottomDropSlot,
                             activeContext = activeBottomContext,
                             activePage = activePage,
                             popupResolver = popupResolver,
                             modifier = Modifier
                                 .weight(weight)
-                                .fillMaxSize(),
+                                .fillMaxSize()
+                                .alpha(if (isDraggingBottom) 0.35f else 1f)
+                                .onGloballyPositioned { coords -> bottomKeyBounds[bk.id] = coords.boundsInRoot() }
+                                .pointerInput(bk.id, bottomRowKeys.size) {
+                                    detectDragGesturesAfterLongPress(
+                                        onDragStart = { localOffset ->
+                                            val rect = bottomKeyBounds[bk.id]
+                                            draggingBottomKeyId = bk.id
+                                            onSelectFunctionalKey(bk.id)
+                                            dragBottomFingerRoot = (rect?.topLeft ?: Offset.Zero) + localOffset
+                                            bottomDropTargetIdx = resolveBottomDropTarget(dragBottomFingerRoot)
+                                        },
+                                        onDrag = { change, dragAmount ->
+                                            change.consume()
+                                            dragBottomFingerRoot += dragAmount
+                                            bottomDropTargetIdx = resolveBottomDropTarget(dragBottomFingerRoot)
+                                        },
+                                        onDragEnd = {
+                                            val srcId = draggingBottomKeyId
+                                            val targetIdx = bottomDropTargetIdx
+                                            draggingBottomKeyId = null
+                                            bottomDropTargetIdx = null
+                                            if (srcId != null && targetIdx != null) {
+                                                onMoveBottomKeyTo(srcId, targetIdx)
+                                            }
+                                        },
+                                        onDragCancel = {
+                                            draggingBottomKeyId = null
+                                            bottomDropTargetIdx = null
+                                        },
+                                    )
+                                },
                             onClick = { onSelectFunctionalKey(bk.id) },
                         )
                     }
@@ -2064,7 +2143,7 @@ private fun StudioKeyboardCanvas(
             }
         }
 
-        // Floating drag ghost preview
+        // Floating drag ghost preview (content rows)
         val draggedKey = draggingKeyId?.let { id -> state.rows.asSequence().flatMap { it.keys }.firstOrNull { it.id == id } }
         if (draggedKey != null) {
             val localPos = dragFingerRoot - canvasOrigin
@@ -2100,6 +2179,42 @@ private fun StudioKeyboardCanvas(
                 }
             }
         }
+
+        // Floating drag ghost preview (Bottom Functional Row)
+        val draggedBottomKey = draggingBottomKeyId?.let { id -> bottomRowKeys.firstOrNull { it.id == id } }
+        if (draggedBottomKey != null) {
+            val localPos = dragBottomFingerRoot - canvasOrigin
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.primary,
+                shadowElevation = 6.dp,
+                modifier = Modifier
+                    .offset { IntOffset((localPos.x - 40f).roundToInt(), (localPos.y - 54f).roundToInt()) }
+                    .size(width = 64.dp, height = 44.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    val dragIcon = draggedBottomKey.displayIconResId(activeBottomContext, activePage)
+                    if (dragIcon != null) {
+                        Icon(
+                            painter = painterResource(dragIcon),
+                            contentDescription = draggedBottomKey.configFor(activeBottomContext).label,
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier
+                                .size(20.dp)
+                                .rotate(draggedBottomKey.displayIconRotationDegrees(activeBottomContext, activePage)),
+                        )
+                    } else {
+                        Text(
+                            text = draggedBottomKey.displayCapLabel(activeBottomContext, activePage, popupResolver),
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -2107,6 +2222,7 @@ private fun StudioKeyboardCanvas(
 private fun FunctionalKeyCap(
     bk: VisualBottomKey,
     isSelected: Boolean,
+    isDropTarget: Boolean = false,
     activeContext: BottomRowContext,
     activePage: StudioPage,
     popupResolver: PopupSourceResolver?,
@@ -2114,62 +2230,89 @@ private fun FunctionalKeyCap(
     onClick: () -> Unit,
 ) {
     val cfg = bk.configFor(activeContext)
-    val hint = cfg.primaryHintLabel()
+    val isPlaceholder = cfg.keyType == VisualKeyType.PLACEHOLDER
+    val hint = if (isPlaceholder) null else cfg.primaryHintLabel()
     val iconRes = bk.displayIconResId(activeContext, activePage)
+    val dashColor = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
 
     Surface(
         shape = RoundedCornerShape(8.dp),
         color = when {
+            isPlaceholder -> if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f) else Color.Transparent
             isSelected -> MaterialTheme.colorScheme.primaryContainer
             bk.role == BottomKeyRole.ACTION -> MaterialTheme.colorScheme.tertiaryContainer
             bk.role == BottomKeyRole.SPACE -> MaterialTheme.colorScheme.surfaceContainerHighest
             else -> MaterialTheme.colorScheme.secondaryContainer
         },
         border = when {
+            isDropTarget -> BorderStroke(2.dp, MaterialTheme.colorScheme.tertiary)
+            isPlaceholder -> null
             isSelected -> BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
             bk.isEdited() -> BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f))
             else -> BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
         },
-        modifier = modifier.clickable(onClick = onClick),
+        modifier = modifier
+            .then(
+                if (isPlaceholder) Modifier.drawBehind {
+                    drawRoundRect(
+                        color = dashColor,
+                        cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx()),
+                        style = Stroke(
+                            width = if (isSelected) 2.dp.toPx() else 1.25.dp.toPx(),
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f),
+                        ),
+                    )
+                } else Modifier
+            )
+            .clickable(onClick = onClick),
     ) {
         Box(modifier = Modifier.fillMaxSize().padding(horizontal = 3.dp)) {
-            if (hint != null) {
-                Text(
-                    text = hint,
-                    fontSize = 9.sp,
-                    lineHeight = 10.sp,
-                    color = (if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
-                    else MaterialTheme.colorScheme.onSurfaceVariant).copy(alpha = 0.75f),
-                    maxLines = 1,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(top = 2.dp, end = 2.dp),
-                )
-            }
-            if (iconRes != null) {
+            if (isPlaceholder) {
                 Icon(
-                    painter = painterResource(iconRes),
-                    contentDescription = cfg.label,
-                    tint = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
-                    else MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier
-                        .size(19.dp)
-                        .rotate(bk.displayIconRotationDegrees(activeContext, activePage))
-                        .align(Alignment.Center),
+                    painter = painterResource(R.drawable.ic_studio_placeholder),
+                    contentDescription = stringResource(R.string.visual_studio_placeholder),
+                    tint = dashColor.copy(alpha = 0.65f),
+                    modifier = Modifier.size(16.dp).align(Alignment.Center),
                 )
             } else {
-                val cap = bk.displayCapLabel(activeContext, activePage, popupResolver)
-                Text(
-                    text = cap,
-                    fontSize = if (cap.length > 3) 11.sp else 16.sp,
-                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                    color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
-                    else MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.align(Alignment.Center),
-                )
+                if (hint != null) {
+                    Text(
+                        text = hint,
+                        fontSize = 9.sp,
+                        lineHeight = 10.sp,
+                        color = (if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
+                        else MaterialTheme.colorScheme.onSurfaceVariant).copy(alpha = 0.75f),
+                        maxLines = 1,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 2.dp, end = 2.dp),
+                    )
+                }
+                if (iconRes != null) {
+                    Icon(
+                        painter = painterResource(iconRes),
+                        contentDescription = cfg.label,
+                        tint = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
+                        else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier
+                            .size(19.dp)
+                            .rotate(bk.displayIconRotationDegrees(activeContext, activePage))
+                            .align(Alignment.Center),
+                    )
+                } else {
+                    val cap = bk.displayCapLabel(activeContext, activePage, popupResolver)
+                    Text(
+                        text = cap,
+                        fontSize = if (cap.length > 3) 11.sp else 16.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
+                        else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.align(Alignment.Center),
+                    )
+                }
             }
         }
     }

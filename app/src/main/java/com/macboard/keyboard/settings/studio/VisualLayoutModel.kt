@@ -204,6 +204,7 @@ data class VisualBottomKey(
         resolver: PopupSourceResolver? = null,
     ): String {
         val cfg = configFor(context)
+        if (cfg.keyType == VisualKeyType.PLACEHOLDER) return ""
         if (!cfg.labelEdited) {
             if (role == BottomKeyRole.SHIFT_SIDE) {
                 return when (page) {
@@ -237,6 +238,7 @@ data class VisualBottomKey(
         page: StudioPage = StudioPage.MAIN,
     ): Int? {
         val cfg = configFor(context)
+        if (cfg.keyType == VisualKeyType.PLACEHOLDER) return R.drawable.ic_studio_placeholder
         if (!cfg.labelEdited && role == BottomKeyRole.SHIFT_SIDE && (page == StudioPage.SYMBOLS || page == StudioPage.MORE_SYMBOLS)) {
             return null // Show text label `=\<` or `?123` on Symbols / More Symbols
         }

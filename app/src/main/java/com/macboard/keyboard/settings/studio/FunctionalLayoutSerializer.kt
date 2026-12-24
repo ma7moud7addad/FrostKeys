@@ -131,26 +131,31 @@ object FunctionalLayoutSerializer {
                         }
                     })
                 }
-                // Compile Row 1 (Bottom Functional Row)
+                // Compile Row 1 (Bottom Functional Row) in exact user-arranged order and count
                 val origBottom = originalRows.last()
+                val origSpaceIdx = origBottom.indexOfFirst { detectRole(it) == BottomKeyRole.SPACE }
+                val preSpaceSelectors = mutableListOf<AbstractKeyData>()
+                val postSpaceSelectors = mutableListOf<AbstractKeyData>()
+                origBottom.forEachIndexed { idx, node ->
+                    if (node is KeyboardStateSelector) {
+                        if (origSpaceIdx < 0 || idx < origSpaceIdx) preSpaceSelectors.add(node)
+                        else postSpaceSelectors.add(node)
+                    }
+                }
+                val row1Keys = bottomKeys.filter { it.functionalRow == 1 }
+                val hasExplicitZwnjInOrig = origBottom.any { (it as? KeyData)?.label == KeyLabel.ZWNJ }
                 add(buildJsonArray {
-                    for (node in origBottom) {
-                        if (node is KeyboardStateSelector) {
-                            add(serializeOriginalNode(node))
+                    for (bk in row1Keys) {
+                        // Skip auto-injected unedited ZWNJ (KeyboardParser auto-injects it next to space)
+                        if (bk.role == BottomKeyRole.ZWNJ && !bk.isEdited() && !hasExplicitZwnjInOrig) {
                             continue
                         }
-                        val role = detectRole(node)
-                        val editedKey = byRole[role]
-                        if (editedKey != null && consumedRoles.add(role)) {
-                            add(compileBottomKeyToJson(editedKey))
-                            if (role == BottomKeyRole.SPACE) {
-                                val zwnj = byRole[BottomKeyRole.ZWNJ]
-                                if (zwnj != null && zwnj.isEdited() && consumedRoles.add(BottomKeyRole.ZWNJ)) {
-                                    add(compileBottomKeyToJson(zwnj))
-                                }
-                            }
+                        if (bk.role == BottomKeyRole.SPACE) {
+                            preSpaceSelectors.forEach { add(serializeOriginalNode(it)) }
+                            add(compileBottomKeyToJson(bk))
+                            postSpaceSelectors.forEach { add(serializeOriginalNode(it)) }
                         } else {
-                            add(serializeOriginalNode(node))
+                            add(compileBottomKeyToJson(bk))
                         }
                     }
                 })
@@ -453,7 +458,59 @@ object FunctionalLayoutSerializer {
                     originalJsonNode = node,
                 )
             }
-            BottomKeyRole.SHIFT_SIDE, BottomKeyRole.DELETE_SIDE, BottomKeyRole.OTHER -> null
+            BottomKeyRole.OTHER -> {
+                val kd = extractBranch(node, BottomRowContext.NORMAL) ?: return null
+                if (kd.type == KeyType.PLACEHOLDER) {
+                    val w = kd.width.takeIf { it != 0f }?.let { VisualLayoutSerializer.jsonFractionToRelativeWidth(it) } ?: 1.0f
+                    return VisualBottomKey(
+                        role = BottomKeyRole.OTHER,
+                        functionalRow = 1,
+                        width = w,
+                        defaultWidth = w,
+                        widthEdited = false,
+                        supportsContexts = false,
+                        contexts = mapOf(
+                            BottomRowContext.NORMAL to BottomRowContextConfig(
+                                label = StudioToolPresets.PLACEHOLDER_LABEL,
+                                keyType = VisualKeyType.PLACEHOLDER,
+                                labelEdited = false,
+                                popups = emptyList(),
+                                popupsEdited = false,
+                                defaultLabel = StudioToolPresets.PLACEHOLDER_LABEL,
+                                defaultKeyType = VisualKeyType.PLACEHOLDER,
+                                defaultPopups = emptyList(),
+                            )
+                        ),
+                        originalJsonNode = node,
+                    )
+                }
+                val label = kd.label.ifEmpty { "?" }
+                val w = kd.width.takeIf { it != 0f }?.let { VisualLayoutSerializer.jsonFractionToRelativeWidth(it) } ?: 1.0f
+                val kType = classifyKeyType(label)
+                val popups = extractPopupItems(kd.popup)
+                VisualBottomKey(
+                    role = BottomKeyRole.OTHER,
+                    functionalRow = 1,
+                    width = w,
+                    defaultWidth = w,
+                    widthEdited = false,
+                    supportsContexts = false,
+                    contexts = mapOf(
+                        BottomRowContext.NORMAL to BottomRowContextConfig(
+                            label = label,
+                            keyType = kType,
+                            labelEdited = false,
+                            popups = popups,
+                            popupsEdited = kd.explicitPopup,
+                            defaultLabel = label,
+                            defaultKeyType = kType,
+                            defaultPopups = popups,
+                        )
+                    ),
+                    originalJsonNode = node,
+                )
+            }
+            BottomKeyRole.SHIFT_SIDE, BottomKeyRole.DELETE_SIDE -> null
         }
     }
 
@@ -502,6 +559,15 @@ object FunctionalLayoutSerializer {
                 ?: if (key.role == BottomKeyRole.SPACE) 0.1f else null
         }
 
+        val normalCfg = key.configFor(BottomRowContext.NORMAL)
+        if (!key.supportsContexts && normalCfg.keyType == VisualKeyType.PLACEHOLDER) {
+            val spacerWidth = widthFraction ?: VisualLayoutSerializer.DEFAULT_KEY_WIDTH_FRACTION
+            return buildJsonObject {
+                put("type", JsonPrimitive("placeholder"))
+                put("width", JsonPrimitive(spacerWidth))
+            }
+        }
+
         if (key.supportsContexts) {
             return buildJsonObject {
                 put("$", JsonPrimitive("variation_selector"))
@@ -512,7 +578,7 @@ object FunctionalLayoutSerializer {
             }
         }
 
-        val cfg = key.configFor(BottomRowContext.NORMAL)
+        val cfg = normalCfg
         val effectiveLabel = if (!cfg.labelEdited) {
             when (key.role) {
                 BottomKeyRole.SHIFT_SIDE -> KeyLabel.SHIFT
@@ -527,7 +593,9 @@ object FunctionalLayoutSerializer {
 
         return buildJsonObject {
             put("label", JsonPrimitive(effectiveLabel))
-            if (cfg.labelEdited && key.role != BottomKeyRole.SPACE) {
+            if ((cfg.labelEdited || key.role == BottomKeyRole.OTHER) && key.role != BottomKeyRole.SPACE && cfg.keyType == VisualKeyType.ACTION) {
+                put("type", JsonPrimitive("function"))
+            } else if (cfg.labelEdited && key.role != BottomKeyRole.SPACE && key.role != BottomKeyRole.OTHER) {
                 put("type", JsonPrimitive("function"))
             }
             if (key.groupId != KeyData.GROUP_DEFAULT && cfg.labelEdited) {
