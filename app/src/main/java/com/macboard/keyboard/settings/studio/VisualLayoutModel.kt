@@ -261,15 +261,21 @@ data class BottomRowContextConfig(
     )
 }
 
+enum class Row0Side {
+    LEFT,
+    RIGHT,
+}
+
 /**
  * Editable key in `LayoutType.FUNCTIONAL`:
- * - [functionalRow] == 0: Row 0 side keys (`SHIFT_SIDE` on left of last row, `DELETE_SIDE` on right)
+ * - [functionalRow] == 0: Row 0 side keys (placed on [Row0Side.LEFT] or [Row0Side.RIGHT] of last content row)
  * - [functionalRow] == 1: Row 1 bottom functional row (`?123`/`ABC`, Comma, Space, ZWNJ, Period, Enter)
  */
 data class VisualBottomKey(
     val id: String = nextVisualId("bk"),
     val role: BottomKeyRole,
     val functionalRow: Int = 1,
+    val row0Side: Row0Side = if (role == BottomKeyRole.DELETE_SIDE) Row0Side.RIGHT else Row0Side.LEFT,
     val width: Float, // -1f = Auto/Fill (Space), or 0.2f..3.0f
     val defaultWidth: Float,
     val widthEdited: Boolean = false,
@@ -453,16 +459,25 @@ data class VisualLayoutState(
     val bottomKeys: List<VisualBottomKey> = emptyList(),
     val sideKeysByMode: Map<FunctionalRowMode, List<VisualBottomKey>> = emptyMap(),
     val bottomKeysByMode: Map<FunctionalRowMode, List<VisualBottomKey>> = emptyMap(),
+    val hasRow0PlaceholderByMode: Map<FunctionalRowMode, Boolean> = emptyMap(),
     val activeFunctionalMode: FunctionalRowMode = FunctionalRowMode.ALPHABET,
     val selectedBottomKeyId: String? = null,
     val activeBottomContext: BottomRowContext = BottomRowContext.NORMAL,
     val baseLayoutName: String = "",
+    val rawJsonOverride: String? = null,
+    val rawFunctionalJsonOverride: String? = null,
 ) {
     fun row0FunctionalKeys(mode: FunctionalRowMode = activeFunctionalMode): List<VisualBottomKey> =
         sideKeysByMode[mode] ?: bottomKeys.filter { it.functionalRow == 0 }
 
     fun row1FunctionalKeys(mode: FunctionalRowMode = activeFunctionalMode): List<VisualBottomKey> =
         bottomKeysByMode[mode] ?: bottomKeys.filter { it.functionalRow == 1 }
+
+    fun hasRow0Placeholder(mode: FunctionalRowMode = activeFunctionalMode): Boolean =
+        hasRow0PlaceholderByMode[mode] ?: true
+
+    fun effectiveHasRow0PlaceholderByMode(): Map<FunctionalRowMode, Boolean> =
+        FunctionalRowMode.entries.associateWith { mode -> hasRow0Placeholder(mode) }
 
     fun bottomKeysForMode(mode: FunctionalRowMode = activeFunctionalMode): List<VisualBottomKey> =
         row0FunctionalKeys(mode) + row1FunctionalKeys(mode)
@@ -503,7 +518,8 @@ data class VisualLayoutState(
         rows.any { row -> row.keys.any { it.shiftLabel != null || it.preservedRawNode is com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.ShiftStateSelector } }
 
     fun hasBottomRowEdits(): Boolean =
-        bottomKeys.any { it.isEdited() } ||
+        rawFunctionalJsonOverride != null ||
+            bottomKeys.any { it.isEdited() } ||
             sideKeysByMode.values.any { list -> list.any { it.isEdited() } } ||
             bottomKeysByMode.values.any { list -> list.any { it.isEdited() } }
 
@@ -526,12 +542,20 @@ data class StudioCanvasRowPlan(
     val contentRows: List<VisualKeyRow>,
     val mergedBottomCommaKey: VisualKey?,
     val mergedBottomPeriodKey: VisualKey?,
-    val shiftSideKey: VisualBottomKey?,
-    val deleteSideKey: VisualBottomKey?,
-    val showLeftShiftOnLastRow: Boolean,
-    val showRightDeleteOnLastRow: Boolean,
+    val leftEdgeKeys: List<VisualBottomKey>,
+    val rightEdgeKeys: List<VisualBottomKey>,
+    val hasRow0Placeholder: Boolean = true,
     val bottomSlots: List<StudioBottomSlot>,
 ) {
+    val shiftSideKey: VisualBottomKey?
+        get() = (leftEdgeKeys + rightEdgeKeys).firstOrNull { it.role == BottomKeyRole.SHIFT_SIDE }
+    val deleteSideKey: VisualBottomKey?
+        get() = (leftEdgeKeys + rightEdgeKeys).firstOrNull { it.role == BottomKeyRole.DELETE_SIDE }
+    val showLeftShiftOnLastRow: Boolean
+        get() = leftEdgeKeys.any { it.role == BottomKeyRole.SHIFT_SIDE }
+    val showRightDeleteOnLastRow: Boolean
+        get() = rightEdgeKeys.any { it.role == BottomKeyRole.DELETE_SIDE }
+
     val totalVisualRowCount: Int
         get() = contentRows.size + if (bottomSlots.isNotEmpty()) 1 else 0
 
@@ -539,8 +563,8 @@ data class StudioCanvasRowPlan(
         if (rowIndex in contentRows.indices) {
             val base = contentRows[rowIndex].keys.size
             val isLast = rowIndex == contentRows.lastIndex
-            val extraLeft = if (isLast && showLeftShiftOnLastRow) 1 else 0
-            val extraRight = if (isLast && showRightDeleteOnLastRow) 1 else 0
+            val extraLeft = if (isLast) leftEdgeKeys.size else 0
+            val extraRight = if (isLast) rightEdgeKeys.size else 0
             return base + extraLeft + extraRight
         }
         if (rowIndex == contentRows.size && bottomSlots.isNotEmpty()) {
@@ -555,9 +579,29 @@ data class StudioCanvasRowPlan(
             functionalKeys: List<VisualBottomKey>,
             activePage: StudioPage,
             hasNoShiftKey: Boolean,
+            hasRow0Placeholder: Boolean = state.hasRow0Placeholder(activePage.functionalRowMode()),
         ): StudioCanvasRowPlan {
-            val shiftSide = functionalKeys.firstOrNull { it.functionalRow == 0 && it.role == BottomKeyRole.SHIFT_SIDE }
-            val deleteSide = functionalKeys.firstOrNull { it.functionalRow == 0 && it.role == BottomKeyRole.DELETE_SIDE }
+            val rawRow0 = functionalKeys.filter { it.functionalRow == 0 }
+            val visibleRow0 = if (activePage.takesSideFunctionalKeys()) {
+                rawRow0.filter { bk ->
+                    if (bk.role == BottomKeyRole.SHIFT_SIDE) {
+                        activePage == StudioPage.SYMBOLS || activePage == StudioPage.MORE_SYMBOLS || activePage == StudioPage.DPAD || !hasNoShiftKey
+                    } else true
+                }
+            } else emptyList()
+
+            val leftEdgeKeys: List<VisualBottomKey>
+            val rightEdgeKeys: List<VisualBottomKey>
+            if (!hasRow0Placeholder) {
+                // Mirrors KeyboardParser.getFunctionalKeysBySide: when placeholder is omitted,
+                // splitAt returns (allKeys, emptyList()) so all Row 0 keys sit on the left side.
+                leftEdgeKeys = visibleRow0
+                rightEdgeKeys = emptyList()
+            } else {
+                leftEdgeKeys = visibleRow0.filter { it.row0Side == Row0Side.LEFT }
+                rightEdgeKeys = visibleRow0.filter { it.row0Side == Row0Side.RIGHT }
+            }
+
             val row1Keys = functionalKeys.filter { it.functionalRow == 1 }
 
             val hasTwoKeyBottomMerge = activePage.takesBottomFunctionalRow() &&
@@ -568,11 +612,6 @@ data class StudioCanvasRowPlan(
             val contentRows = if (hasTwoKeyBottomMerge) state.rows.dropLast(1) else state.rows
             val mergedComma = if (hasTwoKeyBottomMerge) state.rows.last().keys[0] else null
             val mergedPeriod = if (hasTwoKeyBottomMerge) state.rows.last().keys[1] else null
-
-            val showLeftShift = activePage.takesSideFunctionalKeys() && shiftSide != null && (
-                activePage == StudioPage.SYMBOLS || activePage == StudioPage.MORE_SYMBOLS || activePage == StudioPage.DPAD || !hasNoShiftKey
-            )
-            val showRightDelete = activePage.takesSideFunctionalKeys() && deleteSide != null
 
             val bottomSlots: List<StudioBottomSlot> = if (activePage.takesBottomFunctionalRow() && row1Keys.isNotEmpty()) {
                 var replacedComma = false
@@ -597,10 +636,9 @@ data class StudioCanvasRowPlan(
                 contentRows = contentRows,
                 mergedBottomCommaKey = mergedComma,
                 mergedBottomPeriodKey = mergedPeriod,
-                shiftSideKey = shiftSide,
-                deleteSideKey = deleteSide,
-                showLeftShiftOnLastRow = showLeftShift,
-                showRightDeleteOnLastRow = showRightDelete,
+                leftEdgeKeys = leftEdgeKeys,
+                rightEdgeKeys = rightEdgeKeys,
+                hasRow0Placeholder = hasRow0Placeholder,
                 bottomSlots = bottomSlots,
             )
         }

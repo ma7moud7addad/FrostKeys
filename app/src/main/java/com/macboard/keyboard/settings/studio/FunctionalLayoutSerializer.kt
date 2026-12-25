@@ -24,31 +24,45 @@ import java.util.Locale
  * Pure-Kotlin loader & native HeliBoard JSON compiler for `LayoutType.FUNCTIONAL` bottom-row keys
  * with per-context (`Normal` / `URL` / `Email`) `variation_selector` + `explicitPopup` support.
  */
+data class ParsedFunctionalLayout(
+    val sideKeysByMode: Map<FunctionalRowMode, List<VisualBottomKey>>,
+    val bottomKeysByMode: Map<FunctionalRowMode, List<VisualBottomKey>>,
+    val hasRow0PlaceholderByMode: Map<FunctionalRowMode, Boolean>,
+)
+
 object FunctionalLayoutSerializer {
 
     /**
-     * Parses a functional layout JSON into per-mode Row 0 side keys (`SHIFT_SIDE`, `DELETE_SIDE`)
-     * AND per-mode Row 1 bottom keys (`ALPHABET`, `SYMBOLS`, `MORE_SYMBOLS`, `DPAD`).
+     * Parses a functional layout JSON into per-mode Row 0 side keys (with exact [Row0Side]
+     * placement), per-mode Row 1 bottom keys, and per-mode `hasRow0Placeholder` flags.
      *
-     * When Row 0 exists in the JSON, ONLY the side keys actually present for a mode are returned
-     * (never auto-reinjecting a moved/deleted `Delete` or `Shift` key).
+     * Mirrors `KeyboardParser.getFunctionalKeysBySide`:
+     * - If `{"type":"placeholder"}` is present in Row 0 for a mode: keys before it are
+     *   [Row0Side.LEFT], keys after it are [Row0Side.RIGHT], and `hasRow0Placeholder = true`.
+     * - If `{"type":"placeholder"}` is absent: ALL Row 0 keys are [Row0Side.LEFT] and
+     *   `hasRow0Placeholder = false` (never re-injecting `{"type":"placeholder"}`!).
      */
-    fun loadFunctionalByMode(
+    fun loadFunctionalLayout(
         functionalContent: String,
         popupResolver: PopupSourceResolver? = null,
-    ): Pair<Map<FunctionalRowMode, List<VisualBottomKey>>, Map<FunctionalRowMode, List<VisualBottomKey>>> {
+    ): ParsedFunctionalLayout {
         val parsedRows = runCatching {
             LayoutParser.parseJsonString(functionalContent, strict = false)
         }.getOrDefault(emptyList())
 
-        val row0ByMode = if (parsedRows.size >= 2) {
+        val row0ByMode = LinkedHashMap<FunctionalRowMode, List<VisualBottomKey>>()
+        val hasPlaceholderByMode = LinkedHashMap<FunctionalRowMode, Boolean>()
+        if (parsedRows.size >= 2) {
             val row0Abstract = parsedRows[parsedRows.lastIndex - 1]
-            FunctionalRowMode.entries.associateWith { mode ->
-                extractRow0ForMode(row0Abstract, mode)
+            for (mode in FunctionalRowMode.entries) {
+                val (keys, hasPlaceholder) = extractRow0ForMode(row0Abstract, mode, popupResolver)
+                row0ByMode[mode] = keys
+                hasPlaceholderByMode[mode] = hasPlaceholder
             }
         } else {
-            FunctionalRowMode.entries.associateWith {
-                listOf(createDefaultShiftSideKey(), createDefaultDeleteSideKey())
+            for (mode in FunctionalRowMode.entries) {
+                row0ByMode[mode] = listOf(createDefaultShiftSideKey(), createDefaultDeleteSideKey())
+                hasPlaceholderByMode[mode] = true
             }
         }
 
@@ -56,14 +70,30 @@ object FunctionalLayoutSerializer {
         val row1ByMode = FunctionalRowMode.entries.associateWith { mode ->
             extractRow1ForMode(bottomAbstractRow, mode, popupResolver)
         }
-        return row0ByMode to row1ByMode
+        return ParsedFunctionalLayout(
+            sideKeysByMode = row0ByMode,
+            bottomKeysByMode = row1ByMode,
+            hasRow0PlaceholderByMode = hasPlaceholderByMode,
+        )
+    }
+
+    /**
+     * Backwards-compatible loader returning per-mode Row 0 and Row 1 maps.
+     */
+    fun loadFunctionalByMode(
+        functionalContent: String,
+        popupResolver: PopupSourceResolver? = null,
+    ): Pair<Map<FunctionalRowMode, List<VisualBottomKey>>, Map<FunctionalRowMode, List<VisualBottomKey>>> {
+        val parsed = loadFunctionalLayout(functionalContent, popupResolver)
+        return parsed.sideKeysByMode to parsed.bottomKeysByMode
     }
 
     private fun extractRow0ForMode(
         row0Abstract: List<AbstractKeyData>,
         mode: FunctionalRowMode,
-    ): List<VisualBottomKey> {
-        val list = mutableListOf<VisualBottomKey>()
+        popupResolver: PopupSourceResolver?,
+    ): Pair<List<VisualBottomKey>, Boolean> {
+        val resolvedNodes = mutableListOf<AbstractKeyData>()
         for (node in row0Abstract) {
             val resolved: AbstractKeyData? = when (node) {
                 is KeyboardStateSelector -> when (mode) {
@@ -74,12 +104,18 @@ object FunctionalLayoutSerializer {
                 }
                 else -> node
             }
-            if (resolved == null) continue
-            if ((resolved as? KeyData)?.type == KeyType.PLACEHOLDER) continue
-            val sideKey = nodeToSideFunctionalKey(resolved) ?: continue
+            if (resolved != null) resolvedNodes.add(resolved)
+        }
+        val placeholderIdx = resolvedNodes.indexOfFirst { (it as? KeyData)?.type == KeyType.PLACEHOLDER }
+        val hasPlaceholder = placeholderIdx >= 0
+        val list = mutableListOf<VisualBottomKey>()
+        resolvedNodes.forEachIndexed { idx, resolved ->
+            if ((resolved as? KeyData)?.type == KeyType.PLACEHOLDER) return@forEachIndexed
+            val side = if (hasPlaceholder && idx > placeholderIdx) Row0Side.RIGHT else Row0Side.LEFT
+            val sideKey = nodeToSideFunctionalKey(resolved, side, popupResolver) ?: return@forEachIndexed
             list.add(sideKey)
         }
-        return list
+        return list to hasPlaceholder
     }
 
     /**
@@ -138,16 +174,17 @@ object FunctionalLayoutSerializer {
     }
 
     /**
-     * Compiles per-mode Row 0 side keys (`SHIFT_SIDE` / `DELETE_SIDE`) and per-mode Row 1 bottom
-     * keys (`ALPHABET`, `SYMBOLS`, `MORE_SYMBOLS`, `DPAD`) into 100% valid HeliBoard
-     * `LayoutType.FUNCTIONAL` JSON using native `keyboard_state_selector` branches so moving
-     * `Delete` or `Shift` out of Row 0 omits it strictly for that mode (zero duplicates!).
+     * Compiles per-mode Row 0 side keys and per-mode Row 1 bottom keys (`ALPHABET`, `SYMBOLS`,
+     * `MORE_SYMBOLS`, `DPAD`) into 100% valid HeliBoard `LayoutType.FUNCTIONAL` JSON using native
+     * `keyboard_state_selector` branches. Respects [hasRow0PlaceholderByMode] so omitting
+     * `{"type":"placeholder"}` is faithfully preserved and never silently re-injected.
      */
     fun compileFunctionalJsonByMode(
         originalFunctionalContent: String,
         row0Keys: List<VisualBottomKey>,
         bottomKeysByMode: Map<FunctionalRowMode, List<VisualBottomKey>>,
         sideKeysByMode: Map<FunctionalRowMode, List<VisualBottomKey>>? = null,
+        hasRow0PlaceholderByMode: Map<FunctionalRowMode, Boolean>? = null,
     ): String {
         val originalRows = runCatching {
             LayoutParser.parseJsonString(originalFunctionalContent, strict = false)
@@ -155,6 +192,8 @@ object FunctionalLayoutSerializer {
 
         val effectiveSideByMode: Map<FunctionalRowMode, List<VisualBottomKey>> =
             sideKeysByMode ?: FunctionalRowMode.entries.associateWith { row0Keys.filter { it.functionalRow == 0 } }
+        val effectivePlaceholderByMode: Map<FunctionalRowMode, Boolean> =
+            hasRow0PlaceholderByMode ?: FunctionalRowMode.entries.associateWith { true }
 
         val origBottom = originalRows.lastOrNull().orEmpty()
         val toggleSelectors = origBottom.filterIsInstance<KeyboardStateSelector>().filter {
@@ -193,19 +232,33 @@ object FunctionalLayoutSerializer {
                 }
             }
 
-            // Row 0: per-mode Shift (left of placeholder) and Delete (right of placeholder)
+            // Row 0: per-mode left keys, optional placeholder, per-mode right keys
             add(buildJsonArray {
                 for ((mode, stateKey) in modeJsonKeys) {
-                    val shiftKey = effectiveSideByMode[mode]?.firstOrNull { it.role == BottomKeyRole.SHIFT_SIDE }
-                    if (shiftKey != null) {
-                        add(wrapStateSelector(stateKey, compileBottomKeyToJson(shiftKey)))
+                    val modeKeys = effectiveSideByMode[mode].orEmpty()
+                    val hasPh = effectivePlaceholderByMode[mode] ?: true
+                    val leftKeys = if (hasPh) modeKeys.filter { it.row0Side == Row0Side.LEFT } else modeKeys
+                    for (leftKey in leftKeys) {
+                        add(wrapStateSelector(stateKey, compileBottomKeyToJson(leftKey)))
                     }
                 }
-                add(buildJsonObject { put("type", JsonPrimitive("placeholder")) })
+                val modesWithPlaceholder = modeJsonKeys.filter { (mode, _) -> effectivePlaceholderByMode[mode] ?: true }
+                if (modesWithPlaceholder.size == modeJsonKeys.size) {
+                    add(buildJsonObject { put("type", JsonPrimitive("placeholder")) })
+                } else if (modesWithPlaceholder.isNotEmpty()) {
+                    add(buildJsonObject {
+                        put("$", JsonPrimitive("keyboard_state_selector"))
+                        for ((_, stateKey) in modesWithPlaceholder) {
+                            put(stateKey, buildJsonObject { put("type", JsonPrimitive("placeholder")) })
+                        }
+                    })
+                }
                 for ((mode, stateKey) in modeJsonKeys) {
-                    val delKey = effectiveSideByMode[mode]?.firstOrNull { it.role == BottomKeyRole.DELETE_SIDE }
-                    if (delKey != null) {
-                        add(wrapStateSelector(stateKey, compileBottomKeyToJson(delKey)))
+                    val hasPh = effectivePlaceholderByMode[mode] ?: true
+                    if (!hasPh) continue
+                    val rightKeys = effectiveSideByMode[mode].orEmpty().filter { it.row0Side == Row0Side.RIGHT }
+                    for (rightKey in rightKeys) {
+                        add(wrapStateSelector(stateKey, compileBottomKeyToJson(rightKey)))
                     }
                 }
             })
@@ -259,7 +312,7 @@ object FunctionalLayoutSerializer {
         originalFunctionalContent: String,
         bottomKeys: List<VisualBottomKey>,
     ): String {
-        val (origRow0ByMode, origByMode) = loadFunctionalByMode(originalFunctionalContent, null)
+        val parsed = loadFunctionalLayout(originalFunctionalContent, null)
         val row0 = bottomKeys.filter { it.functionalRow == 0 }
         val row1Alpha = bottomKeys.filter { it.functionalRow == 1 }
         return compileFunctionalJsonByMode(
@@ -267,11 +320,12 @@ object FunctionalLayoutSerializer {
             row0Keys = row0,
             bottomKeysByMode = mapOf(
                 FunctionalRowMode.ALPHABET to row1Alpha,
-                FunctionalRowMode.SYMBOLS to origByMode[FunctionalRowMode.SYMBOLS].orEmpty(),
-                FunctionalRowMode.MORE_SYMBOLS to origByMode[FunctionalRowMode.MORE_SYMBOLS].orEmpty(),
-                FunctionalRowMode.DPAD to origByMode[FunctionalRowMode.DPAD].orEmpty(),
+                FunctionalRowMode.SYMBOLS to parsed.bottomKeysByMode[FunctionalRowMode.SYMBOLS].orEmpty(),
+                FunctionalRowMode.MORE_SYMBOLS to parsed.bottomKeysByMode[FunctionalRowMode.MORE_SYMBOLS].orEmpty(),
+                FunctionalRowMode.DPAD to parsed.bottomKeysByMode[FunctionalRowMode.DPAD].orEmpty(),
             ),
-            sideKeysByMode = origRow0ByMode + (FunctionalRowMode.ALPHABET to row0),
+            sideKeysByMode = parsed.sideKeysByMode + (FunctionalRowMode.ALPHABET to row0),
+            hasRow0PlaceholderByMode = parsed.hasRow0PlaceholderByMode,
         )
     }
 
@@ -284,9 +338,19 @@ object FunctionalLayoutSerializer {
         }
     }
 
-    private fun nodeToSideFunctionalKey(node: AbstractKeyData): VisualBottomKey? {
-        val kd = node as? KeyData ?: return null
-        val role = detectSideRole(node) ?: return null
+    private fun nodeToSideFunctionalKey(
+        node: AbstractKeyData,
+        side: Row0Side,
+        popupResolver: PopupSourceResolver?,
+    ): VisualBottomKey? {
+        val kd = node as? KeyData
+        val role = detectSideRole(node)
+        if (kd == null || role == null) {
+            return nodeToVisualBottomKey(node, popupResolver)?.copy(
+                functionalRow = 0,
+                row0Side = side,
+            )
+        }
         val defLabel = if (role == BottomKeyRole.SHIFT_SIDE) KeyLabel.SHIFT else KeyLabel.DELETE
         val defW = 1.5f
         val w = kd.width.takeIf { it != 0f }?.let { VisualLayoutSerializer.jsonFractionToRelativeWidth(it) } ?: defW
@@ -294,6 +358,7 @@ object FunctionalLayoutSerializer {
         return VisualBottomKey(
             role = role,
             functionalRow = 0,
+            row0Side = side,
             width = w,
             defaultWidth = defW,
             widthEdited = w != defW,

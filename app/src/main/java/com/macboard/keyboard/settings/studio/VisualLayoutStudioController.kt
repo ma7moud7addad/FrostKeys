@@ -34,13 +34,17 @@ class VisualLayoutStudioController(
     val canRedo: Boolean get() = redoStack.isNotEmpty()
     val selectedBaseLayoutName: String get() = state.baseLayoutName
     val hasSwitchedBaseLayout: Boolean get() = state.baseLayoutName != initialState.baseLayoutName
+    val hasRawJsonOverride: Boolean get() = state.rawJsonOverride != null
+    val hasRawFunctionalJsonOverride: Boolean get() = state.rawFunctionalJsonOverride != null
     val hasContentEdits: Boolean
-        get() = state.rows != (baselineRowsByBaseName[state.baseLayoutName] ?: initialState.rows)
+        get() = hasRawJsonOverride || state.rows != (baselineRowsByBaseName[state.baseLayoutName] ?: initialState.rows)
     val isMainDirty: Boolean get() = hasSwitchedBaseLayout || hasContentEdits
     val isBottomRowDirty: Boolean
-        get() = state.bottomKeys != initialState.bottomKeys ||
+        get() = hasRawFunctionalJsonOverride ||
+            state.bottomKeys != initialState.bottomKeys ||
             state.sideKeysByMode != initialState.sideKeysByMode ||
-            state.bottomKeysByMode != initialState.bottomKeysByMode
+            state.bottomKeysByMode != initialState.bottomKeysByMode ||
+            state.hasRow0PlaceholderByMode != initialState.hasRow0PlaceholderByMode
     val isDirty: Boolean get() = isMainDirty || isBottomRowDirty
 
     /**
@@ -56,25 +60,43 @@ class VisualLayoutStudioController(
                 selectedKeyId = newRows.firstOrNull()?.keys?.firstOrNull()?.id,
                 selectedBottomKeyId = null,
                 baseLayoutName = newBaseLayoutName,
+                rawJsonOverride = null,
             )
         )
         return true
     }
 
     /**
-     * Replaces content rows from in-Studio Code Editor (`</>` -> Apply), pushing onto Undo/Redo.
+     * Replaces content rows from in-Studio Code Editor (`</>` -> Apply), preserving [rawJsonOverride]
+     * verbatim for re-opening `</>` and saving, pushed onto Undo/Redo.
      */
-    fun applyParsedRows(newRows: List<VisualKeyRow>): Boolean {
+    fun applyParsedRows(newRows: List<VisualKeyRow>, rawJsonOverride: String? = null): Boolean {
         if (newRows.isEmpty()) return false
         commit(
             state.copy(
                 rows = newRows,
                 selectedKeyId = newRows.firstOrNull()?.keys?.firstOrNull()?.id,
                 selectedBottomKeyId = null,
+                rawJsonOverride = rawJsonOverride,
             )
         )
         return true
     }
+
+    /**
+     * Replaces per-mode Row 0 + Row 1 functional keys and placeholder flags from in-Studio Code
+     * Editor (`</>` -> Apply), preserving [rawFunctionalJsonOverride] verbatim until a subsequent
+     * visual functional edit occurs.
+     */
+    fun applyParsedFunctionalLayout(
+        parsed: ParsedFunctionalLayout,
+        rawFunctionalJsonOverride: String? = null,
+    ): Boolean = applyParsedFunctionalByMode(
+        sideByMode = parsed.sideKeysByMode,
+        row1ByMode = parsed.bottomKeysByMode,
+        hasRow0PlaceholderByMode = parsed.hasRow0PlaceholderByMode,
+        rawFunctionalJsonOverride = rawFunctionalJsonOverride,
+    )
 
     /**
      * Replaces per-mode Row 0 + Row 1 functional keys from in-Studio Code Editor (`</>` -> Apply).
@@ -82,6 +104,8 @@ class VisualLayoutStudioController(
     fun applyParsedFunctionalByMode(
         sideByMode: Map<FunctionalRowMode, List<VisualBottomKey>>,
         row1ByMode: Map<FunctionalRowMode, List<VisualBottomKey>>,
+        hasRow0PlaceholderByMode: Map<FunctionalRowMode, Boolean> = state.effectiveHasRow0PlaceholderByMode(),
+        rawFunctionalJsonOverride: String? = null,
     ): Boolean {
         val alphaRow0 = sideByMode[FunctionalRowMode.ALPHABET].orEmpty()
         val alphaRow1 = row1ByMode[FunctionalRowMode.ALPHABET].orEmpty()
@@ -94,7 +118,9 @@ class VisualLayoutStudioController(
                 bottomKeys = newBottomKeys,
                 sideKeysByMode = sideByMode,
                 bottomKeysByMode = row1ByMode,
+                hasRow0PlaceholderByMode = hasRow0PlaceholderByMode,
                 selectedBottomKeyId = keepSelected,
+                rawFunctionalJsonOverride = rawFunctionalJsonOverride,
             )
         )
         return true
@@ -128,6 +154,7 @@ class VisualLayoutStudioController(
                 sideKeysByMode = updatedSideByMode,
                 bottomKeysByMode = updatedByMode,
                 selectedBottomKeyId = keepSelected,
+                rawFunctionalJsonOverride = null,
             )
         )
         return true
@@ -156,7 +183,7 @@ class VisualLayoutStudioController(
         newKeys.add(clampedIdx, newKey)
         val newRows = state.rows.toMutableList()
         newRows[rowIndex] = targetRow.copy(keys = newKeys)
-        commit(state.copy(rows = newRows, selectedKeyId = newKey.id, selectedBottomKeyId = null))
+        commit(state.copy(rows = newRows, selectedKeyId = newKey.id, selectedBottomKeyId = null, rawJsonOverride = null))
         return true
     }
 
@@ -494,6 +521,8 @@ class VisualLayoutStudioController(
                 bottomKeysByMode = updatedRow1ByMode,
                 selectedKeyId = null,
                 selectedBottomKeyId = converted.id,
+                rawJsonOverride = null,
+                rawFunctionalJsonOverride = null,
             )
         )
         return true
@@ -541,6 +570,8 @@ class VisualLayoutStudioController(
                 bottomKeysByMode = updatedRow1ByMode,
                 selectedKeyId = newVisualKey.id,
                 selectedBottomKeyId = null,
+                rawJsonOverride = null,
+                rawFunctionalJsonOverride = null,
             )
         )
         return true
@@ -599,6 +630,7 @@ class VisualLayoutStudioController(
                 bottomKeysByMode = updatedRow1ByMode,
                 selectedKeyId = null,
                 selectedBottomKeyId = movedToRow1.id,
+                rawFunctionalJsonOverride = null,
             )
         )
         return true
@@ -614,7 +646,7 @@ class VisualLayoutStudioController(
         val newSrcKeys = srcRow.keys.toMutableList().apply { removeAt(srcKeyIdx) }
         if (newSrcKeys.isEmpty()) newRows.removeAt(srcRowIdx)
         else newRows[srcRowIdx] = srcRow.copy(keys = newSrcKeys)
-        commit(state.copy(rows = newRows, selectedKeyId = newRows.firstOrNull()?.keys?.firstOrNull()?.id, selectedBottomKeyId = null))
+        commit(state.copy(rows = newRows, selectedKeyId = newRows.firstOrNull()?.keys?.firstOrNull()?.id, selectedBottomKeyId = null, rawJsonOverride = null))
         return removed
     }
 
@@ -627,7 +659,7 @@ class VisualLayoutStudioController(
         newKeys.add(insertIndex.coerceIn(0, newKeys.size), newVisualKey)
         val newRows = state.rows.toMutableList()
         newRows[targetRowIndex] = targetRow.copy(keys = newKeys)
-        commit(state.copy(rows = newRows, selectedKeyId = newVisualKey.id, selectedBottomKeyId = null))
+        commit(state.copy(rows = newRows, selectedKeyId = newVisualKey.id, selectedBottomKeyId = null, rawJsonOverride = null))
         return true
     }
 
@@ -825,6 +857,7 @@ class VisualLayoutStudioController(
                 sideKeysByMode = updatedSideByMode,
                 selectedKeyId = null,
                 selectedBottomKeyId = selectedBottomId,
+                rawFunctionalJsonOverride = null,
             )
         )
     }
@@ -843,6 +876,7 @@ class VisualLayoutStudioController(
                 bottomKeysByMode = updatedByMode,
                 selectedKeyId = null,
                 selectedBottomKeyId = selectedBottomId,
+                rawFunctionalJsonOverride = null,
             )
         )
     }
@@ -1032,7 +1066,7 @@ class VisualLayoutStudioController(
         newKeys.add(insertAt, newKey)
         val newRows = state.rows.toMutableList()
         newRows[rIdx] = targetRow.copy(keys = newKeys)
-        commit(state.copy(rows = newRows, selectedKeyId = newKey.id, selectedBottomKeyId = null))
+        commit(state.copy(rows = newRows, selectedKeyId = newKey.id, selectedBottomKeyId = null, rawJsonOverride = null))
         return true
     }
 
@@ -1053,7 +1087,7 @@ class VisualLayoutStudioController(
             newRows[rIdx] = targetRow.copy(keys = newKeys)
             nextSelectedId = newKeys.getOrNull(kIdx.coerceAtMost(newKeys.lastIndex))?.id
         }
-        commit(state.copy(rows = newRows, selectedKeyId = nextSelectedId, selectedBottomKeyId = null))
+        commit(state.copy(rows = newRows, selectedKeyId = nextSelectedId, selectedBottomKeyId = null, rawJsonOverride = null))
         return true
     }
 
@@ -1063,7 +1097,7 @@ class VisualLayoutStudioController(
         val newRow = VisualKeyRow(keys = listOf(newKey))
         val newRows = state.rows.toMutableList()
         if (insertAtTop) newRows.add(0, newRow) else newRows.add(newRow)
-        commit(state.copy(rows = newRows, selectedKeyId = newKey.id, selectedBottomKeyId = null))
+        commit(state.copy(rows = newRows, selectedKeyId = newKey.id, selectedBottomKeyId = null, rawJsonOverride = null))
         return true
     }
 
@@ -1073,7 +1107,7 @@ class VisualLayoutStudioController(
         val newRows = state.rows.toMutableList()
         newRows.removeAt(rIdx)
         val fallbackRow = newRows.getOrNull(rIdx.coerceAtMost(newRows.lastIndex))
-        commit(state.copy(rows = newRows, selectedKeyId = fallbackRow?.keys?.firstOrNull()?.id, selectedBottomKeyId = null))
+        commit(state.copy(rows = newRows, selectedKeyId = fallbackRow?.keys?.firstOrNull()?.id, selectedBottomKeyId = null, rawJsonOverride = null))
         return true
     }
 
@@ -1109,7 +1143,7 @@ class VisualLayoutStudioController(
             newKeys.add(clampedTarget, moved)
             val newRows = state.rows.toMutableList()
             newRows[srcRowIdx] = row.copy(keys = newKeys)
-            commit(state.copy(rows = newRows, selectedKeyId = moved.id, selectedBottomKeyId = null))
+            commit(state.copy(rows = newRows, selectedKeyId = moved.id, selectedBottomKeyId = null, rawJsonOverride = null))
             return true
         } else {
             val srcRow = state.rows[srcRowIdx]
@@ -1126,7 +1160,7 @@ class VisualLayoutStudioController(
             } else {
                 newRows[srcRowIdx] = srcRow.copy(keys = newSrcKeys)
             }
-            commit(state.copy(rows = newRows, selectedKeyId = moved.id, selectedBottomKeyId = null))
+            commit(state.copy(rows = newRows, selectedKeyId = moved.id, selectedBottomKeyId = null, rawJsonOverride = null))
             return true
         }
     }
@@ -1165,7 +1199,7 @@ class VisualLayoutStudioController(
         newKeys[kIdx] = newKey
         val newRows = state.rows.toMutableList()
         newRows[rIdx] = row.copy(keys = newKeys)
-        commit(state.copy(rows = newRows, selectedKeyId = newKey.id, selectedBottomKeyId = null))
+        commit(state.copy(rows = newRows, selectedKeyId = newKey.id, selectedBottomKeyId = null, rawJsonOverride = null))
     }
 
     private fun commit(next: VisualLayoutState) {

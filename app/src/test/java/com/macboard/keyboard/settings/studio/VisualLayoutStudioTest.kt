@@ -1259,6 +1259,144 @@ class VisualLayoutStudioTest {
             LayoutParser.clearCache()
         }
     }
+
+    @Test
+    fun codeEditor_deleteRow0Placeholder_preservesRawJson_rendersShiftDeleteOnLeft_parsesInRealKeyboard_andUndoRestores() {
+        val rawQwerty = LayoutUtils.getContent(LayoutType.MAIN, "qwerty", latinIME)
+        val rawFunc = LayoutUtils.getContent(LayoutType.FUNCTIONAL, "functional_keys", latinIME)
+        val enSubtype = com.macboard.keyboard.latin.utils.SubtypeSettings
+            .getResourceSubtypesForLocale(Locale.US).first().toSettingsSubtype()
+        val resolver = PopupSourceResolver.create(latinIME, Locale.US, enSubtype)
+        val parsedInit = FunctionalLayoutSerializer.loadFunctionalLayout(rawFunc, resolver)
+
+        val initialState = VisualLayoutSerializer.loadFromLayout(
+            rawContent = rawQwerty,
+            locale = Locale.US,
+            popupResolver = resolver,
+            bottomKeys = parsedInit.sideKeysByMode[FunctionalRowMode.ALPHABET].orEmpty() +
+                parsedInit.bottomKeysByMode[FunctionalRowMode.ALPHABET].orEmpty(),
+            baseLayoutName = "qwerty",
+            bottomKeysByMode = parsedInit.bottomKeysByMode,
+            sideKeysByMode = parsedInit.sideKeysByMode,
+            hasRow0PlaceholderByMode = parsedInit.hasRow0PlaceholderByMode,
+        )
+        val ctrl = VisualLayoutStudioController(initialState, resolver)
+        assertFalse(ctrl.isBottomRowDirty)
+        assertTrue(ctrl.state.hasRow0Placeholder(FunctionalRowMode.ALPHABET))
+
+        // 1. Simulate user opening </> -> functional json and manually deleting {"type":"placeholder"} from Row 0
+        val compiledInitialFunc = FunctionalLayoutSerializer.compileFunctionalJsonByMode(
+            originalFunctionalContent = rawFunc,
+            row0Keys = ctrl.state.row0FunctionalKeys(),
+            bottomKeysByMode = ctrl.state.effectiveBottomKeysByMode(),
+            sideKeysByMode = ctrl.state.effectiveSideKeysByMode(),
+            hasRow0PlaceholderByMode = ctrl.state.effectiveHasRow0PlaceholderByMode(),
+        )
+        assertTrue(compiledInitialFunc.contains("\"placeholder\""))
+        val editedFuncJson = compiledInitialFunc.replace(
+            Regex("""\s*\{\s*"type"\s*:\s*"placeholder"\s*\},?"""),
+            ""
+        )
+        assertFalse(editedFuncJson.contains("\"placeholder\""), "Edited functional JSON must omit placeholder")
+        assertTrue(LayoutUtilsCustom.checkLayout(editedFuncJson, latinIME), "Edited functional JSON must validate cleanly")
+
+        // 2. Apply via </> code editor
+        val parsedEdited = FunctionalLayoutSerializer.loadFunctionalLayout(editedFuncJson, resolver)
+        assertFalse(parsedEdited.hasRow0PlaceholderByMode[FunctionalRowMode.ALPHABET] ?: true)
+        assertTrue(ctrl.applyParsedFunctionalLayout(parsedEdited, rawFunctionalJsonOverride = editedFuncJson))
+
+        // Dirty tracking + verbatim raw JSON preserved for both Save and re-opening </>
+        assertTrue(ctrl.isBottomRowDirty, "FUNCTIONAL must be marked dirty")
+        assertTrue(LayoutType.FUNCTIONAL in StudioDirtyTracker.dirtyLayoutTypes(ctrl, emptyMap()))
+        assertFalse(ctrl.isMainDirty, "MAIN must stay clean when only functional JSON was edited")
+        assertEquals(editedFuncJson, ctrl.state.rawFunctionalJsonOverride, "Exact raw JSON must be preserved verbatim")
+
+        // 3. Visual preview places BOTH Shift and Delete on the left of Row 3 with rightEdgeKeys empty
+        val plan = StudioCanvasRowPlan.build(
+            state = ctrl.state,
+            functionalKeys = ctrl.state.bottomKeysForMode(FunctionalRowMode.ALPHABET),
+            activePage = StudioPage.MAIN,
+            hasNoShiftKey = false,
+        )
+        assertFalse(plan.hasRow0Placeholder)
+        assertEquals(
+            listOf(BottomKeyRole.SHIFT_SIDE, BottomKeyRole.DELETE_SIDE),
+            plan.leftEdgeKeys.map { it.role },
+            "Studio preview must place Shift and Delete on the left of Row 3 when placeholder is absent"
+        )
+        assertTrue(plan.rightEdgeKeys.isEmpty(), "Studio preview must have empty rightEdgeKeys when placeholder is absent")
+
+        // 4. Even after a subsequent visual functional edit (which clears rawFunctionalJsonOverride),
+        //    re-compiling still respects hasRow0Placeholder = false and NEVER re-injects placeholder!
+        val delKey = ctrl.state.row0FunctionalKeys(FunctionalRowMode.ALPHABET).first { it.role == BottomKeyRole.DELETE_SIDE }
+        ctrl.selectBottomKey(delKey.id)
+        ctrl.setSelectedBottomKeyWidth(1.2f)
+        assertEquals(null, ctrl.state.rawFunctionalJsonOverride, "Visual functional edit clears rawFunctionalJsonOverride")
+        val recompiledAfterVisualEdit = FunctionalLayoutSerializer.compileFunctionalJsonByMode(
+            originalFunctionalContent = rawFunc,
+            row0Keys = ctrl.state.row0FunctionalKeys(),
+            bottomKeysByMode = ctrl.state.effectiveBottomKeysByMode(),
+            sideKeysByMode = ctrl.state.effectiveSideKeysByMode(),
+            hasRow0PlaceholderByMode = ctrl.state.effectiveHasRow0PlaceholderByMode(),
+        )
+        assertFalse(recompiledAfterVisualEdit.contains("\"placeholder\""), "Serializer must not re-inject placeholder")
+
+        // Undo the visual width edit -> restores exact rawFunctionalJsonOverride verbatim!
+        assertTrue(ctrl.undo())
+        assertEquals(editedFuncJson, ctrl.state.rawFunctionalJsonOverride)
+
+        // 5. Verify the saved exact raw JSON parses cleanly through MacBoard's real KeyboardParser
+        //    placing [Shift][Delete] before z x c v b n m!
+        val funcCustomName = LayoutUtilsCustom.getLayoutName("test_no_ph_func", LayoutType.FUNCTIONAL)
+        val funcFile = LayoutUtilsCustom.getLayoutFile(funcCustomName, LayoutType.FUNCTIONAL, latinIME)
+        try {
+            funcFile.parentFile?.mkdirs()
+            funcFile.writeText(ctrl.state.rawFunctionalJsonOverride!!)
+            LayoutUtilsCustom.onLayoutFileChanged()
+            LayoutParser.clearCache()
+
+            val customSubtype = enSubtype.withLayout(LayoutType.FUNCTIONAL, funcCustomName)
+            val richSubtype = com.macboard.keyboard.latin.RichInputMethodSubtype.get(customSubtype.toAdditionalSubtype())
+            val editorInfo = android.view.inputmethod.EditorInfo().apply {
+                inputType = android.text.InputType.TYPE_CLASS_TEXT
+            }
+            val layoutSet = KeyboardLayoutSet.Builder(latinIME, editorInfo)
+                .setKeyboardGeometry(1080, 600)
+                .setSubtype(richSubtype)
+                .build()
+            val alphaKb = layoutSet.getKeyboard(KeyboardId.ELEMENT_ALPHABET)
+            val nonSpacers = alphaKb.sortedKeys.filter { !it.isSpacer }
+            val zKey = nonSpacers.first { it.label == "z" }
+            val row3Keys = nonSpacers.filter { it.y == zKey.y }.sortedBy { it.x }
+            assertEquals(KeyCode.SHIFT, row3Keys[0].code, "Row 3 key 0 must be Shift")
+            assertEquals(KeyCode.DELETE, row3Keys[1].code, "Row 3 key 1 must be Delete (immediately after Shift)")
+            assertEquals("z", row3Keys[2].label, "Row 3 key 2 must be 'z' right after Shift + Delete")
+            assertEquals("m", row3Keys.last().label, "Row 3 right edge must end with 'm' (no right-side Delete)")
+        } finally {
+            funcFile.delete()
+            LayoutUtilsCustom.onLayoutFileChanged()
+            LayoutParser.clearCache()
+        }
+
+        // 6. Undo restores previous state (with placeholder & clean dirty flag); Redo re-applies exact raw JSON!
+        assertTrue(ctrl.undo())
+        assertTrue(ctrl.state.hasRow0Placeholder(FunctionalRowMode.ALPHABET))
+        assertEquals(null, ctrl.state.rawFunctionalJsonOverride)
+        assertFalse(ctrl.isBottomRowDirty)
+        val restoredPlan = StudioCanvasRowPlan.build(
+            state = ctrl.state,
+            functionalKeys = ctrl.state.bottomKeysForMode(FunctionalRowMode.ALPHABET),
+            activePage = StudioPage.MAIN,
+            hasNoShiftKey = false,
+        )
+        assertEquals(listOf(BottomKeyRole.SHIFT_SIDE), restoredPlan.leftEdgeKeys.map { it.role })
+        assertEquals(listOf(BottomKeyRole.DELETE_SIDE), restoredPlan.rightEdgeKeys.map { it.role })
+
+        assertTrue(ctrl.redo())
+        assertFalse(ctrl.state.hasRow0Placeholder(FunctionalRowMode.ALPHABET))
+        assertEquals(editedFuncJson, ctrl.state.rawFunctionalJsonOverride)
+        assertTrue(ctrl.isBottomRowDirty)
+    }
 }
 
 
