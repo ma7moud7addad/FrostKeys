@@ -7,7 +7,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import com.macboard.keyboard.latin.utils.JniUtils
 import com.macboard.keyboard.settings.screens.createAboutSettings
-import com.macboard.keyboard.settings.screens.createAdvancedSettings
 import com.macboard.keyboard.settings.screens.createAppearanceSettings
 import com.macboard.keyboard.settings.screens.createCloudSettings
 import com.macboard.keyboard.settings.screens.createCorrectionSettings
@@ -65,7 +64,7 @@ class Setting(
 // intentionally not putting individual debug settings in here so user knows the context
 private fun createSettings(context: Context) = createAboutSettings(context) + createAppearanceSettings(context) +
         createCorrectionSettings(context) + createPreferencesSettings(context) + createToolbarSettings(context) +
-        createLayoutSettings(context) + createAdvancedSettings(context) + createCloudSettings(context) +
+        createLayoutSettings(context) + createCloudSettings(context) +
         if (JniUtils.sHaveGestureLib) createGestureTypingSettings(context) else emptyList()
 
 object SettingsWithoutKey {

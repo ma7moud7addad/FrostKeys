@@ -111,7 +111,6 @@ fun MainSettingsScreen(
     onClickToolbar: () -> Unit,
     onClickGestureTyping: () -> Unit,
     onClickDataGathering: () -> Unit,
-    onClickAdvanced: () -> Unit,
     onClickAppearance: () -> Unit,
     onClickLanguage: () -> Unit,
     onClickLayouts: () -> Unit,
@@ -236,17 +235,11 @@ fun MainSettingsScreen(
         
         Md3ePreferenceGroup("More") {
             Md3ePreference(
-                icon = "discover_tune",
-                title = stringResource(R.string.settings_screen_advanced),
-                description = "Debug settings, clipboard, and experimental features",
-                onClick = onClickAdvanced,
-                isFirst = true
-            )
-            Md3ePreference(
                 icon = "flag",
                 title = stringResource(R.string.settings_screen_setup_wizard),
                 description = stringResource(R.string.settings_screen_setup_wizard_summary),
-                onClick = onClickWelcomeWizard
+                onClick = onClickWelcomeWizard,
+                isFirst = true
             )
             Md3ePreference(
                 icon = "info",
@@ -619,7 +612,7 @@ private fun PreviewScreen() {
     initPreview(LocalContext.current)
     Theme(previewDark) {
         Surface {
-            MainSettingsScreen({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {})
+            MainSettingsScreen({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {})
         }
     }
 }
