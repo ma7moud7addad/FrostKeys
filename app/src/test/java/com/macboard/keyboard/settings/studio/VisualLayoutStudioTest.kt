@@ -1397,6 +1397,118 @@ class VisualLayoutStudioTest {
         assertEquals(editedFuncJson, ctrl.state.rawFunctionalJsonOverride)
         assertTrue(ctrl.isBottomRowDirty)
     }
+
+    @Test
+    fun widthPrecisionOnePercent_coalescedUndo_emptyRowAutoPrune_andEmojiClipboardBottomRows() {
+        // 1. 0.01x (1%) decimal rounding and exact JSON round-trip (1.03x -> 0.103 -> 1.03x)
+        assertEquals(1.01f, VisualLayoutSerializer.snapRelativeWidth(1.0100001f))
+        assertEquals(0.92f, VisualLayoutSerializer.snapRelativeWidth(0.924f))
+        assertEquals(0.20f, VisualLayoutSerializer.snapRelativeWidth(0.05f))
+        assertEquals(3.00f, VisualLayoutSerializer.snapRelativeWidth(5.00f))
+        assertEquals(0.103f, VisualLayoutSerializer.relativeWidthToJsonFraction(1.03f))
+        assertEquals(1.03f, VisualLayoutSerializer.jsonFractionToRelativeWidth(0.103f))
+
+        val rawQwerty = LayoutUtils.getContent(LayoutType.MAIN, "qwerty", latinIME)
+        val initial = VisualLayoutSerializer.loadFromLayout(rawQwerty, Locale.US, baseLayoutName = "qwerty")
+        val ctrl = VisualLayoutStudioController(initial)
+        val firstKeyId = ctrl.state.rows[0].keys[0].id
+        ctrl.selectKey(firstKeyId)
+
+        // Coalesced width drag/hold: 15 preview updates -> ONE single Undo history entry!
+        ctrl.beginWidthGesture()
+        for (i in 1..15) {
+            ctrl.previewSelectedKeyWidth(1.00f + i * 0.01f)
+        }
+        ctrl.endWidthGesture()
+        assertEquals(1.15f, ctrl.state.selectedKey()!!.width)
+
+        // Verify exact 1.03x round-trip through JSON compilation & reload
+        ctrl.setSelectedKeyWidth(1.03f)
+        assertEquals(1.03f, ctrl.state.selectedKey()!!.width)
+        val compiled = VisualLayoutSerializer.compileToHeliBoardJson(ctrl.state)
+        assertTrue(compiled.contains("0.103"), "Compiled JSON must contain exact 0.103 width")
+        val reloaded = VisualLayoutSerializer.loadFromLayout(compiled, Locale.US)
+        assertEquals(1.03f, reloaded.rows[0].keys[0].width, "Reloaded key width must stay exact 1.03x")
+
+        // Undo 1.03x -> back to 1.15x; ONE more Undo -> straight back to 1.00x (coalesced!)
+        assertTrue(ctrl.undo())
+        assertEquals(1.15f, ctrl.state.selectedKey()!!.width)
+        assertTrue(ctrl.undo())
+        assertEquals(1.00f, ctrl.state.selectedKey()!!.width)
+        assertFalse(ctrl.canUndo, "Entire 15-step width drag must coalesce into 1 single Undo entry")
+
+        // 2. Deleting the last remaining key in a row auto-prunes that empty row cleanly
+        val rowsBefore = ctrl.state.rows.size
+        assertTrue(ctrl.addRow())
+        assertEquals(rowsBefore + 1, ctrl.state.rows.size)
+        assertEquals(1, ctrl.state.rows.last().keys.size)
+        assertTrue(ctrl.deleteSelectedKey())
+        assertEquals(rowsBefore, ctrl.state.rows.size, "Deleting the last key in a row must auto-prune the empty row")
+
+        // 3. Emoji Bottom and Clipboard Bottom: load, edit, compile, validate, and parse in real KeyboardLayoutSet
+        assertEquals(LayoutType.EMOJI_BOTTOM, StudioPage.EMOJI_BOTTOM.toLayoutType())
+        assertEquals(LayoutType.CLIPBOARD_BOTTOM, StudioPage.CLIPBOARD_BOTTOM.toLayoutType())
+
+        val rawEmojiBottom = LayoutUtils.getContent(LayoutType.EMOJI_BOTTOM, "emoji_bottom_row", latinIME)
+        val emojiState = VisualLayoutSerializer.loadFromLayout(rawEmojiBottom, Locale.US, baseLayoutName = "emoji_bottom_row")
+        assertEquals(1, emojiState.rows.size)
+        assertEquals(5, emojiState.rows[0].keys.size, "emoji_bottom_row must preserve all 5 keys including emoji_search")
+        val emojiCtrl = VisualLayoutStudioController(emojiState)
+        emojiCtrl.selectKey(emojiCtrl.state.rows[0].keys[0].id)
+        emojiCtrl.setSelectedKeyWidth(1.23f)
+        val compiledEmoji = VisualLayoutSerializer.compileToHeliBoardJson(emojiCtrl.state)
+        assertTrue(LayoutUtilsCustom.checkLayout(compiledEmoji, latinIME))
+        assertTrue(compiledEmoji.contains("0.123"))
+
+        val rawClipBottom = LayoutUtils.getContent(LayoutType.CLIPBOARD_BOTTOM, "clip_bottom_row", latinIME)
+        val clipState = VisualLayoutSerializer.loadFromLayout(rawClipBottom, Locale.US, baseLayoutName = "clip_bottom_row")
+        assertEquals(1, clipState.rows.size)
+        assertEquals(3, clipState.rows[0].keys.size)
+        val clipCtrl = VisualLayoutStudioController(clipState)
+        clipCtrl.selectKey(clipCtrl.state.rows[0].keys[1].id)
+        clipCtrl.setSelectedKeyWidth(1.37f)
+        val compiledClip = VisualLayoutSerializer.compileToHeliBoardJson(clipCtrl.state)
+        assertTrue(LayoutUtilsCustom.checkLayout(compiledClip, latinIME))
+        assertTrue(compiledClip.contains("0.137"))
+
+        // Verify custom Emoji Bottom & Clipboard Bottom layouts bind & parse cleanly in KeyboardLayoutSet
+        val enSubtype = com.macboard.keyboard.latin.utils.SubtypeSettings
+            .getResourceSubtypesForLocale(Locale.US).first().toSettingsSubtype()
+        val emojiCustomName = LayoutUtilsCustom.getLayoutName("test_emoji_bot", LayoutType.EMOJI_BOTTOM)
+        val clipCustomName = LayoutUtilsCustom.getLayoutName("test_clip_bot", LayoutType.CLIPBOARD_BOTTOM)
+        val emojiFile = LayoutUtilsCustom.getLayoutFile(emojiCustomName, LayoutType.EMOJI_BOTTOM, latinIME)
+        val clipFile = LayoutUtilsCustom.getLayoutFile(clipCustomName, LayoutType.CLIPBOARD_BOTTOM, latinIME)
+        try {
+            emojiFile.parentFile?.mkdirs()
+            clipFile.parentFile?.mkdirs()
+            emojiFile.writeText(compiledEmoji)
+            clipFile.writeText(compiledClip)
+            LayoutUtilsCustom.onLayoutFileChanged()
+            LayoutParser.clearCache()
+
+            val customSubtype = enSubtype
+                .withLayout(LayoutType.EMOJI_BOTTOM, emojiCustomName)
+                .withLayout(LayoutType.CLIPBOARD_BOTTOM, clipCustomName)
+            val richSubtype = com.macboard.keyboard.latin.RichInputMethodSubtype.get(customSubtype.toAdditionalSubtype())
+            val editorInfo = android.view.inputmethod.EditorInfo().apply {
+                inputType = android.text.InputType.TYPE_CLASS_TEXT
+            }
+            val layoutSet = KeyboardLayoutSet.Builder(latinIME, editorInfo)
+                .setKeyboardGeometry(1080, 600)
+                .setSubtype(richSubtype)
+                .build()
+
+            val emojiKb = layoutSet.getKeyboard(KeyboardId.ELEMENT_EMOJI_BOTTOM_ROW)
+            val clipKb = layoutSet.getKeyboard(KeyboardId.ELEMENT_CLIPBOARD_BOTTOM_ROW)
+            assertTrue(emojiKb.sortedKeys.isNotEmpty(), "Custom Emoji Bottom row must render keys")
+            assertTrue(clipKb.sortedKeys.isNotEmpty(), "Custom Clipboard Bottom row must render keys")
+        } finally {
+            emojiFile.delete()
+            clipFile.delete()
+            LayoutUtilsCustom.onLayoutFileChanged()
+            LayoutParser.clearCache()
+        }
+    }
 }
 
 

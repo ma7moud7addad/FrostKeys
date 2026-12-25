@@ -140,7 +140,9 @@ enum class StudioPage {
     NUMPAD_LANDSCAPE,
     PHONE,
     PHONE_SYMBOLS,
-    DPAD;
+    DPAD,
+    EMOJI_BOTTOM,
+    CLIPBOARD_BOTTOM;
 
     fun toLayoutType(): com.macboard.keyboard.latin.utils.LayoutType = when (this) {
         MAIN, SHIFT -> com.macboard.keyboard.latin.utils.LayoutType.MAIN
@@ -153,6 +155,8 @@ enum class StudioPage {
         PHONE -> com.macboard.keyboard.latin.utils.LayoutType.PHONE
         PHONE_SYMBOLS -> com.macboard.keyboard.latin.utils.LayoutType.PHONE_SYMBOLS
         DPAD -> com.macboard.keyboard.latin.utils.LayoutType.DPAD
+        EMOJI_BOTTOM -> com.macboard.keyboard.latin.utils.LayoutType.EMOJI_BOTTOM
+        CLIPBOARD_BOTTOM -> com.macboard.keyboard.latin.utils.LayoutType.CLIPBOARD_BOTTOM
     }
 
     fun takesSideFunctionalKeys(): Boolean =
@@ -443,6 +447,9 @@ data class VisualKey(
         KeyLabel.CURRENCY5 -> resolveCurrencyPlaceholder(raw, resolver, currencySymbol)
         "!string/label_pause_key" -> "Pause"
         "!string/label_wait_key" -> "Wait"
+        "!icon/gifs|!code/-10053" -> "GIF"
+        "!icon/stickers|!code/-10054" -> "Stickers"
+        "emoji_search" -> "🔍"
         "\\#" -> "#"
         else -> raw
     }

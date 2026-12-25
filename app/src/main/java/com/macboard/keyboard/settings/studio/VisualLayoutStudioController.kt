@@ -29,6 +29,7 @@ class VisualLayoutStudioController(
     )
     private val undoStack = ArrayDeque<VisualLayoutState>()
     private val redoStack = ArrayDeque<VisualLayoutState>()
+    private var widthGestureBaseline: VisualLayoutState? = null
 
     val canUndo: Boolean get() = undoStack.isNotEmpty()
     val canRedo: Boolean get() = redoStack.isNotEmpty()
@@ -768,14 +769,21 @@ class VisualLayoutStudioController(
     }
 
     fun setSelectedBottomKeyWidth(relativeWidth: Float) {
-        val clamped = ((relativeWidth.coerceIn(
-            VisualLayoutSerializer.MIN_RELATIVE_WIDTH,
-            VisualLayoutSerializer.MAX_RELATIVE_WIDTH
-        )) * 10f).roundToInt() / 10f
+        val clamped = VisualLayoutSerializer.snapRelativeWidth(relativeWidth)
         mutateSelectedBottomKey { key ->
             if (key.width == clamped) key
             else key.copy(width = clamped, widthEdited = clamped != key.defaultWidth)
         }
+    }
+
+    fun previewSelectedBottomKeyWidth(relativeWidth: Float) {
+        val clamped = VisualLayoutSerializer.snapRelativeWidth(relativeWidth)
+        if (widthGestureBaseline == null) widthGestureBaseline = state
+        val next = transformSelectedBottomKeyState(state) { key ->
+            if (key.width == clamped) key
+            else key.copy(width = clamped, widthEdited = clamped != key.defaultWidth)
+        } ?: return
+        state = next
     }
 
     fun setSelectedBottomKeyAutoWidth() {
@@ -932,6 +940,51 @@ class VisualLayoutStudioController(
         }
     }
 
+    private fun transformSelectedBottomKeyState(
+        base: VisualLayoutState,
+        transform: (VisualBottomKey) -> VisualBottomKey,
+    ): VisualLayoutState? {
+        val targetId = base.selectedBottomKeyId ?: return null
+        val mode = base.activeFunctionalMode
+        val activeRow0 = base.row0FunctionalKeys(mode)
+        val row0Idx = activeRow0.indexOfFirst { it.id == targetId }
+        if (row0Idx >= 0) {
+            val oldKey = activeRow0[row0Idx]
+            val newKey = transform(oldKey)
+            if (newKey == oldKey) return null
+            val updatedRow0 = activeRow0.toMutableList().apply { set(row0Idx, newKey) }
+            val updatedSideByMode = base.effectiveSideKeysByMode() + (mode to updatedRow0)
+            val alphaRow0 = updatedSideByMode[FunctionalRowMode.ALPHABET].orEmpty()
+            val alphaRow1 = base.row1FunctionalKeys(FunctionalRowMode.ALPHABET)
+            return base.copy(
+                bottomKeys = alphaRow0 + alphaRow1,
+                sideKeysByMode = updatedSideByMode,
+                selectedKeyId = null,
+                selectedBottomKeyId = targetId,
+                rawFunctionalJsonOverride = null,
+            )
+        }
+        val activeRow1 = base.row1FunctionalKeys(mode)
+        val row1Idx = activeRow1.indexOfFirst { it.id == targetId }
+        if (row1Idx >= 0) {
+            val oldKey = activeRow1[row1Idx]
+            val newKey = transform(oldKey)
+            if (newKey == oldKey) return null
+            val updatedRow1 = activeRow1.toMutableList().apply { set(row1Idx, newKey) }
+            val updatedByMode = base.effectiveBottomKeysByMode() + (mode to updatedRow1)
+            val alphaRow0 = base.row0FunctionalKeys(FunctionalRowMode.ALPHABET)
+            val alphaRow1 = updatedByMode[FunctionalRowMode.ALPHABET].orEmpty()
+            return base.copy(
+                bottomKeys = alphaRow0 + alphaRow1,
+                bottomKeysByMode = updatedByMode,
+                selectedKeyId = null,
+                selectedBottomKeyId = targetId,
+                rawFunctionalJsonOverride = null,
+            )
+        }
+        return null
+    }
+
     // ── Phase 2: Multi-Source Per-Key Popup & Hint Operations ───────────────
 
     fun addPopupToSelected(
@@ -1042,11 +1095,38 @@ class VisualLayoutStudioController(
 
     // ── Width & Structural Operations ───────────────────────────────────────
 
+    fun beginWidthGesture() {
+        if (widthGestureBaseline == null) {
+            widthGestureBaseline = state
+        }
+    }
+
+    fun endWidthGesture() {
+        val baseline = widthGestureBaseline ?: return
+        widthGestureBaseline = null
+        if (state != baseline) {
+            undoStack.addLast(baseline)
+            if (undoStack.size > MAX_HISTORY) undoStack.removeFirst()
+            redoStack.clear()
+        }
+    }
+
+    fun previewSelectedKeyWidth(relativeWidth: Float) {
+        val clamped = VisualLayoutSerializer.snapRelativeWidth(relativeWidth)
+        val (rIdx, kIdx) = state.findKeyPosition(state.selectedKeyId) ?: return
+        val row = state.rows[rIdx]
+        val oldKey = row.keys[kIdx]
+        if (oldKey.width == clamped) return
+        if (widthGestureBaseline == null) widthGestureBaseline = state
+        val newKeys = row.keys.toMutableList()
+        newKeys[kIdx] = oldKey.copy(width = clamped)
+        val newRows = state.rows.toMutableList()
+        newRows[rIdx] = row.copy(keys = newKeys)
+        state = state.copy(rows = newRows, selectedKeyId = oldKey.id, selectedBottomKeyId = null, rawJsonOverride = null)
+    }
+
     fun setSelectedKeyWidth(relativeWidth: Float) {
-        val clamped = ((relativeWidth.coerceIn(
-            VisualLayoutSerializer.MIN_RELATIVE_WIDTH,
-            VisualLayoutSerializer.MAX_RELATIVE_WIDTH
-        )) * 10f).roundToInt() / 10f
+        val clamped = VisualLayoutSerializer.snapRelativeWidth(relativeWidth)
         val current = state.selectedKey() ?: return
         if (current.width == clamped) return
         mutateSelectedKey { key -> key.copy(width = clamped) }

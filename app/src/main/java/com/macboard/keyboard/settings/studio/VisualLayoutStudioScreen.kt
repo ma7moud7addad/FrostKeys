@@ -9,7 +9,10 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -66,6 +69,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -115,6 +119,9 @@ import com.macboard.keyboard.latin.utils.getStringResourceOrName
 import com.macboard.keyboard.latin.utils.mainLayoutName
 import com.macboard.keyboard.latin.utils.prefs
 import com.macboard.keyboard.settings.SettingsActivity
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -138,6 +145,8 @@ private val STUDIO_SECONDARY_TYPES: List<LayoutType> = listOf(
     LayoutType.PHONE,
     LayoutType.PHONE_SYMBOLS,
     LayoutType.DPAD,
+    LayoutType.EMOJI_BOTTOM,
+    LayoutType.CLIPBOARD_BOTTOM,
 )
 
 /**
@@ -644,7 +653,8 @@ fun VisualLayoutStudioDialog(
                             popupResolver = popupResolver,
                             onModeChange = { inspectorMode = it },
                             onContextChange = { c -> applyChange { mainController.setBottomContext(c) } },
-                            onWidthChange = { w -> applyChange { mainController.setSelectedBottomKeyWidth(w) } },
+                            onPreviewWidthChange = { w -> applyChange { mainController.previewSelectedBottomKeyWidth(w) } },
+                            onWidthGestureEnd = { applyChange { mainController.endWidthGesture() } },
                             onSetAutoWidth = { applyChange { mainController.setSelectedBottomKeyAutoWidth() } },
                             onResetWidth = { applyChange { mainController.resetSelectedBottomKeyWidth() } },
                             onRemovePopup = { id -> applyChange { mainController.removePopupFromSelectedBottomKey(id) } },
@@ -662,7 +672,8 @@ fun VisualLayoutStudioDialog(
                             activePopupSource = activePopupSource,
                             onModeChange = { inspectorMode = it },
                             onActivePopupSourceChange = { activePopupSource = it },
-                            onWidthChange = { w -> applyChange { pageController.setSelectedKeyWidth(w) } },
+                            onPreviewWidthChange = { w -> applyChange { pageController.previewSelectedKeyWidth(w) } },
+                            onWidthGestureEnd = { applyChange { pageController.endWidthGesture() } },
                             onResetWidth = { applyChange { pageController.resetSelectedKeyWidth() } },
                             onRemovePopup = { src, id -> applyChange { pageController.removePopupFromSelected(src, id) } },
                             onReorderPopup = { src, id, delta -> applyChange { pageController.reorderPopupInSelected(src, id, delta) } },
@@ -679,22 +690,12 @@ fun VisualLayoutStudioDialog(
                     StudioActionBar(
                         canUndo = effectiveController.canUndo,
                         canRedo = effectiveController.canRedo,
-                        canAddKey = isPrimaryKeySelected || (isRow1BottomSelected && row1BottomCount < VisualLayoutStudioController.MAX_KEYS_PER_ROW),
                         canDeleteKey = (isPrimaryKeySelected && pageState.totalKeyCount() > 1) ||
                             (isRow1BottomSelected && row1BottomCount > 1) ||
                             isRow0SideSelected,
                         canAddRow = isPrimaryKeySelected && pageState.rows.size < VisualLayoutStudioController.MAX_ROWS,
-                        canDeleteRow = isPrimaryKeySelected && pageState.rows.size > 1,
-                        canMoveHorizontal = isPrimaryKeySelected || isRow1BottomSelected,
-                        canMoveVertical = isPrimaryKeySelected,
                         onUndo = { applyChange { effectiveController.undo() } },
                         onRedo = { applyChange { effectiveController.redo() } },
-                        onAddKey = {
-                            applyChange {
-                                if (isRow1BottomSelected) mainController.addBottomKeyAfterSelected()
-                                else pageController.addKeyAfterSelected()
-                            }
-                        },
                         onDeleteKey = {
                             applyChange {
                                 if (isRow1BottomSelected || isRow0SideSelected) mainController.deleteSelectedBottomKey()
@@ -702,22 +703,7 @@ fun VisualLayoutStudioDialog(
                             }
                         },
                         onAddRow = { applyChange { pageController.addRow() } },
-                        onDeleteRow = { applyChange { pageController.deleteSelectedRow() } },
                         onReset = { applyChange { effectiveController.reset() } },
-                        onMoveLeft = {
-                            applyChange {
-                                if (isRow1BottomSelected) mainController.moveSelectedBottomKey(-1)
-                                else pageController.moveSelectedKey(-1, 0)
-                            }
-                        },
-                        onMoveRight = {
-                            applyChange {
-                                if (isRow1BottomSelected) mainController.moveSelectedBottomKey(1)
-                                else pageController.moveSelectedKey(1, 0)
-                            }
-                        },
-                        onMoveUp = { applyChange { pageController.moveSelectedKey(0, -1) } },
-                        onMoveDown = { applyChange { pageController.moveSelectedKey(0, 1) } },
                     )
 
                     // ── Bottom Section: True Live-Themed 1:1 Interactive Keyboard Canvas (Zero Gap!) ──
@@ -1040,6 +1026,8 @@ private fun StudioPageSwitcherRow(
             add(StudioPage.PHONE to R.string.visual_studio_page_phone)
             add(StudioPage.PHONE_SYMBOLS to R.string.visual_studio_page_phone_symbols)
             add(StudioPage.DPAD to R.string.visual_studio_page_dpad)
+            add(StudioPage.EMOJI_BOTTOM to R.string.visual_studio_page_emoji_bottom)
+            add(StudioPage.CLIPBOARD_BOTTOM to R.string.visual_studio_page_clipboard_bottom)
         }
     }
     LazyRow(
@@ -1481,7 +1469,8 @@ private fun BottomKeyInspectorPanel(
     popupResolver: PopupSourceResolver?,
     onModeChange: (InspectorMode) -> Unit,
     onContextChange: (BottomRowContext) -> Unit,
-    onWidthChange: (Float) -> Unit,
+    onPreviewWidthChange: (Float) -> Unit,
+    onWidthGestureEnd: () -> Unit,
     onSetAutoWidth: () -> Unit,
     onResetWidth: () -> Unit,
     onRemovePopup: (String) -> Unit,
@@ -1492,15 +1481,14 @@ private fun BottomKeyInspectorPanel(
     val effectiveContext = if (selectedBottomKey.supportsContexts) activeContext else BottomRowContext.NORMAL
     val cfg = selectedBottomKey.configFor(effectiveContext)
     val isAutoWidth = selectedBottomKey.width < 0f
-    val currentWidth = if (isAutoWidth) 1.5f else selectedBottomKey.width
-    var sliderValue by remember(selectedBottomKey.id, currentWidth) { mutableFloatStateOf(currentWidth) }
+    val currentWidth = if (isAutoWidth) 1.50f else VisualLayoutSerializer.snapRelativeWidth(selectedBottomKey.width)
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         if (selectedBottomKey.supportsContexts) {
             Row(
@@ -1519,14 +1507,14 @@ private fun BottomKeyInspectorPanel(
                         selected = activeContext == ctxMode,
                         onClick = { onContextChange(ctxMode) },
                         label = { Text(stringResource(labelRes), fontSize = 11.sp) },
-                        modifier = Modifier.height(28.dp),
+                        modifier = Modifier.height(26.dp),
                     )
                 }
                 Spacer(Modifier.width(4.dp))
                 TextButton(
                     onClick = onResetContext,
                     contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                    modifier = Modifier.height(28.dp),
+                    modifier = Modifier.height(26.dp),
                 ) {
                     Text(stringResource(R.string.visual_studio_reset_context), fontSize = 11.sp)
                 }
@@ -1542,19 +1530,19 @@ private fun BottomKeyInspectorPanel(
                 selected = mode == InspectorMode.MAIN_KEY,
                 onClick = { onModeChange(InspectorMode.MAIN_KEY) },
                 label = { Text(stringResource(R.string.visual_studio_mode_main), fontSize = 12.sp) },
-                modifier = Modifier.height(30.dp),
+                modifier = Modifier.height(28.dp),
             )
             FilterChip(
                 selected = mode == InspectorMode.POPUPS,
                 onClick = { onModeChange(InspectorMode.POPUPS) },
                 label = { Text("${stringResource(R.string.visual_studio_mode_popups)} (${cfg.popups.size})", fontSize = 12.sp) },
-                modifier = Modifier.height(30.dp),
+                modifier = Modifier.height(28.dp),
             )
             Spacer(Modifier.weight(1f))
             TextButton(
                 onClick = onResetKey,
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                modifier = Modifier.height(30.dp),
+                modifier = Modifier.height(28.dp),
             ) {
                 Text(stringResource(R.string.visual_studio_reset_key), fontSize = 11.sp)
             }
@@ -1566,15 +1554,28 @@ private fun BottomKeyInspectorPanel(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                // Slim portrait selected-key preview card matching real keycap proportions
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = MaterialTheme.colorScheme.primaryContainer,
                     border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
                     modifier = Modifier
-                        .widthIn(min = 52.dp, max = 88.dp)
-                        .height(44.dp),
+                        .width(46.dp)
+                        .height(58.dp),
                 ) {
-                    Box(modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp)) {
+                    Box(modifier = Modifier.fillMaxSize().padding(horizontal = 3.dp, vertical = 3.dp)) {
+                        val hint = cfg.primaryHintLabel()
+                        if (hint != null) {
+                            Text(
+                                text = hint,
+                                fontSize = 9.sp,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f),
+                                maxLines = 1,
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(end = 1.dp),
+                            )
+                        }
                         val iconRes = selectedBottomKey.displayIconResId(effectiveContext, activePage)
                         if (iconRes != null) {
                             Icon(
@@ -1589,7 +1590,7 @@ private fun BottomKeyInspectorPanel(
                         } else {
                             Text(
                                 text = selectedBottomKey.displayCapLabel(effectiveContext, activePage, popupResolver),
-                                fontSize = 16.sp,
+                                fontSize = 15.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 maxLines = 1,
@@ -1600,85 +1601,25 @@ private fun BottomKeyInspectorPanel(
                     }
                 }
 
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.visual_studio_width),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            if (selectedBottomKey.role == BottomKeyRole.SPACE) {
-                                FilterChip(
-                                    selected = isAutoWidth,
-                                    onClick = {
-                                        if (isAutoWidth) onWidthChange(sliderValue) else onSetAutoWidth()
-                                    },
-                                    label = { Text(stringResource(R.string.visual_studio_width_auto), fontSize = 10.sp) },
-                                    modifier = Modifier.height(24.dp),
-                                )
-                            }
-                            Text(
-                                text = if (isAutoWidth) "Auto" else String.format(Locale.US, "%.1f×", sliderValue),
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .clickable { onResetWidth() }
-                                    .padding(horizontal = 4.dp, vertical = 2.dp),
-                            )
+                CompactWidthControl(
+                    keyId = selectedBottomKey.id,
+                    currentWidth = currentWidth,
+                    enabled = true,
+                    showAutoChip = selectedBottomKey.role == BottomKeyRole.SPACE,
+                    isAutoWidth = isAutoWidth,
+                    onToggleAuto = {
+                        if (isAutoWidth) {
+                            onPreviewWidthChange(currentWidth)
+                            onWidthGestureEnd()
+                        } else {
+                            onSetAutoWidth()
                         }
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            "−",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 16.sp,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .clickable {
-                                    val next = ((sliderValue - 0.1f) * 10f).roundToInt() / 10f
-                                    sliderValue = next.coerceIn(VisualLayoutSerializer.MIN_RELATIVE_WIDTH, VisualLayoutSerializer.MAX_RELATIVE_WIDTH)
-                                    onWidthChange(sliderValue)
-                                }
-                                .padding(horizontal = 6.dp),
-                        )
-                        Slider(
-                            value = sliderValue,
-                            onValueChange = { raw ->
-                                val snapped = (raw * 10f).roundToInt() / 10f
-                                sliderValue = snapped
-                                onWidthChange(snapped)
-                            },
-                            valueRange = VisualLayoutSerializer.MIN_RELATIVE_WIDTH..VisualLayoutSerializer.MAX_RELATIVE_WIDTH,
-                            steps = 27,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(28.dp),
-                        )
-                        Text(
-                            "+",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 16.sp,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .clickable {
-                                    val next = ((sliderValue + 0.1f) * 10f).roundToInt() / 10f
-                                    sliderValue = next.coerceIn(VisualLayoutSerializer.MIN_RELATIVE_WIDTH, VisualLayoutSerializer.MAX_RELATIVE_WIDTH)
-                                    onWidthChange(sliderValue)
-                                }
-                                .padding(horizontal = 6.dp),
-                        )
-                    }
-                }
+                    },
+                    onPreviewWidthChange = onPreviewWidthChange,
+                    onWidthGestureEnd = onWidthGestureEnd,
+                    onResetWidth = onResetWidth,
+                    modifier = Modifier.weight(1f),
+                )
             }
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1772,7 +1713,8 @@ private fun StudioInspectorPanel(
     activePopupSource: VisualPopupSource,
     onModeChange: (InspectorMode) -> Unit,
     onActivePopupSourceChange: (VisualPopupSource) -> Unit,
-    onWidthChange: (Float) -> Unit,
+    onPreviewWidthChange: (Float) -> Unit,
+    onWidthGestureEnd: () -> Unit,
     onResetWidth: () -> Unit,
     onRemovePopup: (VisualPopupSource, String) -> Unit,
     onReorderPopup: (VisualPopupSource, String, Int) -> Unit,
@@ -1785,7 +1727,7 @@ private fun StudioInspectorPanel(
         modifier = Modifier
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .padding(horizontal = 10.dp, vertical = 5.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1796,14 +1738,14 @@ private fun StudioInspectorPanel(
                 selected = mode == InspectorMode.MAIN_KEY || isPlaceholder,
                 onClick = { onModeChange(InspectorMode.MAIN_KEY) },
                 label = { Text(stringResource(R.string.visual_studio_mode_main), fontSize = 12.sp) },
-                modifier = Modifier.height(30.dp),
+                modifier = Modifier.height(28.dp),
             )
             if (!isShiftLayer && !isPlaceholder) {
                 FilterChip(
                     selected = mode == InspectorMode.POPUPS,
                     onClick = { onModeChange(InspectorMode.POPUPS) },
                     label = { Text("${stringResource(R.string.visual_studio_mode_popups)} ($popupCount)", fontSize = 12.sp) },
-                    modifier = Modifier.height(30.dp),
+                    modifier = Modifier.height(28.dp),
                 )
             } else if (isShiftLayer) {
                 Text(
@@ -1817,7 +1759,7 @@ private fun StudioInspectorPanel(
                 TextButton(
                     onClick = onResetPopups,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                    modifier = Modifier.height(30.dp),
+                    modifier = Modifier.height(28.dp),
                 ) {
                     Text(stringResource(R.string.visual_studio_popup_reset), fontSize = 11.sp)
                 }
@@ -1832,7 +1774,8 @@ private fun StudioInspectorPanel(
                 isShiftLayer = isShiftLayer,
                 currencySymbol = currencySymbol,
                 popupResolver = popupResolver,
-                onWidthChange = onWidthChange,
+                onPreviewWidthChange = onPreviewWidthChange,
+                onWidthGestureEnd = onWidthGestureEnd,
                 onResetWidth = onResetWidth,
             )
         } else {
@@ -1856,26 +1799,29 @@ private fun MainKeyWidthInspector(
     isShiftLayer: Boolean,
     currencySymbol: String,
     popupResolver: PopupSourceResolver?,
-    onWidthChange: (Float) -> Unit,
+    onPreviewWidthChange: (Float) -> Unit,
+    onWidthGestureEnd: () -> Unit,
     onResetWidth: () -> Unit,
 ) {
-    val currentWidth = (selectedKey?.width ?: 1.0f).let { if (it < 0f) 1.0f else it }
-    var sliderValue by remember(selectedKey?.id, currentWidth) { mutableFloatStateOf(currentWidth) }
+    val currentWidth = (selectedKey?.width ?: 1.0f).let {
+        if (it < 0f) 1.0f else VisualLayoutSerializer.snapRelativeWidth(it)
+    }
 
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        // Slim portrait selected-key preview card matching real keycap proportions
         Surface(
             shape = RoundedCornerShape(10.dp),
             color = MaterialTheme.colorScheme.primaryContainer,
             border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
             modifier = Modifier
-                .widthIn(min = 52.dp, max = 88.dp)
-                .height(44.dp),
+                .width(46.dp)
+                .height(58.dp),
         ) {
-            Box(modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp)) {
+            Box(modifier = Modifier.fillMaxSize().padding(horizontal = 3.dp, vertical = 3.dp)) {
                 if (selectedKey?.keyType == VisualKeyType.PLACEHOLDER) {
                     Icon(
                         painter = painterResource(R.drawable.ic_studio_placeholder),
@@ -1891,7 +1837,9 @@ private fun MainKeyWidthInspector(
                             fontSize = 9.sp,
                             color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f),
                             maxLines = 1,
-                            modifier = Modifier.align(Alignment.TopEnd).padding(top = 2.dp),
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(end = 1.dp),
                         )
                     }
                     val iconRes = selectedKey?.displayIconResId(isShiftLayer)
@@ -1920,74 +1868,176 @@ private fun MainKeyWidthInspector(
             }
         }
 
-        Column(modifier = Modifier.weight(1f)) {
+        CompactWidthControl(
+            keyId = selectedKey?.id ?: "",
+            currentWidth = currentWidth,
+            enabled = selectedKey != null,
+            showAutoChip = false,
+            isAutoWidth = false,
+            onToggleAuto = {},
+            onPreviewWidthChange = onPreviewWidthChange,
+            onWidthGestureEnd = onWidthGestureEnd,
+            onResetWidth = onResetWidth,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+/**
+ * Compact 0.01x (1%) precision width control with a thin continuous slider (zero discrete ticks),
+ * single-tap +/- 0.01x steps, press-and-hold acceleration (280ms delay -> 50ms ticks of 0.01x ->
+ * 0.03x -> 0.05x), and Undo/Redo coalescing via [onPreviewWidthChange] + [onWidthGestureEnd].
+ */
+@Composable
+private fun CompactWidthControl(
+    keyId: String,
+    currentWidth: Float,
+    enabled: Boolean,
+    showAutoChip: Boolean,
+    isAutoWidth: Boolean,
+    onToggleAuto: () -> Unit,
+    onPreviewWidthChange: (Float) -> Unit,
+    onWidthGestureEnd: () -> Unit,
+    onResetWidth: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var sliderValue by remember(keyId, currentWidth) { mutableFloatStateOf(currentWidth) }
+    val latestValue by rememberUpdatedState(sliderValue)
+    val latestPreview by rememberUpdatedState(onPreviewWidthChange)
+    val latestEnd by rememberUpdatedState(onWidthGestureEnd)
+
+    fun stepBy(delta: Float) {
+        val next = VisualLayoutSerializer.snapRelativeWidth(latestValue + delta)
+        if (next != latestValue) {
+            sliderValue = next
+            latestPreview(next)
+        }
+    }
+
+    Column(
+        modifier = modifier.padding(vertical = 1.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource(R.string.visual_studio_width),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
+                if (showAutoChip) {
+                    FilterChip(
+                        selected = isAutoWidth,
+                        onClick = onToggleAuto,
+                        label = { Text(stringResource(R.string.visual_studio_width_auto), fontSize = 10.sp) },
+                        modifier = Modifier.height(22.dp),
+                    )
+                }
                 Text(
-                    text = stringResource(R.string.visual_studio_width),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    text = String.format(Locale.US, "%.1f×", sliderValue),
-                    style = MaterialTheme.typography.labelMedium,
+                    text = if (isAutoWidth) "Auto" else String.format(Locale.US, "%.2f×", sliderValue),
+                    style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
-                        .clickable {
-                            sliderValue = 1.0f
-                            onResetWidth()
-                        }
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                )
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "−",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 16.sp,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable(enabled = selectedKey != null) {
-                            val next = ((sliderValue - 0.1f) * 10f).roundToInt() / 10f
-                            sliderValue = next.coerceIn(VisualLayoutSerializer.MIN_RELATIVE_WIDTH, VisualLayoutSerializer.MAX_RELATIVE_WIDTH)
-                            onWidthChange(sliderValue)
-                        }
-                        .padding(horizontal = 6.dp),
-                )
-                Slider(
-                    value = sliderValue,
-                    onValueChange = { raw ->
-                        val snapped = (raw * 10f).roundToInt() / 10f
-                        sliderValue = snapped
-                        onWidthChange(snapped)
-                    },
-                    valueRange = VisualLayoutSerializer.MIN_RELATIVE_WIDTH..VisualLayoutSerializer.MAX_RELATIVE_WIDTH,
-                    steps = 27,
-                    enabled = selectedKey != null,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(28.dp),
-                )
-                Text(
-                    "+",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 16.sp,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable(enabled = selectedKey != null) {
-                            val next = ((sliderValue + 0.1f) * 10f).roundToInt() / 10f
-                            sliderValue = next.coerceIn(VisualLayoutSerializer.MIN_RELATIVE_WIDTH, VisualLayoutSerializer.MAX_RELATIVE_WIDTH)
-                            onWidthChange(sliderValue)
-                        }
-                        .padding(horizontal = 6.dp),
+                        .clickable(enabled = enabled) { onResetWidth() }
+                        .padding(horizontal = 4.dp, vertical = 1.dp),
                 )
             }
         }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            WidthStepHoldButton(
+                symbol = "−",
+                direction = -1,
+                enabled = enabled,
+                onStep = ::stepBy,
+                onGestureEnd = { latestEnd() },
+            )
+            Slider(
+                value = sliderValue,
+                onValueChange = { raw ->
+                    val snapped = VisualLayoutSerializer.snapRelativeWidth(raw)
+                    sliderValue = snapped
+                    latestPreview(snapped)
+                },
+                onValueChangeFinished = { latestEnd() },
+                valueRange = VisualLayoutSerializer.MIN_RELATIVE_WIDTH..VisualLayoutSerializer.MAX_RELATIVE_WIDTH,
+                enabled = enabled,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(22.dp),
+            )
+            WidthStepHoldButton(
+                symbol = "+",
+                direction = 1,
+                enabled = enabled,
+                onStep = ::stepBy,
+                onGestureEnd = { latestEnd() },
+            )
+        }
+    }
+}
+
+@Composable
+private fun WidthStepHoldButton(
+    symbol: String,
+    direction: Int,
+    enabled: Boolean,
+    onStep: (Float) -> Unit,
+    onGestureEnd: () -> Unit,
+) {
+    val latestOnStep by rememberUpdatedState(onStep)
+    val latestOnEnd by rememberUpdatedState(onGestureEnd)
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(width = 28.dp, height = 24.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (enabled) 1f else 0.4f))
+            .pointerInput(enabled, direction) {
+                if (!enabled) return@pointerInput
+                coroutineScope {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        val repeatJob = launch {
+                            // Immediate 0.01x single-tap step
+                            latestOnStep(0.01f * direction)
+                            delay(280L)
+                            var tick = 0
+                            while (true) {
+                                val step = when {
+                                    tick < 8 -> 0.01f
+                                    tick < 18 -> 0.03f
+                                    else -> 0.05f
+                                }
+                                latestOnStep(step * direction)
+                                tick++
+                                delay(50L)
+                            }
+                        }
+                        waitForUpOrCancellation()
+                        repeatJob.cancel()
+                        latestOnEnd()
+                    }
+                }
+            },
+    ) {
+        Text(
+            text = symbol,
+            fontWeight = FontWeight.Bold,
+            fontSize = 15.sp,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.4f),
+        )
     }
 }
 
@@ -2195,44 +2245,26 @@ private fun PopupSourceRow(
 private fun StudioActionBar(
     canUndo: Boolean,
     canRedo: Boolean,
-    canAddKey: Boolean,
     canDeleteKey: Boolean,
     canAddRow: Boolean,
-    canDeleteRow: Boolean,
-    canMoveHorizontal: Boolean,
-    canMoveVertical: Boolean,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
-    onAddKey: () -> Unit,
     onDeleteKey: () -> Unit,
     onAddRow: () -> Unit,
-    onDeleteRow: () -> Unit,
     onReset: () -> Unit,
-    onMoveLeft: () -> Unit,
-    onMoveRight: () -> Unit,
-    onMoveUp: () -> Unit,
-    onMoveDown: () -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 6.dp, vertical = 4.dp),
+            .padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         ActionIconButton(R.drawable.ic_undo_rounded, "Undo", enabled = canUndo, onClick = onUndo)
         ActionIconButton(R.drawable.ic_redo_rounded, "Redo", enabled = canRedo, onClick = onRedo)
-        ActionChipButton("+Key", enabled = canAddKey, onClick = onAddKey)
         ActionIconButton(R.drawable.ic_bin_rounded, stringResource(R.string.visual_studio_delete_key), enabled = canDeleteKey, onClick = onDeleteKey)
         ActionChipButton("+Row", enabled = canAddRow, onClick = onAddRow)
-        ActionChipButton("−Row", enabled = canDeleteRow, onClick = onDeleteRow)
         ActionChipButton("↻", enabled = true, onClick = onReset)
-        Spacer(Modifier.width(4.dp))
-        ActionIconButton(R.drawable.ic_dpad_left_rounded, "Left", enabled = canMoveHorizontal, rotationDegrees = 0f, onClick = onMoveLeft)
-        ActionIconButton(R.drawable.ic_dpad_left_rounded, "Up", enabled = canMoveVertical, rotationDegrees = 90f, onClick = onMoveUp)
-        ActionIconButton(R.drawable.ic_dpad_left_rounded, "Down", enabled = canMoveVertical, rotationDegrees = 270f, onClick = onMoveDown)
-        ActionIconButton(R.drawable.ic_dpad_left_rounded, "Right", enabled = canMoveHorizontal, rotationDegrees = 180f, onClick = onMoveRight)
     }
 }
 

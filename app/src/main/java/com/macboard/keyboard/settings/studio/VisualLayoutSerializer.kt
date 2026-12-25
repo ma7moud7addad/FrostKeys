@@ -104,10 +104,16 @@ object VisualLayoutSerializer {
         return formatJsonArrayPretty(rootArray)
     }
 
+    fun snapRelativeWidth(raw: Float): Float {
+        if (raw < 0f) return -1f
+        val clamped = raw.coerceIn(MIN_RELATIVE_WIDTH, MAX_RELATIVE_WIDTH)
+        return (clamped * 100f).roundToInt() / 100f
+    }
+
     fun relativeWidthToJsonFraction(relativeWidth: Float): Float? {
         if (relativeWidth < 0f) return -1f
-        val clamped = relativeWidth.coerceIn(MIN_RELATIVE_WIDTH, MAX_RELATIVE_WIDTH)
-        if (abs(clamped - 1.0f) < 0.001f) return null
+        val clamped = snapRelativeWidth(relativeWidth)
+        if (abs(clamped - 1.0f) < 0.0001f) return null
         return ((clamped * DEFAULT_KEY_WIDTH_FRACTION) * 1000f).roundToInt() / 1000f
     }
 
@@ -115,7 +121,7 @@ object VisualLayoutSerializer {
         if (jsonWidth < 0f) return -1f
         if (jsonWidth == 0f) return 1.0f
         val rel = jsonWidth / DEFAULT_KEY_WIDTH_FRACTION
-        return ((rel.coerceIn(MIN_RELATIVE_WIDTH, MAX_RELATIVE_WIDTH)) * 10f).roundToInt() / 10f
+        return snapRelativeWidth(rel)
     }
 
     private fun abstractToVisualKey(
@@ -143,6 +149,10 @@ object VisualLayoutSerializer {
             val base = extractPrimaryKeyData(node.default) ?: extractPrimaryKeyData(node.uri) ?: extractPrimaryKeyData(node.email)
             if (base != null) keyDataToVisualKey(base, rawNode = node, rowIndex, colIndex, popupResolver) else null
         }
+        is com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyboardStateSelector -> {
+            val base = extractPrimaryKeyData(node)
+            if (base != null) keyDataToVisualKey(base, rawNode = node, rowIndex, colIndex, popupResolver) else null
+        }
         else -> null
     }
 
@@ -160,6 +170,15 @@ object VisualLayoutSerializer {
         is CaseSelector -> extractPrimaryKeyData(node.lower) ?: extractPrimaryKeyData(node.upper)
         is com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.VariationSelector ->
             extractPrimaryKeyData(node.default) ?: extractPrimaryKeyData(node.uri) ?: extractPrimaryKeyData(node.email)
+        is com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyboardStateSelector ->
+            extractPrimaryKeyData(node.emojiSearchAvailable)
+                ?: extractPrimaryKeyData(node.default)
+                ?: extractPrimaryKeyData(node.alphabet)
+                ?: extractPrimaryKeyData(node.symbols)
+                ?: extractPrimaryKeyData(node.moreSymbols)
+                ?: extractPrimaryKeyData(node.dpad)
+                ?: extractPrimaryKeyData(node.emojiKeyEnabled)
+                ?: extractPrimaryKeyData(node.languageKeyEnabled)
         else -> null
     }
 
@@ -256,7 +275,7 @@ object VisualLayoutSerializer {
     private fun compileVisualKeyToJson(key: VisualKey): JsonElement {
         val widthFraction = relativeWidthToJsonFraction(key.width)
 
-        // Preserve selector nodes (e.g. ShiftStateSelector in urdu.json, VariationSelector in number.json) untouched if user didn't overwrite
+        // Preserve selector nodes (e.g. ShiftStateSelector in urdu.json, VariationSelector in number.json, KeyboardStateSelector in emoji_bottom_row.json) untouched if user didn't overwrite
         if (!key.contentEdited && !key.shiftEdited && !key.popups.isExplicit && key.preservedRawNode != null) {
             when (val raw = key.preservedRawNode) {
                 is ShiftStateSelector -> return serializeShiftStateSelector(raw, widthFraction)
@@ -264,6 +283,8 @@ object VisualLayoutSerializer {
                 is MultiTextKeyData -> return serializeMultiTextKey(raw, widthFraction)
                 is com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.VariationSelector ->
                     return serializeVariationSelector(raw, widthFraction)
+                is com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyboardStateSelector ->
+                    return serializeKeyboardStateSelector(raw, widthFraction)
                 else -> {}
             }
         }
@@ -303,6 +324,21 @@ object VisualLayoutSerializer {
         sel.date?.let { put("date", serializeAbstractNode(it, widthFraction)) }
         sel.time?.let { put("time", serializeAbstractNode(it, widthFraction)) }
         sel.datetime?.let { put("datetime", serializeAbstractNode(it, widthFraction)) }
+    }
+
+    private fun serializeKeyboardStateSelector(
+        sel: com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyboardStateSelector,
+        widthFraction: Float?,
+    ): JsonObject = buildJsonObject {
+        put("$", JsonPrimitive("keyboard_state_selector"))
+        sel.alphabet?.let { put("alphabet", serializeAbstractNode(it, widthFraction)) }
+        sel.symbols?.let { put("symbols", serializeAbstractNode(it, widthFraction)) }
+        sel.moreSymbols?.let { put("moreSymbols", serializeAbstractNode(it, widthFraction)) }
+        sel.dpad?.let { put("dpad", serializeAbstractNode(it, widthFraction)) }
+        sel.emojiSearchAvailable?.let { put("emojiSearchAvailable", serializeAbstractNode(it, widthFraction)) }
+        sel.emojiKeyEnabled?.let { put("emojiKeyEnabled", serializeAbstractNode(it, widthFraction)) }
+        sel.languageKeyEnabled?.let { put("languageKeyEnabled", serializeAbstractNode(it, widthFraction)) }
+        sel.default?.let { put("default", serializeAbstractNode(it, widthFraction)) }
     }
 
     private fun compileSingleKeyObject(key: VisualKey, widthFraction: Float?): JsonObject {
