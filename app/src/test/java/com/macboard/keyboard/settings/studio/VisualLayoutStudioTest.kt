@@ -636,13 +636,13 @@ class VisualLayoutStudioTest {
         assertFalse(controller.isBottomRowDirty)
 
         // 1. Reorder: move Period before Space (preserve its Normal/URL/Email contexts!)
-        val row1Initial = controller.state.bottomKeys.filter { it.functionalRow == 1 }
+        val row1Initial = controller.state.visibleRow1FunctionalKeys(FunctionalRowMode.ALPHABET)
         val periodKey = row1Initial.first { it.role == BottomKeyRole.PERIOD }
         val spaceIdx = row1Initial.indexOfFirst { it.role == BottomKeyRole.SPACE }
         assertTrue(controller.moveBottomKeyTo(periodKey.id, spaceIdx))
         assertTrue(controller.isBottomRowDirty)
 
-        val row1AfterMove = controller.state.bottomKeys.filter { it.functionalRow == 1 }
+        val row1AfterMove = controller.state.visibleRow1FunctionalKeys(FunctionalRowMode.ALPHABET)
         val newPeriodIdx = row1AfterMove.indexOfFirst { it.role == BottomKeyRole.PERIOD }
         val newSpaceIdx = row1AfterMove.indexOfFirst { it.role == BottomKeyRole.SPACE }
         assertTrue(newPeriodIdx < newSpaceIdx, "Period should now be before Space ($newPeriodIdx < $newSpaceIdx)")
@@ -715,16 +715,16 @@ class VisualLayoutStudioTest {
             LayoutParser.clearCache()
         }
 
-        // 5. Guard against deleting the very last remaining Row 1 key
-        while (controller.state.bottomKeys.count { it.functionalRow == 1 } > 1) {
-            val firstRow1 = controller.state.bottomKeys.first { it.functionalRow == 1 }
+        // 5. Guard against deleting the very last remaining visible Row 1 key
+        while (controller.state.visibleRow1FunctionalKeys(FunctionalRowMode.ALPHABET).size > 1) {
+            val firstRow1 = controller.state.visibleRow1FunctionalKeys(FunctionalRowMode.ALPHABET).first()
             controller.selectBottomKey(firstRow1.id)
             assertTrue(controller.deleteSelectedBottomKey())
         }
-        val lastRemaining = controller.state.bottomKeys.first { it.functionalRow == 1 }
+        val lastRemaining = controller.state.visibleRow1FunctionalKeys(FunctionalRowMode.ALPHABET).first()
         controller.selectBottomKey(lastRemaining.id)
         assertFalse(controller.deleteSelectedBottomKey(), "Must refuse deleting the last remaining bottom-row key")
-        assertEquals(1, controller.state.bottomKeys.count { it.functionalRow == 1 })
+        assertEquals(1, controller.state.visibleRow1FunctionalKeys(FunctionalRowMode.ALPHABET).size)
     }
 
     @Test fun perLayoutDirtyTrackingNumpadLandscapeAndSelectiveBinding() {
@@ -1139,7 +1139,7 @@ class VisualLayoutStudioTest {
         assertTrue(ctrl.moveContentKeyToBottomRow(qKey.id, insertRow1Index = 2))
         assertEquals(row0SizeBefore - 1, ctrl.state.rows[0].keys.size)
         assertEquals(bottomSizeBefore + 1, ctrl.state.row1FunctionalKeys(FunctionalRowMode.ALPHABET).size)
-        assertEquals("q", ctrl.state.row1FunctionalKeys(FunctionalRowMode.ALPHABET)[2].configFor(BottomRowContext.NORMAL).label)
+        assertEquals("q", ctrl.state.visibleRow1FunctionalKeys(FunctionalRowMode.ALPHABET)[2].configFor(BottomRowContext.NORMAL).label)
         assertTrue(ctrl.isMainDirty && ctrl.isBottomRowDirty, "Cross-row move must mark BOTH Main and Functional dirty")
 
         // Single atomic Undo restores BOTH rows
@@ -1508,6 +1508,184 @@ class VisualLayoutStudioTest {
             LayoutUtilsCustom.onLayoutFileChanged()
             LayoutParser.clearCache()
         }
+    }
+
+    @Test
+    fun bidirectionalEmojiAndLanguageSwitchSync_endToEnd() {
+        val rawQwerty = LayoutUtils.getContent(LayoutType.MAIN, "qwerty", latinIME)
+        val rawFunc = LayoutUtils.getContent(LayoutType.FUNCTIONAL, "functional_keys", latinIME)
+        val enSubtype = com.macboard.keyboard.latin.utils.SubtypeSettings
+            .getResourceSubtypesForLocale(Locale.US).first().toSettingsSubtype()
+        val resolver = PopupSourceResolver.create(latinIME, Locale.US, enSubtype)
+
+        fun buildController(funcJson: String, showEmoji: Boolean, showLang: Boolean): VisualLayoutStudioController {
+            val parsed = FunctionalLayoutSerializer.loadFunctionalLayout(
+                functionalContent = funcJson,
+                popupResolver = resolver,
+                showEmojiKey = showEmoji,
+                showLanguageSwitchKey = showLang,
+            )
+            val alphaRow0 = parsed.sideKeysByMode[FunctionalRowMode.ALPHABET].orEmpty()
+            val alphaRow1 = parsed.bottomKeysByMode[FunctionalRowMode.ALPHABET].orEmpty()
+            val initial = VisualLayoutSerializer.loadFromLayout(
+                rawContent = rawQwerty,
+                locale = Locale.US,
+                popupResolver = resolver,
+                bottomKeys = alphaRow0 + alphaRow1,
+                baseLayoutName = "qwerty",
+                bottomKeysByMode = parsed.bottomKeysByMode,
+                sideKeysByMode = parsed.sideKeysByMode,
+                hasRow0PlaceholderByMode = parsed.hasRow0PlaceholderByMode,
+                showEmojiKey = showEmoji,
+                showLanguageSwitchKey = showLang,
+            )
+            return VisualLayoutStudioController(initial, resolver)
+        }
+
+        // 1. Preferences ON -> Studio loads & displays both Language Switch and Emoji at their exact default positions (between Comma and Space)
+        val ctrlOn = buildController(rawFunc, showEmoji = true, showLang = true)
+        val visOn = ctrlOn.state.visibleRow1FunctionalKeys(FunctionalRowMode.ALPHABET)
+        assertTrue(visOn.any { it.conditionalToggle == ConditionalToggleKind.LANGUAGE })
+        assertTrue(visOn.any { it.conditionalToggle == ConditionalToggleKind.EMOJI })
+        val commaIdx = visOn.indexOfFirst { it.role == BottomKeyRole.COMMA }
+        val langIdx = visOn.indexOfFirst { it.conditionalToggle == ConditionalToggleKind.LANGUAGE }
+        val emojiIdx = visOn.indexOfFirst { it.conditionalToggle == ConditionalToggleKind.EMOJI }
+        val spaceIdx = visOn.indexOfFirst { it.role == BottomKeyRole.SPACE }
+        assertTrue(commaIdx < langIdx && langIdx < emojiIdx && emojiIdx < spaceIdx)
+
+        // 2. Move Emoji right after Period in Studio -> compiled JSON wraps it in emojiKeyEnabled after Period!
+        val emojiKey = visOn[emojiIdx]
+        val periodIdx = visOn.indexOfFirst { it.role == BottomKeyRole.PERIOD }
+        assertTrue(ctrlOn.moveBottomKeyToGap(emojiKey.id, periodIdx + 1))
+        assertTrue(ctrlOn.isBottomRowDirty)
+        val compiledMoved = FunctionalLayoutSerializer.compileFunctionalJsonByMode(
+            originalFunctionalContent = rawFunc,
+            row0Keys = ctrlOn.state.row0FunctionalKeys(),
+            bottomKeysByMode = ctrlOn.state.effectiveBottomKeysByMode(),
+            sideKeysByMode = ctrlOn.state.effectiveSideKeysByMode(),
+            hasRow0PlaceholderByMode = ctrlOn.state.effectiveHasRow0PlaceholderByMode(),
+        )
+        assertTrue(LayoutUtilsCustom.checkLayout(compiledMoved, latinIME))
+        assertTrue(compiledMoved.contains("\"emojiKeyEnabled\""))
+        assertTrue(compiledMoved.contains("\"languageKeyEnabled\""))
+
+        // Reloading with Preferences OFF hides Emoji, reloading with Preferences ON restores it RIGHT AFTER Period!
+        val ctrlMovedOff = buildController(compiledMoved, showEmoji = false, showLang = false)
+        val visMovedOff = ctrlMovedOff.state.visibleRow1FunctionalKeys(FunctionalRowMode.ALPHABET)
+        assertFalse(visMovedOff.any { it.conditionalToggle == ConditionalToggleKind.EMOJI })
+        assertFalse(visMovedOff.any { it.conditionalToggle == ConditionalToggleKind.LANGUAGE })
+
+        val ctrlMovedBackOn = buildController(compiledMoved, showEmoji = true, showLang = false)
+        val visMovedBackOn = ctrlMovedBackOn.state.visibleRow1FunctionalKeys(FunctionalRowMode.ALPHABET)
+        val restoredPeriodIdx = visMovedBackOn.indexOfFirst { it.role == BottomKeyRole.PERIOD }
+        val restoredEmojiIdx = visMovedBackOn.indexOfFirst { it.conditionalToggle == ConditionalToggleKind.EMOJI }
+        assertEquals(restoredPeriodIdx + 1, restoredEmojiIdx, "Re-enabling Show emoji key must restore Emoji right after Period!")
+
+        // Verify real KeyboardParser respects emojiKeyEnabled OFF vs ON at exact moved position after Period!
+        val funcCustomName = LayoutUtilsCustom.getLayoutName("test_emoji_sync", LayoutType.FUNCTIONAL)
+        val funcFile = LayoutUtilsCustom.getLayoutFile(funcCustomName, LayoutType.FUNCTIONAL, latinIME)
+        try {
+            funcFile.parentFile?.mkdirs()
+            funcFile.writeText(compiledMoved)
+            LayoutUtilsCustom.onLayoutFileChanged()
+            LayoutParser.clearCache()
+
+            val customSubtype = enSubtype.withLayout(LayoutType.FUNCTIONAL, funcCustomName)
+            val richSubtype = com.macboard.keyboard.latin.RichInputMethodSubtype.get(customSubtype.toAdditionalSubtype())
+            val editorInfo = android.view.inputmethod.EditorInfo().apply {
+                inputType = android.text.InputType.TYPE_CLASS_TEXT
+            }
+
+            // Toggle OFF in real KeyboardLayoutSet -> Emoji key absent
+            val kbOff = KeyboardLayoutSet.Builder(latinIME, editorInfo)
+                .setKeyboardGeometry(1080, 600)
+                .setSubtype(richSubtype)
+                .setEmojiKeyEnabled(false)
+                .setLanguageSwitchKeyEnabled(false)
+                .build()
+                .getKeyboard(KeyboardId.ELEMENT_ALPHABET)
+            assertEquals(0, kbOff.sortedKeys.count { it.code == KeyCode.EMOJI }, "Emoji key must be hidden when emojiKeyEnabled=false")
+
+            // Toggle ON in real KeyboardLayoutSet -> Emoji key present RIGHT AFTER Period!
+            val kbOn = KeyboardLayoutSet.Builder(latinIME, editorInfo)
+                .setKeyboardGeometry(1080, 600)
+                .setSubtype(richSubtype)
+                .setEmojiKeyEnabled(true)
+                .setLanguageSwitchKeyEnabled(false)
+                .build()
+                .getKeyboard(KeyboardId.ELEMENT_ALPHABET)
+            val bottomY = kbOn.sortedKeys.filter { !it.isSpacer }.maxOf { it.y }
+            val bottomKeys = kbOn.sortedKeys.filter { !it.isSpacer && it.y == bottomY }.sortedBy { it.x }
+            val livePeriodIdx = bottomKeys.indexOfFirst { it.label == "." }
+            val liveEmojiIdx = bottomKeys.indexOfFirst { it.code == KeyCode.EMOJI }
+            assertTrue(livePeriodIdx >= 0 && liveEmojiIdx == livePeriodIdx + 1, "Live keyboard must render Emoji right after Period when re-enabled")
+        } finally {
+            funcFile.delete()
+            LayoutUtilsCustom.onLayoutFileChanged()
+            LayoutParser.clearCache()
+        }
+
+        // 3. Starting with Preferences OFF -> drag Emoji & Language into Main Bottom Row -> turns toggles ON with zero duplicate anchors!
+        val ctrlOff = buildController(rawFunc, showEmoji = false, showLang = false)
+        assertFalse(ctrlOff.state.showEmojiKey)
+        assertFalse(ctrlOff.state.showLanguageSwitchKey)
+        assertTrue(
+            ctrlOff.insertBottomFromPalette(
+                insertRow1Index = ctrlOff.state.visibleRow1FunctionalKeys(FunctionalRowMode.ALPHABET).size,
+                item = PaletteDragItem("emoji", VisualKeyType.ACTION, KeyCode.EMOJI),
+            )
+        )
+        assertTrue(ctrlOff.state.showEmojiKey)
+        assertTrue(ctrlOff.isEmojiToggleDirty)
+        assertEquals(
+            1,
+            ctrlOff.state.row1FunctionalKeys(FunctionalRowMode.ALPHABET).count { it.conditionalToggle == ConditionalToggleKind.EMOJI },
+            "Must deduplicate hidden Emoji anchor when adding Emoji to Main bottom row",
+        )
+        assertTrue(
+            ctrlOff.insertBottomFromPalette(
+                insertRow1Index = 0,
+                item = PaletteDragItem("language_switch", VisualKeyType.ACTION, KeyCode.LANGUAGE_SWITCH),
+            )
+        )
+        assertTrue(ctrlOff.state.showLanguageSwitchKey)
+        assertTrue(ctrlOff.isLanguageToggleDirty)
+        assertEquals(
+            1,
+            ctrlOff.state.row1FunctionalKeys(FunctionalRowMode.ALPHABET).count { it.conditionalToggle == ConditionalToggleKind.LANGUAGE },
+            "Must deduplicate hidden Language anchor when adding Language to Main bottom row",
+        )
+
+        // 4. Deleting Emoji from Main Bottom Row via Delete -> flips showEmojiKey OFF, keeps hidden anchor, does NOT dirty functional file on default layout, and Undo restores cleanly!
+        val ctrlDeleteDefault = buildController(rawFunc, showEmoji = true, showLang = false)
+        val defaultEmoji = ctrlDeleteDefault.state.visibleRow1FunctionalKeys(FunctionalRowMode.ALPHABET)
+            .first { it.conditionalToggle == ConditionalToggleKind.EMOJI }
+        ctrlDeleteDefault.selectBottomKey(defaultEmoji.id)
+        assertTrue(ctrlDeleteDefault.deleteSelectedBottomKey())
+        assertFalse(ctrlDeleteDefault.state.showEmojiKey, "Deleting Emoji from Main bottom row must flip showEmojiKey OFF")
+        assertTrue(ctrlDeleteDefault.isEmojiToggleDirty)
+        assertTrue(ctrlDeleteDefault.hasPreferenceToggleChanges)
+        assertFalse(ctrlDeleteDefault.isBottomRowDirty, "Toggle-only delete on default functional layout must NOT force creating a custom functional file")
+        assertTrue(
+            ctrlDeleteDefault.state.row1FunctionalKeys(FunctionalRowMode.ALPHABET).any { it.conditionalToggle == ConditionalToggleKind.EMOJI && it.hiddenByPreference },
+            "Hidden Emoji anchor must be preserved at its last slot",
+        )
+        // Undo before Save cancels cleanly!
+        assertTrue(ctrlDeleteDefault.undo())
+        assertTrue(ctrlDeleteDefault.state.showEmojiKey)
+        assertFalse(ctrlDeleteDefault.isEmojiToggleDirty)
+        assertFalse(ctrlDeleteDefault.isDirty)
+
+        // 5. Adding Emoji into Main Row 1-3 OR Symbols Bottom Row does NOT flip Preferences toggles!
+        val ctrlScope = buildController(rawFunc, showEmoji = false, showLang = false)
+        assertTrue(ctrlScope.insertFromPalette(0, 0, PaletteDragItem("emoji", VisualKeyType.ACTION, KeyCode.EMOJI)))
+        assertFalse(ctrlScope.state.showEmojiKey, "Adding Emoji to Main Row 1 must NOT flip Show emoji key")
+        assertFalse(ctrlScope.hasPreferenceToggleChanges)
+
+        ctrlScope.setActiveFunctionalMode(FunctionalRowMode.SYMBOLS)
+        assertTrue(ctrlScope.insertBottomFromPalette(0, PaletteDragItem("emoji", VisualKeyType.ACTION, KeyCode.EMOJI)))
+        assertFalse(ctrlScope.state.showEmojiKey, "Adding Emoji to Symbols Bottom Row must NOT flip Show emoji key")
+        assertFalse(ctrlScope.hasPreferenceToggleChanges)
     }
 }
 

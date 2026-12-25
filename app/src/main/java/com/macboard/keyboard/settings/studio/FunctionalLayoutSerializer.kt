@@ -45,6 +45,8 @@ object FunctionalLayoutSerializer {
     fun loadFunctionalLayout(
         functionalContent: String,
         popupResolver: PopupSourceResolver? = null,
+        showEmojiKey: Boolean = false,
+        showLanguageSwitchKey: Boolean = false,
     ): ParsedFunctionalLayout {
         val parsedRows = runCatching {
             LayoutParser.parseJsonString(functionalContent, strict = false)
@@ -68,7 +70,7 @@ object FunctionalLayoutSerializer {
 
         val bottomAbstractRow = parsedRows.lastOrNull().orEmpty()
         val row1ByMode = FunctionalRowMode.entries.associateWith { mode ->
-            extractRow1ForMode(bottomAbstractRow, mode, popupResolver)
+            extractRow1ForMode(bottomAbstractRow, mode, popupResolver, showEmojiKey, showLanguageSwitchKey)
         }
         return ParsedFunctionalLayout(
             sideKeysByMode = row0ByMode,
@@ -83,8 +85,10 @@ object FunctionalLayoutSerializer {
     fun loadFunctionalByMode(
         functionalContent: String,
         popupResolver: PopupSourceResolver? = null,
+        showEmojiKey: Boolean = false,
+        showLanguageSwitchKey: Boolean = false,
     ): Pair<Map<FunctionalRowMode, List<VisualBottomKey>>, Map<FunctionalRowMode, List<VisualBottomKey>>> {
-        val parsed = loadFunctionalLayout(functionalContent, popupResolver)
+        val parsed = loadFunctionalLayout(functionalContent, popupResolver, showEmojiKey, showLanguageSwitchKey)
         return parsed.sideKeysByMode to parsed.bottomKeysByMode
     }
 
@@ -133,20 +137,38 @@ object FunctionalLayoutSerializer {
         bottomAbstractRow: List<AbstractKeyData>,
         mode: FunctionalRowMode,
         popupResolver: PopupSourceResolver?,
+        showEmojiKey: Boolean,
+        showLanguageSwitchKey: Boolean,
     ): List<VisualBottomKey> {
         val hasZwnj = popupResolver?.hasZwnjKey == true
         val list = mutableListOf<VisualBottomKey>()
         for (node in bottomAbstractRow) {
+            if (node is KeyboardStateSelector && (node.emojiKeyEnabled != null || node.languageKeyEnabled != null)) {
+                if (mode != FunctionalRowMode.ALPHABET) continue
+                val (toggleKind, rawInner, isVisible) = if (node.emojiKeyEnabled != null) {
+                    Triple(ConditionalToggleKind.EMOJI, node.emojiKeyEnabled, showEmojiKey)
+                } else {
+                    Triple(ConditionalToggleKind.LANGUAGE, node.languageKeyEnabled, showLanguageSwitchKey)
+                }
+                val unwrapped = when (rawInner) {
+                    is KeyboardStateSelector -> rawInner.alphabet ?: rawInner.default
+                    else -> rawInner
+                } ?: continue
+                val parsedKey = nodeToVisualBottomKey(unwrapped, popupResolver) ?: continue
+                list.add(
+                    parsedKey.copy(
+                        conditionalToggle = toggleKind,
+                        hiddenByPreference = !isVisible,
+                    )
+                )
+                continue
+            }
             val resolved: AbstractKeyData? = when (node) {
-                is KeyboardStateSelector -> {
-                    // Dynamic toggle keys (emojiKeyEnabled / languageKeyEnabled) stay auto-preserved
-                    if (node.emojiKeyEnabled != null || node.languageKeyEnabled != null) null
-                    else when (mode) {
-                        FunctionalRowMode.ALPHABET -> node.alphabet ?: node.default
-                        FunctionalRowMode.SYMBOLS -> node.symbols ?: node.default
-                        FunctionalRowMode.MORE_SYMBOLS -> node.moreSymbols ?: node.default
-                        FunctionalRowMode.DPAD -> node.dpad ?: node.default
-                    }
+                is KeyboardStateSelector -> when (mode) {
+                    FunctionalRowMode.ALPHABET -> node.alphabet ?: node.default
+                    FunctionalRowMode.SYMBOLS -> node.symbols ?: node.default
+                    FunctionalRowMode.MORE_SYMBOLS -> node.moreSymbols ?: node.default
+                    FunctionalRowMode.DPAD -> node.dpad ?: node.default
                 }
                 else -> node
             }
@@ -174,10 +196,23 @@ object FunctionalLayoutSerializer {
     }
 
     /**
+     * Detects if a Row 1 key represents an Emoji or Language Switch key by its active label.
+     */
+    fun detectConditionalToggleKind(bk: VisualBottomKey): ConditionalToggleKind? {
+        if (bk.conditionalToggle != null) return bk.conditionalToggle
+        val lbl = bk.configFor(BottomRowContext.NORMAL).label
+        return when (lbl) {
+            "emoji" -> ConditionalToggleKind.EMOJI
+            KeyLabel.LANGUAGE_SWITCH -> ConditionalToggleKind.LANGUAGE
+            else -> null
+        }
+    }
+
+    /**
      * Compiles per-mode Row 0 side keys and per-mode Row 1 bottom keys (`ALPHABET`, `SYMBOLS`,
      * `MORE_SYMBOLS`, `DPAD`) into 100% valid HeliBoard `LayoutType.FUNCTIONAL` JSON using native
-     * `keyboard_state_selector` branches. Respects [hasRow0PlaceholderByMode] so omitting
-     * `{"type":"placeholder"}` is faithfully preserved and never silently re-injected.
+     * `keyboard_state_selector` branches. Respects [hasRow0PlaceholderByMode] and emits conditional
+     * `emojiKeyEnabled` / `languageKeyEnabled` wrappers at their exact Studio positions in `ALPHABET`.
      */
     fun compileFunctionalJsonByMode(
         originalFunctionalContent: String,
@@ -196,9 +231,6 @@ object FunctionalLayoutSerializer {
             hasRow0PlaceholderByMode ?: FunctionalRowMode.entries.associateWith { true }
 
         val origBottom = originalRows.lastOrNull().orEmpty()
-        val toggleSelectors = origBottom.filterIsInstance<KeyboardStateSelector>().filter {
-            it.emojiKeyEnabled != null || it.languageKeyEnabled != null
-        }
         val origDpadNodes = origBottom.mapNotNull { node ->
             when (node) {
                 is KeyboardStateSelector -> {
@@ -265,13 +297,19 @@ object FunctionalLayoutSerializer {
 
             // Row 1: isolated per-mode branches via native keyboard_state_selector
             add(buildJsonArray {
-                // 1. Alphabet (Main / Shift) branch
+                // 1. Alphabet (Main / Shift) branch — conditional emoji/language slots emitted at exact position!
                 for (bk in alphaRow1) {
                     if (bk.role == BottomKeyRole.ZWNJ && !bk.isEdited() && !hasExplicitZwnjInOrig) continue
-                    if (bk.role == BottomKeyRole.SPACE) {
-                        toggleSelectors.forEach { add(serializeOriginalNode(it)) }
+                    val toggleKind = detectConditionalToggleKind(bk)
+                    val compiledKey = compileBottomKeyToJson(bk)
+                    when (toggleKind) {
+                        ConditionalToggleKind.EMOJI ->
+                            add(wrapStateSelector("emojiKeyEnabled", wrapStateSelector("alphabet", compiledKey)))
+                        ConditionalToggleKind.LANGUAGE ->
+                            add(wrapStateSelector("languageKeyEnabled", wrapStateSelector("alphabet", compiledKey)))
+                        null ->
+                            add(wrapStateSelector("alphabet", compiledKey))
                     }
-                    add(wrapStateSelector("alphabet", compileBottomKeyToJson(bk)))
                 }
                 // 2. Symbols branch (preserves 1234 Numpad & D-Pad independently!)
                 for (bk in symRow1) {

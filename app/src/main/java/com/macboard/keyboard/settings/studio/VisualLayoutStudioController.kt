@@ -40,13 +40,24 @@ class VisualLayoutStudioController(
     val hasContentEdits: Boolean
         get() = hasRawJsonOverride || state.rows != (baselineRowsByBaseName[state.baseLayoutName] ?: initialState.rows)
     val isMainDirty: Boolean get() = hasSwitchedBaseLayout || hasContentEdits
+    val isEmojiToggleDirty: Boolean get() = state.showEmojiKey != initialState.showEmojiKey
+    val isLanguageToggleDirty: Boolean get() = state.showLanguageSwitchKey != initialState.showLanguageSwitchKey
+    val hasPreferenceToggleChanges: Boolean get() = isEmojiToggleDirty || isLanguageToggleDirty
     val isBottomRowDirty: Boolean
         get() = hasRawFunctionalJsonOverride ||
-            state.bottomKeys != initialState.bottomKeys ||
+            stripHidden(state.bottomKeys) != stripHidden(initialState.bottomKeys) ||
             state.sideKeysByMode != initialState.sideKeysByMode ||
-            state.bottomKeysByMode != initialState.bottomKeysByMode ||
+            stripHiddenByMode(state.bottomKeysByMode) != stripHiddenByMode(initialState.bottomKeysByMode) ||
             state.hasRow0PlaceholderByMode != initialState.hasRow0PlaceholderByMode
-    val isDirty: Boolean get() = isMainDirty || isBottomRowDirty
+    val isDirty: Boolean get() = isMainDirty || isBottomRowDirty || hasPreferenceToggleChanges
+
+    private fun stripHidden(list: List<VisualBottomKey>): List<VisualBottomKey> =
+        list.map { if (it.hiddenByPreference) it.copy(hiddenByPreference = false) else it }
+
+    private fun stripHiddenByMode(
+        map: Map<FunctionalRowMode, List<VisualBottomKey>>,
+    ): Map<FunctionalRowMode, List<VisualBottomKey>> =
+        map.mapValues { (_, list) -> stripHidden(list) }
 
     /**
      * Switches this controller to another preset or existing custom layout, recording its unmodified
@@ -190,13 +201,20 @@ class VisualLayoutStudioController(
 
     /**
      * Inserts a brand-new key dragged directly from the top palette into Row 1 (Bottom Functional
-     * Row) of the active [FunctionalRowMode] at [insertRow1Index], marking ONLY `LayoutType.FUNCTIONAL` dirty.
+     * Row) of the active [FunctionalRowMode] at visible gap [insertRow1Index], syncing `showEmojiKey` /
+     * `showLanguageSwitchKey` strictly when placed in `ALPHABET` Row 1.
      */
     fun insertBottomFromPalette(insertRow1Index: Int, item: PaletteDragItem): Boolean {
         val mode = state.activeFunctionalMode
-        val row1 = state.row1FunctionalKeys(mode).toMutableList()
-        if (row1.size >= MAX_KEYS_PER_ROW) return false
-        val clampedIdx = insertRow1Index.coerceIn(0, row1.size)
+        val fullRow1 = state.row1FunctionalKeys(mode)
+        if (fullRow1.count { !it.hiddenByPreference } >= MAX_KEYS_PER_ROW) return false
+        val toggleKind = if (mode == FunctionalRowMode.ALPHABET) {
+            when (item.label) {
+                "emoji" -> ConditionalToggleKind.EMOJI
+                com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyLabel.LANGUAGE_SWITCH -> ConditionalToggleKind.LANGUAGE
+                else -> null
+            }
+        } else null
         val newKey = VisualBottomKey(
             role = BottomKeyRole.OTHER,
             functionalRow = 1,
@@ -204,6 +222,8 @@ class VisualLayoutStudioController(
             defaultWidth = 1.0f,
             widthEdited = false,
             supportsContexts = false,
+            conditionalToggle = toggleKind,
+            hiddenByPreference = false,
             contexts = mapOf(
                 BottomRowContext.NORMAL to BottomRowContextConfig(
                     label = item.label,
@@ -217,8 +237,14 @@ class VisualLayoutStudioController(
                 )
             ),
         )
-        row1.add(clampedIdx, newKey)
-        commitModeRow1(mode, row1, selectedBottomId = newKey.id)
+        val (updatedRow1, nextShowEmoji, nextShowLang) = insertIntoRow1WithSync(mode, fullRow1, insertRow1Index, newKey)
+        commitModeRow1(
+            mode = mode,
+            newRow1 = updatedRow1,
+            selectedBottomId = newKey.id,
+            showEmojiKey = nextShowEmoji,
+            showLanguageSwitchKey = nextShowLang,
+        )
         return true
     }
 
@@ -424,13 +450,21 @@ class VisualLayoutStudioController(
             commitModeRow0(mode, row0, selectedBottomId = null)
             return true
         }
-        val row1 = state.row1FunctionalKeys(mode).toMutableList()
-        if (row1.size <= 1) return false
-        val idx = row1.indexOfFirst { it.id == selected.id }
-        if (idx < 0) return false
-        row1.removeAt(idx)
-        val nextId = row1.getOrNull(idx.coerceAtMost(row1.lastIndex))?.id
-        commitModeRow1(mode, row1, selectedBottomId = nextId)
+        val fullRow1 = state.row1FunctionalKeys(mode)
+        val visibleRow1 = fullRow1.filter { !it.hiddenByPreference }
+        if (visibleRow1.size <= 1) return false
+        val visIdx = visibleRow1.indexOfFirst { it.id == selected.id }
+        if (visIdx < 0) return false
+        val (updatedRow1, nextShowEmoji, nextShowLang) = removeOrHideFromRow1WithSync(mode, fullRow1, selected.id)
+        val remainingVisible = updatedRow1.filter { !it.hiddenByPreference }
+        val nextId = remainingVisible.getOrNull(visIdx.coerceAtMost(remainingVisible.lastIndex))?.id
+        commitModeRow1(
+            mode = mode,
+            newRow1 = updatedRow1,
+            selectedBottomId = nextId,
+            showEmojiKey = nextShowEmoji,
+            showLanguageSwitchKey = nextShowLang,
+        )
         return true
     }
 
@@ -439,37 +473,38 @@ class VisualLayoutStudioController(
         val selected = state.selectedBottomKey() ?: return false
         if (selected.functionalRow != 1) return false
         val mode = state.activeFunctionalMode
-        val row1 = state.row1FunctionalKeys(mode)
-        val idx = row1.indexOfFirst { it.id == selected.id }
+        val visibleRow1 = state.visibleRow1FunctionalKeys(mode)
+        val idx = visibleRow1.indexOfFirst { it.id == selected.id }
         if (idx < 0) return false
-        val target = (idx + dx).coerceIn(0, row1.lastIndex)
+        val target = (idx + dx).coerceIn(0, visibleRow1.lastIndex)
         if (target == idx) return false
         return moveBottomKeyTo(selected.id, target)
     }
 
-    fun moveBottomKeyTo(sourceBottomKeyId: String, targetRow1Index: Int): Boolean {
+    fun moveBottomKeyTo(sourceBottomKeyId: String, targetVisibleRow1Index: Int): Boolean {
         val mode = state.activeFunctionalMode
-        val row1 = state.row1FunctionalKeys(mode).toMutableList()
-        val srcIdx = row1.indexOfFirst { it.id == sourceBottomKeyId }
-        if (srcIdx < 0) return false
-        val clampedTarget = targetRow1Index.coerceIn(0, row1.lastIndex)
-        if (clampedTarget == srcIdx) return false
-        val moved = row1.removeAt(srcIdx)
-        row1.add(clampedTarget, moved)
-        commitModeRow1(mode, row1, selectedBottomId = moved.id)
+        val fullRow1 = state.row1FunctionalKeys(mode).toMutableList()
+        val srcFullIdx = fullRow1.indexOfFirst { it.id == sourceBottomKeyId }
+        if (srcFullIdx < 0) return false
+        val visibleCount = fullRow1.count { !it.hiddenByPreference }
+        val clampedVisTarget = targetVisibleRow1Index.coerceIn(0, (visibleCount - 1).coerceAtLeast(0))
+        val moved = fullRow1.removeAt(srcFullIdx)
+        val insertFullIdx = visibleToFullRow1Index(fullRow1, clampedVisTarget)
+        fullRow1.add(insertFullIdx, moved)
+        commitModeRow1(mode, fullRow1, selectedBottomId = moved.id)
         return true
     }
 
     /**
-     * Moves a Row 1 bottom key to exact gap [insertRow1Index] (`0..row1.size`) matching the blue
-     * vertical insertion bar, adjusting for removal when moving rightward.
+     * Moves a Row 1 bottom key to exact visible gap [insertRow1Index] (`0..visibleRow1.size`)
+     * matching the blue vertical insertion bar, adjusting for removal when moving rightward.
      */
     fun moveBottomKeyToGap(sourceBottomKeyId: String, insertRow1Index: Int): Boolean {
         val mode = state.activeFunctionalMode
-        val row1 = state.row1FunctionalKeys(mode)
-        val srcIdx = row1.indexOfFirst { it.id == sourceBottomKeyId }
+        val visibleRow1 = state.visibleRow1FunctionalKeys(mode)
+        val srcIdx = visibleRow1.indexOfFirst { it.id == sourceBottomKeyId }
         if (srcIdx < 0) return false
-        val clampedGap = insertRow1Index.coerceIn(0, row1.size)
+        val clampedGap = insertRow1Index.coerceIn(0, visibleRow1.size)
         if (clampedGap == srcIdx || clampedGap == srcIdx + 1) return false
         val targetIdx = if (clampedGap > srcIdx) clampedGap - 1 else clampedGap
         return moveBottomKeyTo(sourceBottomKeyId, targetIdx)
@@ -493,14 +528,14 @@ class VisualLayoutStudioController(
 
     /**
      * Atomically moves a content key from `state.rows` down into the Bottom Functional Row
-     * of `activeFunctionalMode` at [insertRow1Index] (1 single Undo/Redo step).
+     * of `activeFunctionalMode` at visible gap [insertRow1Index] (1 single Undo/Redo step).
      */
     fun moveContentKeyToBottomRow(sourceKeyId: String, insertRow1Index: Int): Boolean {
         if (state.totalKeyCount() <= 1) return false
         val (srcRowIdx, srcKeyIdx) = state.findKeyPosition(sourceKeyId) ?: return false
         val mode = state.activeFunctionalMode
-        val row1 = state.row1FunctionalKeys(mode).toMutableList()
-        if (row1.size >= MAX_KEYS_PER_ROW) return false
+        val fullRow1 = state.row1FunctionalKeys(mode)
+        if (fullRow1.count { !it.hiddenByPreference } >= MAX_KEYS_PER_ROW) return false
 
         val srcRow = state.rows[srcRowIdx]
         val movedKey = srcRow.keys[srcKeyIdx]
@@ -509,10 +544,12 @@ class VisualLayoutStudioController(
         if (newSrcKeys.isEmpty()) newRows.removeAt(srcRowIdx)
         else newRows[srcRowIdx] = srcRow.copy(keys = newSrcKeys)
 
-        val converted = convertContentKeyToBottomKey(movedKey)
-        row1.add(insertRow1Index.coerceIn(0, row1.size), converted)
+        val rawConverted = convertContentKeyToBottomKey(movedKey)
+        val toggleKind = if (mode == FunctionalRowMode.ALPHABET) FunctionalLayoutSerializer.detectConditionalToggleKind(rawConverted) else null
+        val converted = rawConverted.copy(conditionalToggle = toggleKind, hiddenByPreference = false)
+        val (updatedRow1, nextShowEmoji, nextShowLang) = insertIntoRow1WithSync(mode, fullRow1, insertRow1Index, converted)
 
-        val updatedRow1ByMode = state.effectiveBottomKeysByMode() + (mode to row1)
+        val updatedRow1ByMode = state.effectiveBottomKeysByMode() + (mode to updatedRow1)
         val alphaRow0 = state.row0FunctionalKeys(FunctionalRowMode.ALPHABET)
         val alphaRow1 = updatedRow1ByMode[FunctionalRowMode.ALPHABET].orEmpty()
         commit(
@@ -524,6 +561,8 @@ class VisualLayoutStudioController(
                 selectedBottomKeyId = converted.id,
                 rawJsonOverride = null,
                 rawFunctionalJsonOverride = null,
+                showEmojiKey = nextShowEmoji,
+                showLanguageSwitchKey = nextShowLang,
             )
         )
         return true
@@ -538,14 +577,14 @@ class VisualLayoutStudioController(
         if (targetRow.keys.size >= MAX_KEYS_PER_ROW) return false
         val mode = state.activeFunctionalMode
         val row0 = state.row0FunctionalKeys(mode)
-        val row1 = state.row1FunctionalKeys(mode)
+        val fullRow1 = state.row1FunctionalKeys(mode)
 
         val row0Idx = row0.indexOfFirst { it.id == sourceBottomKeyId }
-        val row1Idx = if (row0Idx < 0) row1.indexOfFirst { it.id == sourceBottomKeyId } else -1
+        val row1Idx = if (row0Idx < 0) fullRow1.indexOfFirst { it.id == sourceBottomKeyId && !it.hiddenByPreference } else -1
         if (row0Idx < 0 && row1Idx < 0) return false
-        if (row1Idx >= 0 && row1.size <= 1) return false
+        if (row1Idx >= 0 && fullRow1.count { !it.hiddenByPreference } <= 1) return false
 
-        val sourceKey = if (row0Idx >= 0) row0[row0Idx] else row1[row1Idx]
+        val sourceKey = if (row0Idx >= 0) row0[row0Idx] else fullRow1[row1Idx]
         val newVisualKey = convertBottomKeyToContentKey(sourceKey, state.activeBottomContext)
 
         val newKeys = targetRow.keys.toMutableList()
@@ -557,8 +596,13 @@ class VisualLayoutStudioController(
             state.effectiveSideKeysByMode() + (mode to row0.filterNot { it.id == sourceBottomKeyId })
         } else state.effectiveSideKeysByMode()
 
+        var nextShowEmoji = state.showEmojiKey
+        var nextShowLang = state.showLanguageSwitchKey
         val updatedRow1ByMode = if (row1Idx >= 0) {
-            state.effectiveBottomKeysByMode() + (mode to row1.filterNot { it.id == sourceBottomKeyId })
+            val (nextRow1, e, l) = removeOrHideFromRow1WithSync(mode, fullRow1, sourceBottomKeyId)
+            nextShowEmoji = e
+            nextShowLang = l
+            state.effectiveBottomKeysByMode() + (mode to nextRow1)
         } else state.effectiveBottomKeysByMode()
 
         val alphaRow0 = updatedSideByMode[FunctionalRowMode.ALPHABET].orEmpty()
@@ -573,6 +617,8 @@ class VisualLayoutStudioController(
                 selectedBottomKeyId = null,
                 rawJsonOverride = null,
                 rawFunctionalJsonOverride = null,
+                showEmojiKey = nextShowEmoji,
+                showLanguageSwitchKey = nextShowLang,
             )
         )
         return true
@@ -580,15 +626,15 @@ class VisualLayoutStudioController(
 
     /**
      * Atomically moves a Row 0 edge key (`Delete` / `Shift`) into Row 1 (Bottom Functional Row)
-     * at [insertRow1Index], omitting it from Row 0 for `activeFunctionalMode` (zero duplicate!).
+     * at visible gap [insertRow1Index], omitting it from Row 0 for `activeFunctionalMode` (zero duplicate!).
      */
     fun moveRow0KeyToBottomRow(sourceBottomKeyId: String, insertRow1Index: Int): Boolean {
         val mode = state.activeFunctionalMode
         val row0 = state.row0FunctionalKeys(mode)
         val srcIdx = row0.indexOfFirst { it.id == sourceBottomKeyId }
         if (srcIdx < 0) return false
-        val row1 = state.row1FunctionalKeys(mode).toMutableList()
-        if (row1.size >= MAX_KEYS_PER_ROW) return false
+        val fullRow1 = state.row1FunctionalKeys(mode).toMutableList()
+        if (fullRow1.count { !it.hiddenByPreference } >= MAX_KEYS_PER_ROW) return false
 
         val srcKey = row0[srcIdx]
         val cfg = srcKey.configFor(BottomRowContext.NORMAL)
@@ -618,10 +664,11 @@ class VisualLayoutStudioController(
                 )
             ),
         )
-        row1.add(insertRow1Index.coerceIn(0, row1.size), movedToRow1)
+        val insertFullIdx = visibleToFullRow1Index(fullRow1, insertRow1Index)
+        fullRow1.add(insertFullIdx, movedToRow1)
 
         val updatedSideByMode = state.effectiveSideKeysByMode() + (mode to row0.filterNot { it.id == sourceBottomKeyId })
-        val updatedRow1ByMode = state.effectiveBottomKeysByMode() + (mode to row1)
+        val updatedRow1ByMode = state.effectiveBottomKeysByMode() + (mode to fullRow1)
         val alphaRow0 = updatedSideByMode[FunctionalRowMode.ALPHABET].orEmpty()
         val alphaRow1 = updatedRow1ByMode[FunctionalRowMode.ALPHABET].orEmpty()
         commit(
@@ -673,21 +720,24 @@ class VisualLayoutStudioController(
             commitModeRow0(mode, row0.filterNot { it.id == sourceBottomKeyId }, selectedBottomId = null)
             return row0Match
         }
-        val row1 = state.row1FunctionalKeys(mode)
-        if (row1.size <= 1) return null
-        val row1Match = row1.firstOrNull { it.id == sourceBottomKeyId } ?: return null
-        commitModeRow1(mode, row1.filterNot { it.id == sourceBottomKeyId }, selectedBottomId = null)
+        val fullRow1 = state.row1FunctionalKeys(mode)
+        if (fullRow1.count { !it.hiddenByPreference } <= 1) return null
+        val row1Match = fullRow1.firstOrNull { it.id == sourceBottomKeyId && !it.hiddenByPreference } ?: return null
+        val (updatedRow1, nextShowEmoji, nextShowLang) = removeOrHideFromRow1WithSync(mode, fullRow1, sourceBottomKeyId)
+        commitModeRow1(mode, updatedRow1, selectedBottomId = null, showEmojiKey = nextShowEmoji, showLanguageSwitchKey = nextShowLang)
         return row1Match
     }
 
-    /** Cross-controller helper: inserts a converted content key into activeFunctionalMode's Row 1. */
+    /** Cross-controller helper: inserts a converted content key into activeFunctionalMode's Row 1 at visible gap [insertRow1Index]. */
     fun insertBottomKeyFromContent(insertRow1Index: Int, contentKey: VisualKey): Boolean {
         val mode = state.activeFunctionalMode
-        val row1 = state.row1FunctionalKeys(mode).toMutableList()
-        if (row1.size >= MAX_KEYS_PER_ROW) return false
-        val converted = convertContentKeyToBottomKey(contentKey)
-        row1.add(insertRow1Index.coerceIn(0, row1.size), converted)
-        commitModeRow1(mode, row1, selectedBottomId = converted.id)
+        val fullRow1 = state.row1FunctionalKeys(mode)
+        if (fullRow1.count { !it.hiddenByPreference } >= MAX_KEYS_PER_ROW) return false
+        val rawConverted = convertContentKeyToBottomKey(contentKey)
+        val toggleKind = if (mode == FunctionalRowMode.ALPHABET) FunctionalLayoutSerializer.detectConditionalToggleKind(rawConverted) else null
+        val converted = rawConverted.copy(conditionalToggle = toggleKind, hiddenByPreference = false)
+        val (updatedRow1, nextShowEmoji, nextShowLang) = insertIntoRow1WithSync(mode, fullRow1, insertRow1Index, converted)
+        commitModeRow1(mode, updatedRow1, selectedBottomId = converted.id, showEmojiKey = nextShowEmoji, showLanguageSwitchKey = nextShowLang)
         return true
     }
 
@@ -870,10 +920,80 @@ class VisualLayoutStudioController(
         )
     }
 
+    private fun visibleToFullRow1Index(fullRow1: List<VisualBottomKey>, visibleInsertIndex: Int): Int {
+        if (visibleInsertIndex <= 0) return 0
+        var seenVisible = 0
+        fullRow1.forEachIndexed { idx, bk ->
+            if (!bk.hiddenByPreference) {
+                if (seenVisible == visibleInsertIndex) return idx
+                seenVisible++
+            }
+        }
+        return fullRow1.size
+    }
+
+    private fun insertIntoRow1WithSync(
+        mode: FunctionalRowMode,
+        fullRow1: List<VisualBottomKey>,
+        visibleInsertIndex: Int,
+        newKey: VisualBottomKey,
+    ): Triple<List<VisualBottomKey>, Boolean, Boolean> {
+        var nextShowEmoji = state.showEmojiKey
+        var nextShowLang = state.showLanguageSwitchKey
+        val toggleKind = if (mode == FunctionalRowMode.ALPHABET) newKey.conditionalToggle else null
+        // Remove any hidden duplicate anchor of the same toggle kind BEFORE computing insert index
+        val cleaned = if (toggleKind != null) {
+            fullRow1.filterNot { it.hiddenByPreference && it.conditionalToggle == toggleKind }
+        } else fullRow1
+        val mutable = cleaned.toMutableList()
+        val insertFullIdx = visibleToFullRow1Index(mutable, visibleInsertIndex)
+        mutable.add(insertFullIdx, newKey)
+        if (toggleKind == ConditionalToggleKind.EMOJI) nextShowEmoji = true
+        if (toggleKind == ConditionalToggleKind.LANGUAGE) nextShowLang = true
+        return Triple(mutable, nextShowEmoji, nextShowLang)
+    }
+
+    private fun removeOrHideFromRow1WithSync(
+        mode: FunctionalRowMode,
+        fullRow1: List<VisualBottomKey>,
+        targetId: String,
+    ): Triple<List<VisualBottomKey>, Boolean, Boolean> {
+        var nextShowEmoji = state.showEmojiKey
+        var nextShowLang = state.showLanguageSwitchKey
+        val idx = fullRow1.indexOfFirst { it.id == targetId }
+        if (idx < 0) return Triple(fullRow1, nextShowEmoji, nextShowLang)
+        val target = fullRow1[idx]
+        val toggleKind = if (mode == FunctionalRowMode.ALPHABET) {
+            FunctionalLayoutSerializer.detectConditionalToggleKind(target)
+        } else null
+        val updated = if (toggleKind != null) {
+            // Preserve last position as a hidden anchor for future Preferences re-enable
+            fullRow1.mapIndexed { i, bk ->
+                if (i == idx) bk.copy(conditionalToggle = toggleKind, hiddenByPreference = true)
+                else bk
+            }
+        } else {
+            fullRow1.filterNot { it.id == targetId }
+        }
+        if (toggleKind == ConditionalToggleKind.EMOJI &&
+            updated.none { !it.hiddenByPreference && FunctionalLayoutSerializer.detectConditionalToggleKind(it) == ConditionalToggleKind.EMOJI }
+        ) {
+            nextShowEmoji = false
+        }
+        if (toggleKind == ConditionalToggleKind.LANGUAGE &&
+            updated.none { !it.hiddenByPreference && FunctionalLayoutSerializer.detectConditionalToggleKind(it) == ConditionalToggleKind.LANGUAGE }
+        ) {
+            nextShowLang = false
+        }
+        return Triple(updated, nextShowEmoji, nextShowLang)
+    }
+
     private fun commitModeRow1(
         mode: FunctionalRowMode,
         newRow1: List<VisualBottomKey>,
         selectedBottomId: String? = state.selectedBottomKeyId,
+        showEmojiKey: Boolean = state.showEmojiKey,
+        showLanguageSwitchKey: Boolean = state.showLanguageSwitchKey,
     ) {
         val updatedByMode = state.effectiveBottomKeysByMode() + (mode to newRow1)
         val alphaRow0 = state.row0FunctionalKeys(FunctionalRowMode.ALPHABET)
@@ -885,6 +1005,8 @@ class VisualLayoutStudioController(
                 selectedKeyId = null,
                 selectedBottomKeyId = selectedBottomId,
                 rawFunctionalJsonOverride = null,
+                showEmojiKey = showEmojiKey,
+                showLanguageSwitchKey = showLanguageSwitchKey,
             )
         )
     }

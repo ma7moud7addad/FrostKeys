@@ -103,9 +103,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.edit
 import com.macboard.keyboard.keyboard.KeyboardSwitcher
 import com.macboard.keyboard.keyboard.internal.keyboard_parser.LayoutParser
 import com.macboard.keyboard.latin.R
+import com.macboard.keyboard.latin.settings.Defaults
 import com.macboard.keyboard.latin.settings.Settings
 import com.macboard.keyboard.latin.settings.SettingsSubtype
 import com.macboard.keyboard.latin.utils.LayoutType
@@ -236,8 +238,20 @@ fun VisualLayoutStudioDialog(
         }.getOrDefault("")
     }
 
-    val mainController = remember(rawMainContent, rawFunctionalContent, popupResolver) {
-        val parsedFunc = FunctionalLayoutSerializer.loadFunctionalLayout(rawFunctionalContent, popupResolver)
+    val initialShowEmojiKey = remember(prefs) {
+        prefs.getBoolean(Settings.PREF_SHOW_EMOJI_KEY, Defaults.PREF_SHOW_EMOJI_KEY)
+    }
+    val initialShowLanguageSwitchKey = remember(prefs) {
+        prefs.getBoolean(Settings.PREF_SHOW_LANGUAGE_SWITCH_KEY, Defaults.PREF_SHOW_LANGUAGE_SWITCH_KEY)
+    }
+
+    val mainController = remember(rawMainContent, rawFunctionalContent, popupResolver, initialShowEmojiKey, initialShowLanguageSwitchKey) {
+        val parsedFunc = FunctionalLayoutSerializer.loadFunctionalLayout(
+            functionalContent = rawFunctionalContent,
+            popupResolver = popupResolver,
+            showEmojiKey = initialShowEmojiKey,
+            showLanguageSwitchKey = initialShowLanguageSwitchKey,
+        )
         val alphaRow0 = parsedFunc.sideKeysByMode[FunctionalRowMode.ALPHABET].orEmpty()
         val alphaRow1 = parsedFunc.bottomKeysByMode[FunctionalRowMode.ALPHABET].orEmpty()
         val combinedAlpha = alphaRow0 + alphaRow1
@@ -250,9 +264,12 @@ fun VisualLayoutStudioDialog(
             bottomKeysByMode = parsedFunc.bottomKeysByMode,
             sideKeysByMode = parsedFunc.sideKeysByMode,
             hasRow0PlaceholderByMode = parsedFunc.hasRow0PlaceholderByMode,
+            showEmojiKey = initialShowEmojiKey,
+            showLanguageSwitchKey = initialShowLanguageSwitchKey,
         ).copy(activeFunctionalMode = initialPage.functionalRowMode())
-        val adjusted = if (initialSelectBottomRow && alphaRow1.isNotEmpty()) {
-            val preferred = alphaRow1.firstOrNull { it.role == BottomKeyRole.COMMA } ?: alphaRow1.first()
+        val visibleAlphaRow1 = alphaRow1.filter { !it.hiddenByPreference }
+        val adjusted = if (initialSelectBottomRow && visibleAlphaRow1.isNotEmpty()) {
+            val preferred = visibleAlphaRow1.firstOrNull { it.role == BottomKeyRole.COMMA } ?: visibleAlphaRow1.first()
             initial.copy(selectedKeyId = null, selectedBottomKeyId = preferred.id)
         } else initial
         VisualLayoutStudioController(initialState = adjusted, popupResolver = popupResolver)
@@ -314,7 +331,7 @@ fun VisualLayoutStudioDialog(
     val dirtyTypes = remember(revision) {
         StudioDirtyTracker.dirtyLayoutTypes(mainController, secondaryControllers)
     }
-    val isAnyDirty = dirtyTypes.isNotEmpty()
+    val isAnyDirty = dirtyTypes.isNotEmpty() || mainController.hasPreferenceToggleChanges
 
     fun applyChange(action: () -> Unit) {
         action()
@@ -403,7 +420,8 @@ fun VisualLayoutStudioDialog(
 
     fun saveAllLayouts(dismissAfter: Boolean): Boolean {
         val toSave = StudioDirtyTracker.dirtyLayoutTypes(mainController, secondaryControllers)
-        if (toSave.isEmpty()) {
+        val hasPrefToggleChanges = mainController.hasPreferenceToggleChanges
+        if (toSave.isEmpty() && !hasPrefToggleChanges) {
             if (dismissAfter) onDismissRequest()
             return true
         }
@@ -455,13 +473,31 @@ fun VisualLayoutStudioDialog(
             }
         }
 
-        if (saved.isNotEmpty()) {
-            LayoutUtilsCustom.onLayoutFileChanged()
-            LayoutParser.clearCache()
-            onSavedLayouts(saved)
+        // 4. Two-way Preferences sync for Main Bottom Functional Row Emoji / Language switch keys
+        if (hasPrefToggleChanges) {
+            prefs.edit {
+                if (mainController.isEmojiToggleDirty) {
+                    putBoolean(Settings.PREF_SHOW_EMOJI_KEY, mainController.state.showEmojiKey)
+                }
+                if (mainController.isLanguageToggleDirty) {
+                    putBoolean(Settings.PREF_SHOW_LANGUAGE_SWITCH_KEY, mainController.state.showLanguageSwitchKey)
+                }
+            }
+        }
+
+        if (saved.isNotEmpty() || hasPrefToggleChanges) {
+            if (saved.isNotEmpty()) {
+                LayoutUtilsCustom.onLayoutFileChanged()
+                LayoutParser.clearCache()
+                onSavedLayouts(saved)
+            }
             (ctx.getActivity() as? SettingsActivity)?.prefChanged()
             KeyboardSwitcher.getInstance().setThemeNeedsReload()
-            val savedLabels = saved.keys.joinToString(", ") { ctx.getString(it.displayNameId) }
+            val savedLabels = if (saved.isNotEmpty()) {
+                saved.keys.joinToString(", ") { ctx.getString(it.displayNameId) }
+            } else {
+                ctx.getString(LayoutType.FUNCTIONAL.displayNameId)
+            }
             Toast.makeText(ctx, ctx.getString(R.string.visual_studio_saved_layouts, savedLabels), Toast.LENGTH_SHORT).show()
         }
         if (dismissAfter) onDismissRequest()
@@ -686,7 +722,7 @@ fun VisualLayoutStudioDialog(
                     val isPrimaryKeySelected = selectedFunctionalKey == null
                     val isRow1BottomSelected = selectedFunctionalKey?.functionalRow == 1
                     val isRow0SideSelected = selectedFunctionalKey?.functionalRow == 0
-                    val row1BottomCount = functionalState.row1FunctionalKeys(activePage.functionalRowMode()).size
+                    val row1BottomCount = functionalState.visibleRow1FunctionalKeys(activePage.functionalRowMode()).size
                     StudioActionBar(
                         canUndo = effectiveController.canUndo,
                         canRedo = effectiveController.canRedo,
@@ -847,7 +883,12 @@ fun VisualLayoutStudioDialog(
             onDismiss = { showInStudioCodeEditor = false },
             onApplyJson = { isFunctional, validatedJson ->
                 if (isFunctional) {
-                    val parsedFunc = FunctionalLayoutSerializer.loadFunctionalLayout(validatedJson, popupResolver)
+                    val parsedFunc = FunctionalLayoutSerializer.loadFunctionalLayout(
+                        functionalContent = validatedJson,
+                        popupResolver = popupResolver,
+                        showEmojiKey = mainController.state.showEmojiKey,
+                        showLanguageSwitchKey = mainController.state.showLanguageSwitchKey,
+                    )
                     applyChange {
                         mainController.applyParsedFunctionalLayout(
                             parsed = parsedFunc,

@@ -270,6 +270,11 @@ enum class Row0Side {
     RIGHT,
 }
 
+enum class ConditionalToggleKind {
+    EMOJI,
+    LANGUAGE,
+}
+
 /**
  * Editable key in `LayoutType.FUNCTIONAL`:
  * - [functionalRow] == 0: Row 0 side keys (placed on [Row0Side.LEFT] or [Row0Side.RIGHT] of last content row)
@@ -288,6 +293,8 @@ data class VisualBottomKey(
     val groupId: Int = com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyData.GROUP_DEFAULT,
     val labelFlags: Int = 0,
     val originalJsonNode: AbstractKeyData? = null,
+    val conditionalToggle: ConditionalToggleKind? = null,
+    val hiddenByPreference: Boolean = false,
 ) {
     fun configFor(context: BottomRowContext): BottomRowContextConfig =
         contexts[if (supportsContexts) context else BottomRowContext.NORMAL]
@@ -473,12 +480,17 @@ data class VisualLayoutState(
     val baseLayoutName: String = "",
     val rawJsonOverride: String? = null,
     val rawFunctionalJsonOverride: String? = null,
+    val showEmojiKey: Boolean = false,
+    val showLanguageSwitchKey: Boolean = false,
 ) {
     fun row0FunctionalKeys(mode: FunctionalRowMode = activeFunctionalMode): List<VisualBottomKey> =
         sideKeysByMode[mode] ?: bottomKeys.filter { it.functionalRow == 0 }
 
     fun row1FunctionalKeys(mode: FunctionalRowMode = activeFunctionalMode): List<VisualBottomKey> =
         bottomKeysByMode[mode] ?: bottomKeys.filter { it.functionalRow == 1 }
+
+    fun visibleRow1FunctionalKeys(mode: FunctionalRowMode = activeFunctionalMode): List<VisualBottomKey> =
+        row1FunctionalKeys(mode).filter { !it.hiddenByPreference }
 
     fun hasRow0Placeholder(mode: FunctionalRowMode = activeFunctionalMode): Boolean =
         hasRow0PlaceholderByMode[mode] ?: true
@@ -487,7 +499,7 @@ data class VisualLayoutState(
         FunctionalRowMode.entries.associateWith { mode -> hasRow0Placeholder(mode) }
 
     fun bottomKeysForMode(mode: FunctionalRowMode = activeFunctionalMode): List<VisualBottomKey> =
-        row0FunctionalKeys(mode) + row1FunctionalKeys(mode)
+        row0FunctionalKeys(mode) + visibleRow1FunctionalKeys(mode)
 
     fun effectiveSideKeysByMode(): Map<FunctionalRowMode, List<VisualBottomKey>> =
         FunctionalRowMode.entries.associateWith { mode -> row0FunctionalKeys(mode) }
@@ -511,12 +523,12 @@ data class VisualLayoutState(
 
     fun selectedBottomKey(): VisualBottomKey? {
         val id = selectedBottomKeyId ?: return null
-        bottomKeys.firstOrNull { it.id == id }?.let { return it }
+        bottomKeys.firstOrNull { it.id == id && !it.hiddenByPreference }?.let { return it }
         sideKeysByMode.values.forEach { list ->
-            list.firstOrNull { it.id == id }?.let { return it }
+            list.firstOrNull { it.id == id && !it.hiddenByPreference }?.let { return it }
         }
         bottomKeysByMode.values.forEach { list ->
-            list.firstOrNull { it.id == id }?.let { return it }
+            list.firstOrNull { it.id == id && !it.hiddenByPreference }?.let { return it }
         }
         return null
     }
@@ -609,7 +621,7 @@ data class StudioCanvasRowPlan(
                 rightEdgeKeys = visibleRow0.filter { it.row0Side == Row0Side.RIGHT }
             }
 
-            val row1Keys = functionalKeys.filter { it.functionalRow == 1 }
+            val row1Keys = functionalKeys.filter { it.functionalRow == 1 && !it.hiddenByPreference }
 
             val hasTwoKeyBottomMerge = activePage.takesBottomFunctionalRow() &&
                 row1Keys.isNotEmpty() &&
