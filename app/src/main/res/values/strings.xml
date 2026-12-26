@@ -340,6 +340,11 @@
     <string name="visual_studio_code_page_only">%s only</string>
     <string name="visual_studio_code_full_json">Full JSON</string>
     <string name="visual_studio_placeholder">Placeholder</string>
+    <string name="visual_studio_key_type">Type</string>
+    <string name="visual_studio_style_normal">Normal</string>
+    <string name="visual_studio_style_function">Function</string>
+    <string name="visual_studio_style_action">Action</string>
+    <string name="visual_studio_style_spacer">Spacer</string>
     <!-- Preferences item and dialog title for backup and restore -->
     <string name="backup_restore_title">Backup and restore</string>
     <!-- Message for backup and restore dialog -->

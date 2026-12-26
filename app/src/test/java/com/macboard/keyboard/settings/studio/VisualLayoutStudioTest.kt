@@ -1935,4 +1935,175 @@ class VisualLayoutStudioTest {
         assertTrue(ctrl.undo())
         assertEquals(periodPopupsBefore.size, ctrl.state.selectedBottomKey()!!.configFor(BottomRowContext.NORMAL).popups.size)
     }
+
+    @Test
+    fun perKeyVisualStyleTypeCycling_realKeyboardBackgroundAndRoundTrip() {
+        val enSubtype = com.macboard.keyboard.latin.utils.SubtypeSettings
+            .getResourceSubtypesForLocale(Locale.US).first().toSettingsSubtype()
+        val resolver = PopupSourceResolver.create(latinIME, Locale.US, enSubtype)
+        val rawFunc = LayoutUtils.getContent(LayoutType.FUNCTIONAL, "functional_keys", latinIME)
+        val parsedFunc = FunctionalLayoutSerializer.loadFunctionalLayout(rawFunc, resolver)
+        val rawMain = LayoutUtils.getContent(LayoutType.MAIN, "qwerty", latinIME)
+        val initial = VisualLayoutSerializer.loadFromLayout(
+            rawContent = rawMain,
+            locale = Locale.US,
+            popupResolver = resolver,
+            bottomKeys = parsedFunc.sideKeysByMode[FunctionalRowMode.ALPHABET].orEmpty() +
+                parsedFunc.bottomKeysByMode[FunctionalRowMode.ALPHABET].orEmpty(),
+            baseLayoutName = "qwerty",
+            bottomKeysByMode = parsedFunc.bottomKeysByMode,
+            sideKeysByMode = parsedFunc.sideKeysByMode,
+            hasRow0PlaceholderByMode = parsedFunc.hasRow0PlaceholderByMode,
+        )
+        val ctrl = VisualLayoutStudioController(initial, resolver)
+
+        // 1. Cycle 'q' through Normal -> Function -> Action -> Normal + verify Undo/Redo & dirty tracking
+        val qKey = ctrl.state.rows[0].keys.first { it.label == "q" }
+        val wKey = ctrl.state.rows[0].keys.first { it.label == "w" }
+        assertEquals(VisualKeyStyleType.NORMAL, qKey.styleType)
+        ctrl.selectKey(qKey.id)
+
+        assertTrue(ctrl.cycleSelectedKeyStyleType())
+        assertEquals(VisualKeyStyleType.FUNCTION, ctrl.state.selectedKey()!!.styleType)
+        assertTrue(ctrl.isMainDirty)
+        assertFalse(ctrl.isBottomRowDirty)
+
+        assertTrue(ctrl.cycleSelectedKeyStyleType())
+        assertEquals(VisualKeyStyleType.ACTION, ctrl.state.selectedKey()!!.styleType)
+
+        assertTrue(ctrl.cycleSelectedKeyStyleType())
+        assertEquals(VisualKeyStyleType.NORMAL, ctrl.state.selectedKey()!!.styleType)
+
+        // Undo returns to Action!
+        assertTrue(ctrl.undo())
+        assertEquals(VisualKeyStyleType.ACTION, ctrl.state.selectedKey()!!.styleType)
+
+        // Cycle 'w' to Function
+        ctrl.selectKey(wKey.id)
+        assertTrue(ctrl.cycleSelectedKeyStyleType())
+        assertEquals(VisualKeyStyleType.FUNCTION, ctrl.state.selectedKey()!!.styleType)
+
+        // Placeholder spacer key cannot be cycled
+        assertTrue(ctrl.insertFromPalette(0, 0, PaletteDragItem(StudioToolPresets.PLACEHOLDER_LABEL, VisualKeyType.PLACEHOLDER)))
+        assertEquals(VisualKeyType.PLACEHOLDER, ctrl.state.selectedKey()!!.keyType)
+        assertFalse(ctrl.cycleSelectedKeyStyleType())
+        // Undo placeholder insertion so qwerty row 0 stays clean
+        assertTrue(ctrl.undo())
+
+        // 2. Cycle Row 0 Delete (Function -> Action -> Normal) & Row 1 Comma (Function -> Action -> Normal)
+        val deleteKey = ctrl.state.row0FunctionalKeys(FunctionalRowMode.ALPHABET)
+            .first { it.role == BottomKeyRole.DELETE_SIDE }
+        assertEquals(VisualKeyStyleType.FUNCTION, deleteKey.styleType)
+        ctrl.selectBottomKey(deleteKey.id)
+        assertTrue(ctrl.cycleSelectedBottomKeyStyleType())
+        assertEquals(VisualKeyStyleType.ACTION, ctrl.state.selectedBottomKey()!!.styleType)
+        assertTrue(ctrl.cycleSelectedBottomKeyStyleType())
+        assertEquals(VisualKeyStyleType.NORMAL, ctrl.state.selectedBottomKey()!!.styleType)
+        assertTrue(ctrl.isBottomRowDirty)
+
+        val commaKey = ctrl.state.visibleRow1FunctionalKeys(FunctionalRowMode.ALPHABET)
+            .first { it.role == BottomKeyRole.COMMA }
+        assertEquals(VisualKeyStyleType.FUNCTION, commaKey.styleType)
+        ctrl.selectBottomKey(commaKey.id)
+        assertTrue(ctrl.cycleSelectedBottomKeyStyleType()) // Action
+        assertTrue(ctrl.cycleSelectedBottomKeyStyleType()) // Normal
+        assertEquals(VisualKeyStyleType.NORMAL, ctrl.state.selectedBottomKey()!!.styleType)
+
+        // 3. Serialize both MAIN and FUNCTIONAL JSON and verify real KeyboardLayoutSet background types!
+        val compiledMainJson = VisualLayoutSerializer.compileToHeliBoardJson(ctrl.state)
+        val compiledFuncJson = FunctionalLayoutSerializer.compileFunctionalJsonByMode(
+            originalFunctionalContent = rawFunc,
+            row0Keys = ctrl.state.row0FunctionalKeys(FunctionalRowMode.ALPHABET),
+            bottomKeysByMode = ctrl.state.bottomKeysByMode,
+            sideKeysByMode = ctrl.state.sideKeysByMode,
+            hasRow0PlaceholderByMode = ctrl.state.hasRow0PlaceholderByMode,
+        )
+        assertTrue(LayoutUtilsCustom.checkLayout(compiledMainJson, latinIME))
+        assertTrue(LayoutUtilsCustom.checkLayout(compiledFuncJson, latinIME))
+
+        val mainCustomName = LayoutUtilsCustom.getLayoutName("test_style_main", LayoutType.MAIN, Locale.US)
+        val funcCustomName = LayoutUtilsCustom.getLayoutName("test_style_func", LayoutType.FUNCTIONAL)
+        val mainFile = LayoutUtilsCustom.getLayoutFile(mainCustomName, LayoutType.MAIN, latinIME)
+        val funcFile = LayoutUtilsCustom.getLayoutFile(funcCustomName, LayoutType.FUNCTIONAL, latinIME)
+        try {
+            mainFile.parentFile?.mkdirs()
+            funcFile.parentFile?.mkdirs()
+            mainFile.writeText(compiledMainJson)
+            funcFile.writeText(compiledFuncJson)
+            LayoutUtilsCustom.onLayoutFileChanged()
+            LayoutParser.clearCache()
+
+            val customSubtype = enSubtype
+                .withLayout(LayoutType.MAIN, mainCustomName)
+                .withLayout(LayoutType.FUNCTIONAL, funcCustomName)
+            val richSubtype = com.macboard.keyboard.latin.RichInputMethodSubtype.get(customSubtype.toAdditionalSubtype())
+            val editorInfo = android.view.inputmethod.EditorInfo().apply {
+                inputType = android.text.InputType.TYPE_CLASS_TEXT
+            }
+            val layoutSet = KeyboardLayoutSet.Builder(latinIME, editorInfo)
+                .setKeyboardGeometry(1080, 600)
+                .setSubtype(richSubtype)
+                .build()
+
+            val alphaKb = layoutSet.getKeyboard(KeyboardId.ELEMENT_ALPHABET)
+            val keys = alphaKb.sortedKeys.filter { !it.isSpacer }
+
+            val renderedQ = keys.first { it.label == "q" }
+            assertEquals('q'.code, renderedQ.code)
+            assertEquals(com.macboard.keyboard.keyboard.Key.BACKGROUND_TYPE_ACTION, renderedQ.backgroundType)
+
+            val renderedW = keys.first { it.label == "w" }
+            assertEquals('w'.code, renderedW.code)
+            assertEquals(com.macboard.keyboard.keyboard.Key.BACKGROUND_TYPE_FUNCTIONAL, renderedW.backgroundType)
+
+            val renderedE = keys.first { it.label == "e" }
+            assertEquals('e'.code, renderedE.code)
+            assertEquals(com.macboard.keyboard.keyboard.Key.BACKGROUND_TYPE_NORMAL, renderedE.backgroundType)
+
+            val renderedDelete = keys.first { it.code == KeyCode.DELETE }
+            assertEquals(com.macboard.keyboard.keyboard.Key.BACKGROUND_TYPE_NORMAL, renderedDelete.backgroundType)
+
+            val renderedComma = keys.first { it.code == ','.code }
+            assertEquals(com.macboard.keyboard.keyboard.Key.BACKGROUND_TYPE_NORMAL, renderedComma.backgroundType)
+
+            val renderedEnter = keys.first { it.code == com.macboard.keyboard.latin.common.Constants.CODE_ENTER }
+            assertEquals(com.macboard.keyboard.keyboard.Key.BACKGROUND_TYPE_ACTION, renderedEnter.backgroundType)
+        } finally {
+            mainFile.delete()
+            funcFile.delete()
+            LayoutUtilsCustom.onLayoutFileChanged()
+            LayoutParser.clearCache()
+        }
+
+        // 4. Round-trip reload into VisualLayoutState restores all 3 style types faithfully!
+        val reloadedFunc = FunctionalLayoutSerializer.loadFunctionalLayout(compiledFuncJson, resolver)
+        val reloadedMain = VisualLayoutSerializer.loadFromLayout(
+            rawContent = compiledMainJson,
+            locale = Locale.US,
+            popupResolver = resolver,
+            bottomKeys = reloadedFunc.sideKeysByMode[FunctionalRowMode.ALPHABET].orEmpty() +
+                reloadedFunc.bottomKeysByMode[FunctionalRowMode.ALPHABET].orEmpty(),
+            baseLayoutName = "qwerty",
+            bottomKeysByMode = reloadedFunc.bottomKeysByMode,
+            sideKeysByMode = reloadedFunc.sideKeysByMode,
+            hasRow0PlaceholderByMode = reloadedFunc.hasRow0PlaceholderByMode,
+        )
+        assertEquals(VisualKeyStyleType.ACTION, reloadedMain.rows[0].keys.first { it.label == "q" }.styleType)
+        assertEquals(VisualKeyType.CHARACTER, reloadedMain.rows[0].keys.first { it.label == "q" }.keyType)
+        assertEquals(VisualKeyStyleType.FUNCTION, reloadedMain.rows[0].keys.first { it.label == "w" }.styleType)
+        assertEquals(VisualKeyType.CHARACTER, reloadedMain.rows[0].keys.first { it.label == "w" }.keyType)
+        assertEquals(VisualKeyStyleType.NORMAL, reloadedMain.rows[0].keys.first { it.label == "e" }.styleType)
+        assertEquals(
+            VisualKeyStyleType.NORMAL,
+            reloadedMain.row0FunctionalKeys(FunctionalRowMode.ALPHABET).first { it.role == BottomKeyRole.DELETE_SIDE }.styleType,
+        )
+        assertEquals(
+            VisualKeyStyleType.NORMAL,
+            reloadedMain.visibleRow1FunctionalKeys(FunctionalRowMode.ALPHABET).first { it.role == BottomKeyRole.COMMA }.styleType,
+        )
+        assertEquals(
+            VisualKeyStyleType.ACTION,
+            reloadedMain.visibleRow1FunctionalKeys(FunctionalRowMode.ALPHABET).first { it.role == BottomKeyRole.ACTION }.styleType,
+        )
+    }
 }

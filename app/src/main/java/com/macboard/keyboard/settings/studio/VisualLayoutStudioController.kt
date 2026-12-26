@@ -763,6 +763,9 @@ class VisualLayoutStudioController(
                     defaultPopups = explicitPopups,
                 )
             ),
+            styleType = key.styleType,
+            defaultStyleType = VisualKeyStyleType.defaultForLabel(key.label),
+            styleTypeEdited = key.styleTypeEdited,
         )
     }
 
@@ -802,7 +805,45 @@ class VisualLayoutStudioController(
             keyType = keyType,
             popups = popups,
             contentEdited = true,
+            styleType = bk.styleType,
+            styleTypeEdited = bk.styleType != VisualKeyStyleType.defaultForLabel(rawLabel),
         )
+    }
+
+    /**
+     * Cycles the selected content key's visual style type (`Normal` -> `Function` -> `Action` -> `Normal`),
+     * preserving output character/phrase/code/popups untouched. Disabled on `Placeholder` spacers.
+     */
+    fun cycleSelectedKeyStyleType(): Boolean {
+        val current = state.selectedKey() ?: return false
+        if (current.keyType == VisualKeyType.PLACEHOLDER) return false
+        val nextStyle = current.styleType.next()
+        val defaultStyle = VisualKeyStyleType.defaultForLabel(current.label)
+        mutateSelectedKey { key ->
+            key.copy(
+                styleType = nextStyle,
+                styleTypeEdited = nextStyle != defaultStyle,
+            )
+        }
+        return true
+    }
+
+    /**
+     * Cycles the selected Bottom/Side functional key's visual style type (`Normal` -> `Function` -> `Action` -> `Normal`),
+     * preserving all Normal/URL/Email labels, codes, and popups untouched. Disabled on `Placeholder` spacers.
+     */
+    fun cycleSelectedBottomKeyStyleType(): Boolean {
+        val current = state.selectedBottomKey() ?: return false
+        val ctx = if (current.supportsContexts) state.activeBottomContext else BottomRowContext.NORMAL
+        if (current.configFor(ctx).keyType == VisualKeyType.PLACEHOLDER) return false
+        val nextStyle = current.styleType.next()
+        mutateSelectedBottomKey { key ->
+            key.copy(
+                styleType = nextStyle,
+                styleTypeEdited = nextStyle != key.defaultStyleType,
+            )
+        }
+        return true
     }
 
     fun assignBottomKeyLabel(label: String, keyType: VisualKeyType) {

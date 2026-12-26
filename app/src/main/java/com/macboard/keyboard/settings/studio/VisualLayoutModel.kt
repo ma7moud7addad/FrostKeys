@@ -5,6 +5,7 @@ import androidx.annotation.DrawableRes
 import com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.AbstractKeyData
 import com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode
 import com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyLabel
+import com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyType
 import com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.PopupSet
 import com.macboard.keyboard.latin.R
 import com.macboard.keyboard.latin.common.Constants
@@ -16,6 +17,54 @@ enum class VisualKeyType {
     PHRASE,
     EMOJI,
     PLACEHOLDER,
+}
+
+/**
+ * Visual background/tint style type of a key in Layout Studio and HeliBoard JSON (`"type"`).
+ * Cycles cleanly: `Normal` -> `Function` -> `Action` -> `Normal`.
+ */
+enum class VisualKeyStyleType(val displayLabel: String, val jsonType: String) {
+    NORMAL("Normal", "normal"),
+    FUNCTION("Function", "function"),
+    ACTION("Action", "action");
+
+    fun next(): VisualKeyStyleType = when (this) {
+        NORMAL -> FUNCTION
+        FUNCTION -> ACTION
+        ACTION -> NORMAL
+    }
+
+    companion object {
+        /** Labels that `TextKeyData.getDefaultBackground` maps to `BACKGROUND_TYPE_FUNCTIONAL`. */
+        private val DEFAULT_FUNCTIONAL_LABELS = setOf(
+            KeyLabel.SYMBOL_ALPHA, KeyLabel.SYMBOL, KeyLabel.ALPHA, KeyLabel.COMMA, KeyLabel.PERIOD,
+            KeyLabel.DELETE, KeyLabel.COM, KeyLabel.LANGUAGE_SWITCH, KeyLabel.NUMPAD, KeyLabel.CTRL,
+            KeyLabel.ALT, KeyLabel.FN, KeyLabel.META, KeyLabel.EMOJI_SEARCH, KeyLabel.SHIFT,
+            "emoji",
+        )
+
+        fun fromKeyType(type: KeyType?): VisualKeyStyleType? = when (type) {
+            KeyType.CHARACTER, KeyType.NUMERIC -> NORMAL
+            KeyType.FUNCTION, KeyType.MODIFIER, KeyType.SYSTEM_GUI, KeyType.LOCK -> FUNCTION
+            KeyType.ENTER_EDITING -> ACTION
+            else -> null
+        }
+
+        /** Matches `TextKeyData.getDefaultBackground` 1:1 for any key label when `type == null`. */
+        fun defaultForLabel(label: String): VisualKeyStyleType = when (label) {
+            KeyLabel.ACTION -> ACTION
+            KeyLabel.SPACE, KeyLabel.ZWNJ -> NORMAL
+            in DEFAULT_FUNCTIONAL_LABELS -> FUNCTION
+            else -> NORMAL
+        }
+
+        fun defaultForBottomRole(role: BottomKeyRole, label: String = ""): VisualKeyStyleType = when (role) {
+            BottomKeyRole.ACTION -> ACTION
+            BottomKeyRole.SPACE, BottomKeyRole.ZWNJ -> NORMAL
+            BottomKeyRole.OTHER -> defaultForLabel(label)
+            else -> FUNCTION
+        }
+    }
 }
 
 enum class VisualPopupSource {
@@ -295,13 +344,19 @@ data class VisualBottomKey(
     val originalJsonNode: AbstractKeyData? = null,
     val conditionalToggle: ConditionalToggleKind? = null,
     val hiddenByPreference: Boolean = false,
+    val styleType: VisualKeyStyleType = VisualKeyStyleType.defaultForBottomRole(
+        role,
+        contexts[BottomRowContext.NORMAL]?.label ?: "",
+    ),
+    val defaultStyleType: VisualKeyStyleType = styleType,
+    val styleTypeEdited: Boolean = false,
 ) {
     fun configFor(context: BottomRowContext): BottomRowContextConfig =
         contexts[if (supportsContexts) context else BottomRowContext.NORMAL]
             ?: contexts[BottomRowContext.NORMAL]
             ?: contexts.values.first()
 
-    fun isEdited(): Boolean = widthEdited || contexts.values.any { it.isEdited }
+    fun isEdited(): Boolean = widthEdited || styleTypeEdited || contexts.values.any { it.isEdited }
 
     fun displayCapLabel(
         context: BottomRowContext,
@@ -379,6 +434,8 @@ data class VisualBottomKey(
     fun resetToDefault(): VisualBottomKey = copy(
         width = defaultWidth,
         widthEdited = false,
+        styleType = defaultStyleType,
+        styleTypeEdited = false,
         contexts = contexts.mapValues { (_, cfg) -> cfg.resetToDefault() },
     )
 }
@@ -403,6 +460,9 @@ data class VisualKey(
     val shiftLabel: String? = null,
     val shiftKeyType: VisualKeyType = VisualKeyType.CHARACTER,
     val shiftEdited: Boolean = false,
+    val styleType: VisualKeyStyleType = VisualKeyStyleType.defaultForLabel(label),
+    val styleTypeEdited: Boolean = false,
+    val preservedKeyType: KeyType? = null,
 ) {
     /** Display label rendered on the Studio's WYSIWYG keycap. */
     fun displayCapLabel(

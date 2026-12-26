@@ -594,27 +594,43 @@ object FunctionalLayoutSerializer {
         val defW = 1.5f
         val w = kd.width.takeIf { it != 0f }?.let { VisualLayoutSerializer.jsonFractionToRelativeWidth(it) } ?: defW
         val explicitPopups = kd.takeIf { it.explicitPopup }?.let { extractPopupItems(it.popup) }
-        return VisualBottomKey(
-            role = role,
-            functionalRow = 0,
-            row0Side = side,
-            width = w,
-            defaultWidth = defW,
-            widthEdited = w != defW,
-            supportsContexts = false,
-            contexts = mapOf(
-                BottomRowContext.NORMAL to BottomRowContextConfig(
-                    label = kd.label.ifEmpty { defLabel },
-                    keyType = VisualKeyType.ACTION,
-                    labelEdited = kd.label.isNotEmpty() && kd.label != defLabel,
-                    popups = explicitPopups ?: emptyList(),
-                    popupsEdited = explicitPopups != null,
-                    defaultLabel = defLabel,
-                    defaultKeyType = VisualKeyType.ACTION,
-                    defaultPopups = emptyList(),
-                )
+        return applyLoadedStyleType(
+            VisualBottomKey(
+                role = role,
+                functionalRow = 0,
+                row0Side = side,
+                width = w,
+                defaultWidth = defW,
+                widthEdited = w != defW,
+                supportsContexts = false,
+                contexts = mapOf(
+                    BottomRowContext.NORMAL to BottomRowContextConfig(
+                        label = kd.label.ifEmpty { defLabel },
+                        keyType = VisualKeyType.ACTION,
+                        labelEdited = kd.label.isNotEmpty() && kd.label != defLabel,
+                        popups = explicitPopups ?: emptyList(),
+                        popupsEdited = explicitPopups != null,
+                        defaultLabel = defLabel,
+                        defaultKeyType = VisualKeyType.ACTION,
+                        defaultPopups = emptyList(),
+                    )
+                ),
+                originalJsonNode = node,
             ),
-            originalJsonNode = node,
+            node,
+        )
+    }
+
+    private fun applyLoadedStyleType(key: VisualBottomKey, node: AbstractKeyData): VisualBottomKey {
+        val kd = extractBranch(node, BottomRowContext.NORMAL) ?: return key
+        if (kd.type == KeyType.PLACEHOLDER) return key
+        val defaultStyle = VisualKeyStyleType.defaultForBottomRole(key.role, kd.label)
+        val loadedStyle = VisualKeyStyleType.fromKeyType(kd.type)
+        val effectiveStyle = loadedStyle ?: defaultStyle
+        return key.copy(
+            styleType = effectiveStyle,
+            defaultStyleType = defaultStyle,
+            styleTypeEdited = loadedStyle != null && loadedStyle != defaultStyle,
         )
     }
 
@@ -679,7 +695,7 @@ object FunctionalLayoutSerializer {
         val defaultCommaLabel = resolver?.labelComma ?: ","
         val defaultPeriodLabel = resolver?.labelPeriod ?: "."
 
-        return when (role) {
+        val built = when (role) {
             BottomKeyRole.SYMBOL_ALPHA -> {
                 val kd = extractBranch(node, BottomRowContext.NORMAL)
                 val defW = 1.5f
@@ -956,6 +972,7 @@ object FunctionalLayoutSerializer {
             }
             BottomKeyRole.SHIFT_SIDE, BottomKeyRole.DELETE_SIDE -> null
         }
+        return built?.let { applyLoadedStyleType(it, node) }
     }
 
     private fun buildContextConfig(
@@ -1039,10 +1056,12 @@ object FunctionalLayoutSerializer {
 
         return buildJsonObject {
             put("label", JsonPrimitive(effectiveLabel))
-            if ((cfg.labelEdited || key.role == BottomKeyRole.OTHER) && key.role != BottomKeyRole.SPACE && cfg.keyType == VisualKeyType.ACTION) {
-                put("type", JsonPrimitive("function"))
-            } else if (cfg.labelEdited && key.role != BottomKeyRole.SPACE && key.role != BottomKeyRole.OTHER) {
-                put("type", JsonPrimitive("function"))
+            val defaultForEmitted = VisualKeyStyleType.defaultForLabel(effectiveLabel)
+            val forceExplicitNormal = key.styleType == VisualKeyStyleType.NORMAL &&
+                (key.role == BottomKeyRole.COMMA || key.role == BottomKeyRole.PERIOD ||
+                    key.groupId == KeyData.GROUP_COMMA || key.groupId == KeyData.GROUP_PERIOD)
+            if (key.styleType != defaultForEmitted || forceExplicitNormal) {
+                put("type", JsonPrimitive(key.styleType.jsonType))
             }
             if (key.groupId != KeyData.GROUP_DEFAULT && cfg.labelEdited) {
                 put("groupId", JsonPrimitive(key.groupId))
@@ -1081,11 +1100,15 @@ object FunctionalLayoutSerializer {
 
         return buildJsonObject {
             put("label", JsonPrimitive(effectiveLabel))
-            if (!isBuiltInSmartKey) {
-                put("type", JsonPrimitive("function"))
-                if (key.groupId != KeyData.GROUP_DEFAULT) {
-                    put("groupId", JsonPrimitive(key.groupId))
-                }
+            val defaultForEmitted = VisualKeyStyleType.defaultForLabel(effectiveLabel)
+            val forceExplicitNormal = key.styleType == VisualKeyStyleType.NORMAL &&
+                (key.role == BottomKeyRole.COMMA || key.role == BottomKeyRole.PERIOD ||
+                    key.groupId == KeyData.GROUP_COMMA || key.groupId == KeyData.GROUP_PERIOD)
+            if (key.styleType != defaultForEmitted || forceExplicitNormal) {
+                put("type", JsonPrimitive(key.styleType.jsonType))
+            }
+            if (!isBuiltInSmartKey && key.groupId != KeyData.GROUP_DEFAULT) {
+                put("groupId", JsonPrimitive(key.groupId))
             }
             if (key.labelFlags != 0 && key.role == BottomKeyRole.PERIOD) {
                 put("labelFlags", JsonPrimitive(key.labelFlags))

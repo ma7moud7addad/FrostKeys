@@ -179,6 +179,11 @@
     <string name="visual_studio_code_page_only">%s فقط</string>
     <string name="visual_studio_code_full_json">JSON كامل</string>
     <string name="visual_studio_placeholder">مسافة فارغة</string>
+    <string name="visual_studio_key_type">النوع</string>
+    <string name="visual_studio_style_normal">عادي</string>
+    <string name="visual_studio_style_function">وظيفة</string>
+    <string name="visual_studio_style_action">إجراء</string>
+    <string name="visual_studio_style_spacer">فراغ</string>
     <string name="show_hints">أظهِر تلميحات المفاتيح</string>
     <string name="select_input_method">"اختيار أسلوب الإدخال"</string>
     <string name="show_hints_summary">أظهِر تلميحات المفاتيح عند الضغط لفترة طويلة</string>

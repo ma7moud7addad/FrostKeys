@@ -768,6 +768,15 @@ fun VisualLayoutStudioDialog(
                         } else null
                     } else null
 
+                    val canCycleStyleType = when {
+                        selectedFunctionalKey != null -> {
+                            val effCtx = if (selectedFunctionalKey.supportsContexts) functionalState.activeBottomContext else BottomRowContext.NORMAL
+                            selectedFunctionalKey.configFor(effCtx).keyType != VisualKeyType.PLACEHOLDER
+                        }
+                        selectedKey != null -> selectedKey.keyType != VisualKeyType.PLACEHOLDER
+                        else -> false
+                    }
+
                     StudioActionBar(
                         canUndo = effectiveController.canUndo,
                         canRedo = effectiveController.canRedo,
@@ -779,6 +788,7 @@ fun VisualLayoutStudioDialog(
                                 isRow0SideSelected
                         },
                         canAddRow = isPrimaryKeySelected && pageState.rows.size < VisualLayoutStudioController.MAX_ROWS,
+                        canCycleStyleType = canCycleStyleType,
                         onUndo = { applyChange { effectiveController.undo() } },
                         onRedo = { applyChange { effectiveController.redo() } },
                         onDeleteKey = {
@@ -802,6 +812,15 @@ fun VisualLayoutStudioDialog(
                             }
                         },
                         onAddRow = { applyChange { pageController.addRow() } },
+                        onCycleStyleType = {
+                            applyChange {
+                                if (selectedFunctionalKey != null) {
+                                    mainController.cycleSelectedBottomKeyStyleType()
+                                } else {
+                                    pageController.cycleSelectedKeyStyleType()
+                                }
+                            }
+                        },
                         onReset = {
                             selectedPopupSelection = null
                             applyChange { effectiveController.reset() }
@@ -1682,52 +1701,17 @@ private fun BottomKeyInspectorPanel(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                // Slim portrait selected-key preview card matching real keycap proportions
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
-                    modifier = Modifier
-                        .width(46.dp)
-                        .height(58.dp),
-                ) {
-                    Box(modifier = Modifier.fillMaxSize().padding(horizontal = 3.dp, vertical = 3.dp)) {
-                        val hint = cfg.primaryHintLabel()
-                        if (hint != null) {
-                            Text(
-                                text = hint,
-                                fontSize = 9.sp,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f),
-                                maxLines = 1,
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(end = 1.dp),
-                            )
-                        }
-                        val iconRes = selectedBottomKey.displayIconResId(effectiveContext, activePage)
-                        if (iconRes != null) {
-                            Icon(
-                                painter = painterResource(iconRes),
-                                contentDescription = cfg.label,
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier
-                                    .size(20.dp)
-                                    .rotate(selectedBottomKey.displayIconRotationDegrees(effectiveContext, activePage))
-                                    .align(Alignment.Center),
-                            )
-                        } else {
-                            Text(
-                                text = selectedBottomKey.displayCapLabel(effectiveContext, activePage, popupResolver),
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.align(Alignment.Center),
-                            )
-                        }
-                    }
-                }
+                // Slim portrait selected-key preview card matching real keycap proportions + style type label
+                SelectedKeyPreviewCard(
+                    isPlaceholder = cfg.keyType == VisualKeyType.PLACEHOLDER,
+                    styleType = selectedBottomKey.styleType,
+                    hint = cfg.primaryHintLabel(),
+                    iconRes = selectedBottomKey.displayIconResId(effectiveContext, activePage),
+                    iconRotationDegrees = selectedBottomKey.displayIconRotationDegrees(effectiveContext, activePage),
+                    label = selectedBottomKey.displayCapLabel(effectiveContext, activePage, popupResolver),
+                    contentDescription = cfg.label,
+                    labelFontSize = 15.sp,
+                )
 
                 CompactWidthControl(
                     keyId = selectedBottomKey.id,
@@ -1880,61 +1864,17 @@ private fun MainKeyWidthInspector(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // Slim portrait selected-key preview card matching real keycap proportions
-        Surface(
-            shape = RoundedCornerShape(10.dp),
-            color = MaterialTheme.colorScheme.primaryContainer,
-            border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
-            modifier = Modifier
-                .width(46.dp)
-                .height(58.dp),
-        ) {
-            Box(modifier = Modifier.fillMaxSize().padding(horizontal = 3.dp, vertical = 3.dp)) {
-                if (selectedKey?.keyType == VisualKeyType.PLACEHOLDER) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_studio_placeholder),
-                        contentDescription = stringResource(R.string.visual_studio_placeholder),
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(20.dp).align(Alignment.Center),
-                    )
-                } else {
-                    val hint = if (isShiftLayer) selectedKey?.label else selectedKey?.popups?.primaryHintLabel(currencySymbol, popupResolver)
-                    if (hint != null) {
-                        Text(
-                            text = hint,
-                            fontSize = 9.sp,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f),
-                            maxLines = 1,
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(end = 1.dp),
-                        )
-                    }
-                    val iconRes = selectedKey?.displayIconResId(isShiftLayer)
-                    if (iconRes != null) {
-                        Icon(
-                            painter = painterResource(iconRes),
-                            contentDescription = selectedKey.label,
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier
-                                .size(20.dp)
-                                .rotate(selectedKey.displayIconRotationDegrees(isShiftLayer))
-                                .align(Alignment.Center),
-                        )
-                    } else {
-                        Text(
-                            text = selectedKey?.displayCapLabel(isShiftLayer, currencySymbol, popupResolver) ?: "—",
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.align(Alignment.Center),
-                        )
-                    }
-                }
-            }
-        }
+        // Slim portrait selected-key preview card matching real keycap proportions + style type label
+        SelectedKeyPreviewCard(
+            isPlaceholder = selectedKey?.keyType == VisualKeyType.PLACEHOLDER,
+            styleType = selectedKey?.styleType ?: VisualKeyStyleType.NORMAL,
+            hint = if (isShiftLayer) selectedKey?.label else selectedKey?.popups?.primaryHintLabel(currencySymbol, popupResolver),
+            iconRes = selectedKey?.displayIconResId(isShiftLayer),
+            iconRotationDegrees = selectedKey?.displayIconRotationDegrees(isShiftLayer) ?: 0f,
+            label = selectedKey?.displayCapLabel(isShiftLayer, currencySymbol, popupResolver) ?: "—",
+            contentDescription = selectedKey?.label ?: "",
+            labelFontSize = 17.sp,
+        )
 
         CompactWidthControl(
             keyId = selectedKey?.id ?: "",
@@ -1948,6 +1888,112 @@ private fun MainKeyWidthInspector(
             onResetWidth = onResetWidth,
             modifier = Modifier.weight(1f),
         )
+    }
+}
+
+/**
+ * Slim portrait selected-key preview card (`50dp × 60dp`) displaying the corner hint, centered
+ * character/icon, and compact single-line style type badge (`Normal` / `Function` / `Action` /
+ * `Spacer`) directly underneath with subtle style-matched colors.
+ */
+@Composable
+private fun SelectedKeyPreviewCard(
+    isPlaceholder: Boolean,
+    styleType: VisualKeyStyleType,
+    hint: String?,
+    @DrawableRes iconRes: Int?,
+    iconRotationDegrees: Float,
+    label: String,
+    contentDescription: String,
+    labelFontSize: androidx.compose.ui.unit.TextUnit,
+) {
+    val cardBg = when {
+        isPlaceholder -> MaterialTheme.colorScheme.surfaceVariant
+        styleType == VisualKeyStyleType.ACTION -> MaterialTheme.colorScheme.primary
+        styleType == VisualKeyStyleType.FUNCTION -> MaterialTheme.colorScheme.secondaryContainer
+        else -> MaterialTheme.colorScheme.primaryContainer
+    }
+    val cardFg = when {
+        isPlaceholder -> MaterialTheme.colorScheme.onSurfaceVariant
+        styleType == VisualKeyStyleType.ACTION -> MaterialTheme.colorScheme.onPrimary
+        styleType == VisualKeyStyleType.FUNCTION -> MaterialTheme.colorScheme.onSecondaryContainer
+        else -> MaterialTheme.colorScheme.onPrimaryContainer
+    }
+    val typeLabel = when {
+        isPlaceholder -> stringResource(R.string.visual_studio_style_spacer)
+        styleType == VisualKeyStyleType.ACTION -> stringResource(R.string.visual_studio_style_action)
+        styleType == VisualKeyStyleType.FUNCTION -> stringResource(R.string.visual_studio_style_function)
+        else -> stringResource(R.string.visual_studio_style_normal)
+    }
+
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = cardBg,
+        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
+        modifier = Modifier
+            .width(50.dp)
+            .height(60.dp),
+    ) {
+        Box(modifier = Modifier.fillMaxSize().padding(horizontal = 2.dp, vertical = 3.dp)) {
+            if (!isPlaceholder && hint != null) {
+                Text(
+                    text = hint,
+                    fontSize = 8.5.sp,
+                    lineHeight = 9.sp,
+                    color = cardFg.copy(alpha = 0.72f),
+                    maxLines = 1,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(end = 2.dp),
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(bottom = 11.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (isPlaceholder) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_studio_placeholder),
+                        contentDescription = stringResource(R.string.visual_studio_placeholder),
+                        tint = cardFg,
+                        modifier = Modifier.size(18.dp),
+                    )
+                } else if (iconRes != null) {
+                    Icon(
+                        painter = painterResource(iconRes),
+                        contentDescription = contentDescription,
+                        tint = cardFg,
+                        modifier = Modifier
+                            .size(19.dp)
+                            .rotate(iconRotationDegrees),
+                    )
+                } else {
+                    Text(
+                        text = label,
+                        fontSize = labelFontSize,
+                        fontWeight = FontWeight.Bold,
+                        color = cardFg,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Text(
+                text = typeLabel,
+                fontSize = 8.5.sp,
+                lineHeight = 9.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = cardFg.copy(alpha = 0.86f),
+                maxLines = 1,
+                softWrap = false,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth(),
+            )
+        }
     }
 }
 
@@ -2423,23 +2469,26 @@ private fun StudioActionBar(
     canRedo: Boolean,
     canDeleteKey: Boolean,
     canAddRow: Boolean,
+    canCycleStyleType: Boolean,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
     onDeleteKey: () -> Unit,
     onAddRow: () -> Unit,
+    onCycleStyleType: () -> Unit,
     onReset: () -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         ActionIconButton(R.drawable.ic_undo_rounded, "Undo", enabled = canUndo, onClick = onUndo)
         ActionIconButton(R.drawable.ic_redo_rounded, "Redo", enabled = canRedo, onClick = onRedo)
         ActionIconButton(R.drawable.ic_bin_rounded, stringResource(R.string.visual_studio_delete_key), enabled = canDeleteKey, onClick = onDeleteKey)
         ActionChipButton("+Row", enabled = canAddRow, isSquare = false, onClick = onAddRow)
+        ActionChipButton(stringResource(R.string.visual_studio_key_type), enabled = canCycleStyleType, isSquare = false, onClick = onCycleStyleType)
         ActionChipButton("↻", enabled = true, isSquare = true, onClick = onReset)
     }
 }
@@ -2481,13 +2530,13 @@ private fun ActionChipButton(
         onClick = onClick,
         enabled = enabled,
         shape = RoundedCornerShape(11.dp),
-        contentPadding = if (isSquare) PaddingValues(0.dp) else PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+        contentPadding = if (isSquare) PaddingValues(0.dp) else PaddingValues(horizontal = 11.dp, vertical = 0.dp),
         modifier = if (isSquare) Modifier.size(46.dp) else Modifier.height(46.dp),
         colors = ButtonDefaults.filledTonalButtonColors(),
     ) {
         Text(
             text = text,
-            fontSize = if (isSquare) 20.sp else 14.sp,
+            fontSize = if (isSquare) 20.sp else 13.5.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
         )
@@ -2709,20 +2758,36 @@ private fun StudioKeyboardCanvas(
                         val cornerHint = if (isShiftLayer) key.label else key.popups.primaryHintLabel(currencySymbol, popupResolver)
                         val iconRes = key.displayIconResId(isShiftLayer)
                         val dashColor = if (isSelected) MaterialTheme.colorScheme.primary else studioTheme.keyHintText.copy(alpha = 0.7f)
+                        val isActionStyle = !isPlaceholder && key.styleType == VisualKeyStyleType.ACTION
                         val keyBg = when {
                             isPlaceholder -> if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent
-                            key.keyType == VisualKeyType.ACTION -> studioTheme.functionalKeyBackground
+                            key.styleType == VisualKeyStyleType.ACTION -> studioTheme.actionKeyBackground
+                            key.styleType == VisualKeyStyleType.FUNCTION -> studioTheme.functionalKeyBackground
                             else -> studioTheme.keyBackground
                         }
-                        val keyFg = if (key.keyType == VisualKeyType.ACTION) studioTheme.functionalKeyText else studioTheme.keyText
+                        val keyFg = when (key.styleType) {
+                            VisualKeyStyleType.ACTION -> studioTheme.actionKeyIcon
+                            VisualKeyStyleType.FUNCTION -> studioTheme.functionalKeyText
+                            VisualKeyStyleType.NORMAL -> studioTheme.keyText
+                        }
+                        val keyIconTint = when (key.styleType) {
+                            VisualKeyStyleType.ACTION -> studioTheme.actionKeyIcon
+                            VisualKeyStyleType.FUNCTION -> studioTheme.keyIcon
+                            VisualKeyStyleType.NORMAL -> studioTheme.keyText
+                        }
+                        val keyShape = if (isActionStyle && studioTheme.isRoundedStyle) {
+                            RoundedCornerShape(percent = 50)
+                        } else {
+                            RoundedCornerShape(keyCorner)
+                        }
 
                         Surface(
-                            shape = RoundedCornerShape(keyCorner),
+                            shape = keyShape,
                             color = keyBg,
                             border = when {
                                 isPlaceholder -> null
                                 isSelected -> BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
-                                !studioTheme.hasKeyBorders -> BorderStroke(0.5.dp, studioTheme.keyHintText.copy(alpha = 0.16f))
+                                !studioTheme.hasKeyBorders && !isActionStyle -> BorderStroke(0.5.dp, studioTheme.keyHintText.copy(alpha = 0.16f))
                                 else -> null
                             },
                             modifier = Modifier
@@ -2793,7 +2858,7 @@ private fun StudioKeyboardCanvas(
                                             fontSize = (10f * studioTheme.fontScale).coerceIn(8f, 13f).sp,
                                             lineHeight = 11.sp,
                                             fontFamily = studioTheme.customFontFamily,
-                                            color = studioTheme.keyHintText.copy(alpha = 0.85f),
+                                            color = if (isActionStyle) studioTheme.actionKeyIcon.copy(alpha = 0.8f) else studioTheme.keyHintText.copy(alpha = 0.85f),
                                             maxLines = 1,
                                             modifier = Modifier
                                                 .align(Alignment.TopEnd)
@@ -2804,7 +2869,7 @@ private fun StudioKeyboardCanvas(
                                         Icon(
                                             painter = painterResource(iconRes),
                                             contentDescription = key.label,
-                                            tint = if (key.keyType == VisualKeyType.ACTION) studioTheme.keyIcon else keyFg,
+                                            tint = keyIconTint,
                                             modifier = Modifier
                                                 .size(20.dp)
                                                 .rotate(key.displayIconRotationDegrees(isShiftLayer))
@@ -2931,12 +2996,29 @@ private fun StudioKeyboardCanvas(
                                     .coerceIn(VisualLayoutSerializer.MIN_RELATIVE_WIDTH, VisualLayoutSerializer.MAX_RELATIVE_WIDTH)
                                 val cornerHint = mKey.popups.primaryHintLabel(currencySymbol, popupResolver)
                                 val iconRes = mKey.displayIconResId(false)
+                                val mEffectiveStyle = if (mKey.styleTypeEdited) mKey.styleType else VisualKeyStyleType.FUNCTION
+                                val mIsAction = mEffectiveStyle == VisualKeyStyleType.ACTION
+                                val mBg = when (mEffectiveStyle) {
+                                    VisualKeyStyleType.ACTION -> studioTheme.actionKeyBackground
+                                    VisualKeyStyleType.FUNCTION -> studioTheme.functionalKeyBackground
+                                    VisualKeyStyleType.NORMAL -> studioTheme.keyBackground
+                                }
+                                val mFg = when (mEffectiveStyle) {
+                                    VisualKeyStyleType.ACTION -> studioTheme.actionKeyIcon
+                                    VisualKeyStyleType.FUNCTION -> studioTheme.functionalKeyText
+                                    VisualKeyStyleType.NORMAL -> studioTheme.keyText
+                                }
+                                val mIconTint = when (mEffectiveStyle) {
+                                    VisualKeyStyleType.ACTION -> studioTheme.actionKeyIcon
+                                    VisualKeyStyleType.FUNCTION -> studioTheme.keyIcon
+                                    VisualKeyStyleType.NORMAL -> studioTheme.keyText
+                                }
                                 Surface(
-                                    shape = RoundedCornerShape(keyCorner),
-                                    color = studioTheme.functionalKeyBackground,
+                                    shape = if (mIsAction && studioTheme.isRoundedStyle) RoundedCornerShape(percent = 50) else RoundedCornerShape(keyCorner),
+                                    color = mBg,
                                     border = when {
                                         isSelected -> BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
-                                        !studioTheme.hasKeyBorders -> BorderStroke(0.5.dp, studioTheme.keyHintText.copy(alpha = 0.16f))
+                                        !studioTheme.hasKeyBorders && !mIsAction -> BorderStroke(0.5.dp, studioTheme.keyHintText.copy(alpha = 0.16f))
                                         else -> null
                                     },
                                     modifier = Modifier
@@ -2957,7 +3039,7 @@ private fun StudioKeyboardCanvas(
                                                 fontSize = (9f * studioTheme.fontScale).coerceIn(7.5f, 12f).sp,
                                                 lineHeight = 10.sp,
                                                 fontFamily = studioTheme.customFontFamily,
-                                                color = studioTheme.keyHintText.copy(alpha = 0.85f),
+                                                color = if (mIsAction) studioTheme.actionKeyIcon.copy(alpha = 0.8f) else studioTheme.keyHintText.copy(alpha = 0.85f),
                                                 maxLines = 1,
                                                 modifier = Modifier
                                                     .align(Alignment.TopEnd)
@@ -2968,7 +3050,7 @@ private fun StudioKeyboardCanvas(
                                             Icon(
                                                 painter = painterResource(iconRes),
                                                 contentDescription = mKey.label,
-                                                tint = studioTheme.keyIcon,
+                                                tint = mIconTint,
                                                 modifier = Modifier
                                                     .size(19.dp)
                                                     .rotate(mKey.displayIconRotationDegrees(false))
@@ -2981,7 +3063,7 @@ private fun StudioKeyboardCanvas(
                                                 fontSize = (16f * studioTheme.fontScale).coerceIn(10f, 22f).sp,
                                                 fontFamily = studioTheme.customFontFamily,
                                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                                color = studioTheme.functionalKeyText,
+                                                color = mFg,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                                 textAlign = TextAlign.Center,
@@ -3158,8 +3240,8 @@ private fun FunctionalKeyCap(
     val iconRes = bk.displayIconResId(activeContext, activePage, spaceLabel)
     val dashColor = if (isSelected) MaterialTheme.colorScheme.primary else studioTheme.keyHintText.copy(alpha = 0.7f)
 
-    val isActionPill = bk.role == BottomKeyRole.ACTION
-    val isSpace = bk.role == BottomKeyRole.SPACE
+    val isActionPill = !isPlaceholder && bk.styleType == VisualKeyStyleType.ACTION
+    val isSpaceDefault = bk.role == BottomKeyRole.SPACE && !bk.styleTypeEdited && bk.styleType == VisualKeyStyleType.NORMAL
     val cornerShape = when {
         isActionPill && studioTheme.isRoundedStyle -> RoundedCornerShape(percent = 50)
         studioTheme.isRoundedStyle -> RoundedCornerShape(8.dp)
@@ -3168,14 +3250,21 @@ private fun FunctionalKeyCap(
 
     val bgColor = when {
         isPlaceholder -> if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent
-        isActionPill -> studioTheme.actionKeyBackground
-        isSpace -> studioTheme.spaceBarBackground
+        bk.styleType == VisualKeyStyleType.ACTION -> studioTheme.actionKeyBackground
+        isSpaceDefault -> studioTheme.spaceBarBackground
+        bk.styleType == VisualKeyStyleType.NORMAL -> studioTheme.keyBackground
         else -> studioTheme.functionalKeyBackground
     }
     val fgColor = when {
-        isActionPill -> studioTheme.actionKeyIcon
-        isSpace -> studioTheme.spaceBarText
+        bk.styleType == VisualKeyStyleType.ACTION -> studioTheme.actionKeyIcon
+        isSpaceDefault -> studioTheme.spaceBarText
+        bk.styleType == VisualKeyStyleType.NORMAL -> studioTheme.keyText
         else -> studioTheme.functionalKeyText
+    }
+    val iconTint = when {
+        bk.styleType == VisualKeyStyleType.ACTION -> studioTheme.actionKeyIcon
+        bk.styleType == VisualKeyStyleType.NORMAL -> studioTheme.keyText
+        else -> studioTheme.keyIcon
     }
 
     Surface(
@@ -3184,7 +3273,7 @@ private fun FunctionalKeyCap(
         border = when {
             isPlaceholder -> null
             isSelected -> BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
-            !studioTheme.hasKeyBorders && !isActionPill && !isSpace ->
+            !studioTheme.hasKeyBorders && !isActionPill && !isSpaceDefault ->
                 BorderStroke(0.5.dp, studioTheme.keyHintText.copy(alpha = 0.16f))
             else -> null
         },
@@ -3218,7 +3307,7 @@ private fun FunctionalKeyCap(
                         fontSize = (9f * studioTheme.fontScale).coerceIn(7.5f, 12f).sp,
                         lineHeight = 10.sp,
                         fontFamily = studioTheme.customFontFamily,
-                        color = studioTheme.keyHintText.copy(alpha = 0.85f),
+                        color = if (isActionPill) studioTheme.actionKeyIcon.copy(alpha = 0.8f) else studioTheme.keyHintText.copy(alpha = 0.85f),
                         maxLines = 1,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
@@ -3229,7 +3318,7 @@ private fun FunctionalKeyCap(
                     Icon(
                         painter = painterResource(iconRes),
                         contentDescription = cfg.label,
-                        tint = if (isActionPill) studioTheme.actionKeyIcon else studioTheme.keyIcon,
+                        tint = iconTint,
                         modifier = Modifier
                             .size(19.dp)
                             .rotate(bk.displayIconRotationDegrees(activeContext, activePage, spaceLabel))
@@ -3238,7 +3327,7 @@ private fun FunctionalKeyCap(
                 } else {
                     val cap = bk.displayCapLabel(activeContext, activePage, popupResolver, spaceLabel)
                     val baseSp = when {
-                        isSpace -> 13f
+                        bk.role == BottomKeyRole.SPACE -> 13f
                         cap.length > 3 -> 11f
                         else -> 16f
                     }

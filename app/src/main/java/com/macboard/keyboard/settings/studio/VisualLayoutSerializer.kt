@@ -236,13 +236,16 @@ object VisualLayoutSerializer {
 
         val preset = StudioToolPresets.byJsonLabel(displayLabel)
         val keyType = when {
-            preset != null || key.type == KeyType.FUNCTION || key.type == KeyType.MODIFIER || key.type == KeyType.NAVIGATION ->
-                VisualKeyType.ACTION
+            preset != null -> VisualKeyType.ACTION
             isEmoji(displayLabel) -> VisualKeyType.EMOJI
             outputText != null || displayLabel.codePointCount(0, displayLabel.length) > 1 -> VisualKeyType.PHRASE
             else -> VisualKeyType.CHARACTER
         }
         val keyCode = preset?.keyCode ?: key.code.takeIf { it != KeyCode.UNSPECIFIED }
+        val defaultStyle = VisualKeyStyleType.defaultForLabel(displayLabel)
+        val loadedStyle = VisualKeyStyleType.fromKeyType(key.type)
+        val styleType = loadedStyle ?: defaultStyle
+        val styleTypeEdited = loadedStyle != null && loadedStyle != defaultStyle
         val rawPopup = key.popup
         val inlinePopupItems = extractPopupItems(rawPopup)
         val hasRawPopup = rawPopup.main != null || !rawPopup.relevant.isNullOrEmpty() ||
@@ -273,22 +276,26 @@ object VisualLayoutSerializer {
             preservedPopup = if (hasRawPopup) key.popup else null,
             popups = visualPopups,
             contentEdited = false,
+            styleType = styleType,
+            styleTypeEdited = styleTypeEdited,
+            preservedKeyType = key.type,
         )
     }
 
     private fun compileVisualKeyToJson(key: VisualKey): JsonElement {
         val widthFraction = relativeWidthToJsonFraction(key.width)
+        val styleOverride = if (key.styleTypeEdited) key.styleType else null
 
         // Preserve selector nodes (e.g. ShiftStateSelector in urdu.json, VariationSelector in number.json, KeyboardStateSelector in emoji_bottom_row.json) untouched if user didn't overwrite
         if (!key.contentEdited && !key.shiftEdited && !key.popups.isExplicit && key.preservedRawNode != null) {
             when (val raw = key.preservedRawNode) {
-                is ShiftStateSelector -> return serializeShiftStateSelector(raw, widthFraction)
-                is CaseSelector -> return serializeCaseSelector(raw, widthFraction)
-                is MultiTextKeyData -> return serializeMultiTextKey(raw, widthFraction)
+                is ShiftStateSelector -> return serializeShiftStateSelector(raw, widthFraction, styleOverride)
+                is CaseSelector -> return serializeCaseSelector(raw, widthFraction, styleOverride)
+                is MultiTextKeyData -> return serializeMultiTextKey(raw, widthFraction, styleOverride)
                 is com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.VariationSelector ->
-                    return serializeVariationSelector(raw, widthFraction)
+                    return serializeVariationSelector(raw, widthFraction, styleOverride)
                 is com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyboardStateSelector ->
-                    return serializeKeyboardStateSelector(raw, widthFraction)
+                    return serializeKeyboardStateSelector(raw, widthFraction, styleOverride)
                 else -> {}
             }
         }
@@ -301,7 +308,10 @@ object VisualLayoutSerializer {
                 put("$", JsonPrimitive("shift_state_selector"))
                 put("manualOrLocked", buildJsonObject {
                     put("label", JsonPrimitive(key.shiftLabel))
-                    if (key.shiftKeyType == VisualKeyType.ACTION) {
+                    val shiftDefault = VisualKeyStyleType.defaultForLabel(key.shiftLabel)
+                    if (key.styleType != shiftDefault) {
+                        put("type", JsonPrimitive(key.styleType.jsonType))
+                    } else if (key.shiftKeyType == VisualKeyType.ACTION && shiftDefault != VisualKeyStyleType.FUNCTION) {
                         put("type", JsonPrimitive("function"))
                     }
                     if (widthFraction != null) {
@@ -318,31 +328,33 @@ object VisualLayoutSerializer {
     private fun serializeVariationSelector(
         sel: com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.VariationSelector,
         widthFraction: Float?,
+        styleOverride: VisualKeyStyleType? = null,
     ): JsonObject = buildJsonObject {
         put("$", JsonPrimitive("variation_selector"))
-        sel.default?.let { put("default", serializeAbstractNode(it, widthFraction)) }
-        sel.email?.let { put("email", serializeAbstractNode(it, widthFraction)) }
-        sel.uri?.let { put("uri", serializeAbstractNode(it, widthFraction)) }
-        sel.normal?.let { put("normal", serializeAbstractNode(it, widthFraction)) }
-        sel.password?.let { put("password", serializeAbstractNode(it, widthFraction)) }
-        sel.date?.let { put("date", serializeAbstractNode(it, widthFraction)) }
-        sel.time?.let { put("time", serializeAbstractNode(it, widthFraction)) }
-        sel.datetime?.let { put("datetime", serializeAbstractNode(it, widthFraction)) }
+        sel.default?.let { put("default", serializeAbstractNode(it, widthFraction, styleOverride)) }
+        sel.email?.let { put("email", serializeAbstractNode(it, widthFraction, styleOverride)) }
+        sel.uri?.let { put("uri", serializeAbstractNode(it, widthFraction, styleOverride)) }
+        sel.normal?.let { put("normal", serializeAbstractNode(it, widthFraction, styleOverride)) }
+        sel.password?.let { put("password", serializeAbstractNode(it, widthFraction, styleOverride)) }
+        sel.date?.let { put("date", serializeAbstractNode(it, widthFraction, styleOverride)) }
+        sel.time?.let { put("time", serializeAbstractNode(it, widthFraction, styleOverride)) }
+        sel.datetime?.let { put("datetime", serializeAbstractNode(it, widthFraction, styleOverride)) }
     }
 
     private fun serializeKeyboardStateSelector(
         sel: com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyboardStateSelector,
         widthFraction: Float?,
+        styleOverride: VisualKeyStyleType? = null,
     ): JsonObject = buildJsonObject {
         put("$", JsonPrimitive("keyboard_state_selector"))
-        sel.alphabet?.let { put("alphabet", serializeAbstractNode(it, widthFraction)) }
-        sel.symbols?.let { put("symbols", serializeAbstractNode(it, widthFraction)) }
-        sel.moreSymbols?.let { put("moreSymbols", serializeAbstractNode(it, widthFraction)) }
-        sel.dpad?.let { put("dpad", serializeAbstractNode(it, widthFraction)) }
-        sel.emojiSearchAvailable?.let { put("emojiSearchAvailable", serializeAbstractNode(it, widthFraction)) }
-        sel.emojiKeyEnabled?.let { put("emojiKeyEnabled", serializeAbstractNode(it, widthFraction)) }
-        sel.languageKeyEnabled?.let { put("languageKeyEnabled", serializeAbstractNode(it, widthFraction)) }
-        sel.default?.let { put("default", serializeAbstractNode(it, widthFraction)) }
+        sel.alphabet?.let { put("alphabet", serializeAbstractNode(it, widthFraction, styleOverride)) }
+        sel.symbols?.let { put("symbols", serializeAbstractNode(it, widthFraction, styleOverride)) }
+        sel.moreSymbols?.let { put("moreSymbols", serializeAbstractNode(it, widthFraction, styleOverride)) }
+        sel.dpad?.let { put("dpad", serializeAbstractNode(it, widthFraction, styleOverride)) }
+        sel.emojiSearchAvailable?.let { put("emojiSearchAvailable", serializeAbstractNode(it, widthFraction, styleOverride)) }
+        sel.emojiKeyEnabled?.let { put("emojiKeyEnabled", serializeAbstractNode(it, widthFraction, styleOverride)) }
+        sel.languageKeyEnabled?.let { put("languageKeyEnabled", serializeAbstractNode(it, widthFraction, styleOverride)) }
+        sel.default?.let { put("default", serializeAbstractNode(it, widthFraction, styleOverride)) }
     }
 
     private fun compileSingleKeyObject(key: VisualKey, widthFraction: Float?): JsonObject {
@@ -359,10 +371,13 @@ object VisualLayoutSerializer {
             else -> key.label
         }
 
+        val defaultStyle = VisualKeyStyleType.defaultForLabel(jsonLabel)
         return buildJsonObject {
             put("label", JsonPrimitive(jsonLabel))
-            if (key.keyType == VisualKeyType.ACTION) {
-                put("type", JsonPrimitive("function"))
+            if (key.styleType != defaultStyle) {
+                put("type", JsonPrimitive(key.styleType.jsonType))
+            } else if (!key.styleTypeEdited && key.preservedKeyType == KeyType.NUMERIC) {
+                put("type", JsonPrimitive("numeric"))
             }
             if (widthFraction != null) {
                 put("width", JsonPrimitive(widthFraction))
@@ -395,43 +410,69 @@ object VisualLayoutSerializer {
         }
     }
 
-    private fun serializeShiftStateSelector(sel: ShiftStateSelector, widthFraction: Float?): JsonObject =
+    private fun serializeShiftStateSelector(
+        sel: ShiftStateSelector,
+        widthFraction: Float?,
+        styleOverride: VisualKeyStyleType? = null,
+    ): JsonObject =
         buildJsonObject {
             put("$", JsonPrimitive("shift_state_selector"))
-            sel.unshifted?.let { put("unshifted", serializeAbstractNode(it, widthFraction)) }
-            sel.shifted?.let { put("shifted", serializeAbstractNode(it, widthFraction)) }
-            sel.shiftedManual?.let { put("shiftedManual", serializeAbstractNode(it, widthFraction)) }
-            sel.shiftedAutomatic?.let { put("shiftedAutomatic", serializeAbstractNode(it, widthFraction)) }
-            sel.capsLock?.let { put("capsLock", serializeAbstractNode(it, widthFraction)) }
-            sel.manualOrLocked?.let { put("manualOrLocked", serializeAbstractNode(it, widthFraction)) }
-            sel.default?.let { put("default", serializeAbstractNode(it, widthFraction)) }
+            sel.unshifted?.let { put("unshifted", serializeAbstractNode(it, widthFraction, styleOverride)) }
+            sel.shifted?.let { put("shifted", serializeAbstractNode(it, widthFraction, styleOverride)) }
+            sel.shiftedManual?.let { put("shiftedManual", serializeAbstractNode(it, widthFraction, styleOverride)) }
+            sel.shiftedAutomatic?.let { put("shiftedAutomatic", serializeAbstractNode(it, widthFraction, styleOverride)) }
+            sel.capsLock?.let { put("capsLock", serializeAbstractNode(it, widthFraction, styleOverride)) }
+            sel.manualOrLocked?.let { put("manualOrLocked", serializeAbstractNode(it, widthFraction, styleOverride)) }
+            sel.default?.let { put("default", serializeAbstractNode(it, widthFraction, styleOverride)) }
         }
 
-    private fun serializeCaseSelector(sel: CaseSelector, widthFraction: Float?): JsonObject =
+    private fun serializeCaseSelector(
+        sel: CaseSelector,
+        widthFraction: Float?,
+        styleOverride: VisualKeyStyleType? = null,
+    ): JsonObject =
         buildJsonObject {
             put("$", JsonPrimitive("case_selector"))
-            put("lower", serializeAbstractNode(sel.lower, widthFraction))
-            put("upper", serializeAbstractNode(sel.upper, widthFraction))
+            put("lower", serializeAbstractNode(sel.lower, widthFraction, styleOverride))
+            put("upper", serializeAbstractNode(sel.upper, widthFraction, styleOverride))
         }
 
-    private fun serializeMultiTextKey(key: MultiTextKeyData, widthFraction: Float?): JsonObject =
+    private fun serializeMultiTextKey(
+        key: MultiTextKeyData,
+        widthFraction: Float?,
+        styleOverride: VisualKeyStyleType? = null,
+    ): JsonObject =
         buildJsonObject {
             put("$", JsonPrimitive("multi_text_key"))
             put("label", JsonPrimitive(key.label))
             put("codePoints", buildJsonArray { key.codePoints.forEach { add(JsonPrimitive(it)) } })
+            if (styleOverride != null) {
+                if (styleOverride != VisualKeyStyleType.defaultForLabel(key.label)) {
+                    put("type", JsonPrimitive(styleOverride.jsonType))
+                }
+            } else if (key.type != null) {
+                put("type", JsonPrimitive(key.type.name.lowercase(Locale.US)))
+            }
             val w = widthFraction ?: key.width.takeIf { it != 0f }
             if (w != null) put("width", JsonPrimitive(w))
             serializePopupSet(key.popup)?.let { put("popup", it) }
         }
 
-    private fun serializeAbstractNode(node: AbstractKeyData, widthOverride: Float?): JsonElement = when (node) {
-        is ShiftStateSelector -> serializeShiftStateSelector(node, widthOverride)
-        is CaseSelector -> serializeCaseSelector(node, widthOverride)
-        is MultiTextKeyData -> serializeMultiTextKey(node, widthOverride)
-        is TextKeyData -> serializeTextKeyData(node, widthOverride)
+    private fun serializeAbstractNode(
+        node: AbstractKeyData,
+        widthOverride: Float?,
+        styleOverride: VisualKeyStyleType? = null,
+    ): JsonElement = when (node) {
+        is ShiftStateSelector -> serializeShiftStateSelector(node, widthOverride, styleOverride)
+        is CaseSelector -> serializeCaseSelector(node, widthOverride, styleOverride)
+        is MultiTextKeyData -> serializeMultiTextKey(node, widthOverride, styleOverride)
+        is TextKeyData -> serializeTextKeyData(node, widthOverride, styleOverride)
         is AutoTextKeyData -> buildJsonObject {
             put("$", JsonPrimitive("auto_text_key"))
             put("label", JsonPrimitive(node.label))
+            if (styleOverride != null && styleOverride != VisualKeyStyleType.defaultForLabel(node.label)) {
+                put("type", JsonPrimitive(styleOverride.jsonType))
+            }
             val w = widthOverride ?: node.width.takeIf { it != 0f }
             if (w != null) put("width", JsonPrimitive(w))
             serializePopupSet(node.popup)?.let { put("popup", it) }
@@ -439,11 +480,19 @@ object VisualLayoutSerializer {
         else -> buildJsonObject { put("label", JsonPrimitive("?")) }
     }
 
-    private fun serializeTextKeyData(node: TextKeyData, widthOverride: Float?): JsonObject =
+    private fun serializeTextKeyData(
+        node: TextKeyData,
+        widthOverride: Float?,
+        styleOverride: VisualKeyStyleType? = null,
+    ): JsonObject =
         buildJsonObject {
             if (node.label.isNotEmpty()) put("label", JsonPrimitive(node.label))
             if (node.code != KeyCode.UNSPECIFIED) put("code", JsonPrimitive(node.code))
-            if (node.type != null && node.type != KeyType.CHARACTER) {
+            if (styleOverride != null) {
+                if (styleOverride != VisualKeyStyleType.defaultForLabel(node.label)) {
+                    put("type", JsonPrimitive(styleOverride.jsonType))
+                }
+            } else if (node.type != null && (node.type != KeyType.CHARACTER || VisualKeyStyleType.defaultForLabel(node.label) != VisualKeyStyleType.NORMAL)) {
                 put("type", JsonPrimitive(node.type.name.lowercase(Locale.US)))
             }
             if (node.groupId != KeyData.GROUP_DEFAULT) put("groupId", JsonPrimitive(node.groupId))
