@@ -127,6 +127,7 @@
     <string name="visual_studio_mode_main">المفتاح الأساسي</string>
     <string name="visual_studio_mode_popups">النوافذ المنبثقة</string>
     <string name="visual_studio_popup_source_layout">التخطيط</string>
+    <string name="visual_studio_popup_source_language_priority">اللغة (أولوية)</string>
     <string name="visual_studio_popup_source_language">اللغة</string>
     <string name="visual_studio_popup_source_number">صف الأرقام</string>
     <string name="visual_studio_popup_source_symbols">الرموز</string>

@@ -1188,6 +1188,11 @@ class VisualLayoutStudioController(
                     layoutPopups = p.layoutPopups + item,
                     isExplicit = true,
                 )
+                VisualPopupSource.LANGUAGE_PRIORITY -> p.copy(
+                    languagePriorityPopups = p.languagePriorityPopups + item,
+                    isExplicit = true,
+                    languagePriorityPopupsEdited = true,
+                )
                 VisualPopupSource.LANGUAGE -> p.copy(
                     languagePopups = p.languagePopups + item,
                     isExplicit = true,
@@ -1218,6 +1223,12 @@ class VisualLayoutStudioController(
                     layoutPopups = p.layoutPopups.filterNot { it.id == itemId },
                     mainHintItemId = if (p.mainHintItemId == itemId) null else p.mainHintItemId,
                     isExplicit = true,
+                )
+                VisualPopupSource.LANGUAGE_PRIORITY -> p.copy(
+                    languagePriorityPopups = p.languagePriorityPopups.filterNot { it.id == itemId },
+                    mainHintItemId = if (p.mainHintItemId == itemId) null else p.mainHintItemId,
+                    isExplicit = true,
+                    languagePriorityPopupsEdited = true,
                 )
                 VisualPopupSource.LANGUAGE -> p.copy(
                     languagePopups = p.languagePopups.filterNot { it.id == itemId },
@@ -1256,6 +1267,11 @@ class VisualLayoutStudioController(
             }
             val updated = when (source) {
                 VisualPopupSource.LAYOUT -> p.copy(layoutPopups = moveInList(p.layoutPopups), isExplicit = true)
+                VisualPopupSource.LANGUAGE_PRIORITY -> p.copy(
+                    languagePriorityPopups = moveInList(p.languagePriorityPopups),
+                    isExplicit = true,
+                    languagePriorityPopupsEdited = true,
+                )
                 VisualPopupSource.LANGUAGE -> p.copy(
                     languagePopups = moveInList(p.languagePopups),
                     isExplicit = true,
@@ -1271,6 +1287,7 @@ class VisualLayoutStudioController(
         val current = state.selectedKey() ?: return false
         val list = when (source) {
             VisualPopupSource.LAYOUT -> current.popups.layoutPopups
+            VisualPopupSource.LANGUAGE_PRIORITY -> current.popups.languagePriorityPopups
             VisualPopupSource.LANGUAGE -> current.popups.languagePopups
             else -> return false
         }
@@ -1286,6 +1303,11 @@ class VisualLayoutStudioController(
             mutable.add(targetIdx, moved)
             val updated = when (source) {
                 VisualPopupSource.LAYOUT -> p.copy(layoutPopups = mutable, isExplicit = true)
+                VisualPopupSource.LANGUAGE_PRIORITY -> p.copy(
+                    languagePriorityPopups = mutable,
+                    isExplicit = true,
+                    languagePriorityPopupsEdited = true,
+                )
                 VisualPopupSource.LANGUAGE -> p.copy(
                     languagePopups = mutable,
                     isExplicit = true,

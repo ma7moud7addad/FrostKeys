@@ -190,10 +190,10 @@ class VisualLayoutStudioTest {
         assertTrue(dadKey.popups.numberPopup != null, "Arabic row 0 key 'ض' must resolve Number Row popup")
         assertFalse(dadKey.popups.isExplicit)
 
-        // Locate 'ا' in arabic.txt -> has Language popups (آ, ء, أ, إ, ٱ) and Symbols popup
+        // Locate 'ا' in arabic.txt -> has Language (priority) popups (آ, ء, أ, إ, ٱ) and Symbols popup
         val alefKey = arState.rows.flatMap { it.keys }.first { it.label == "ا" }
-        val langLabels = alefKey.popups.languagePopups.map { it.label }
-        assertTrue("آ" in langLabels && "أ" in langLabels && "إ" in langLabels, "Arabic 'ا' should resolve Language popups, got $langLabels")
+        val langLabels = alefKey.popups.languagePriorityPopups.map { it.label }
+        assertTrue("آ" in langLabels && "أ" in langLabels && "إ" in langLabels, "Arabic 'ا' should resolve Language (priority) popups, got $langLabels")
         assertTrue(alefKey.popups.symbolPopup != null, "Arabic 'ا' should resolve Symbols popup")
 
         // English qwerty: 'q' has Number Row '1'; 'a' has Language accented popups
@@ -217,12 +217,12 @@ class VisualLayoutStudioTest {
         val initial = VisualLayoutSerializer.loadFromLayout(arRaw, arLocale, arResolver)
         val controller = VisualLayoutStudioController(initial, arResolver)
 
-        // 1. Edit 'ا': remove Symbols popup, remove 'إ' from Language, add 🔥 + Clipboard tool, make 🔥 primary hint
+        // 1. Edit 'ا': remove Symbols popup, remove 'إ' from Language (priority), add 🔥 + Clipboard tool, make 🔥 primary hint
         val alefKey = controller.state.rows.flatMap { it.keys }.first { it.label == "ا" }
         controller.selectKey(alefKey.id)
         alefKey.popups.symbolPopup?.let { controller.removePopupFromSelected(VisualPopupSource.SYMBOLS, it.id) }
-        alefKey.popups.languagePopups.firstOrNull { it.label == "إ" }?.let {
-            controller.removePopupFromSelected(VisualPopupSource.LANGUAGE, it.id)
+        alefKey.popups.languagePriorityPopups.firstOrNull { it.label == "إ" }?.let {
+            controller.removePopupFromSelected(VisualPopupSource.LANGUAGE_PRIORITY, it.id)
         }
         assertTrue(controller.addPopupToSelected("🔥", VisualKeyType.EMOJI, VisualPopupSource.LAYOUT))
         assertTrue(controller.addToolPopupToSelected(StudioToolPresets.byJsonLabel("clipboard")!!))
@@ -234,11 +234,12 @@ class VisualLayoutStudioTest {
         assertTrue(controller.redo())
         assertEquals("🔥", controller.state.selectedKey()!!.popups.primaryHintLabel())
 
-        // 2. Edit 'ض' (Row 0, Col 0): remove ALL popups (Number Row, Symbols, Language, Layout) -> must stay empty!
+        // 2. Edit 'ض' (Row 0, Col 0): remove ALL popups (Number Row, Symbols, Language (priority), Language, Layout) -> must stay empty!
         val dadKey = controller.state.rows[0].keys[0]
         controller.selectKey(dadKey.id)
         dadKey.popups.numberPopup?.let { controller.removePopupFromSelected(VisualPopupSource.NUMBER_ROW, it.id) }
         dadKey.popups.symbolPopup?.let { controller.removePopupFromSelected(VisualPopupSource.SYMBOLS, it.id) }
+        dadKey.popups.languagePriorityPopups.forEach { controller.removePopupFromSelected(VisualPopupSource.LANGUAGE_PRIORITY, it.id) }
         dadKey.popups.languagePopups.forEach { controller.removePopupFromSelected(VisualPopupSource.LANGUAGE, it.id) }
         dadKey.popups.layoutPopups.forEach { controller.removePopupFromSelected(VisualPopupSource.LAYOUT, it.id) }
         assertTrue(controller.state.selectedKey()!!.popups.isExplicit)
@@ -2322,6 +2323,121 @@ class VisualLayoutStudioTest {
             StudioRootOverrideHelper.resetAllRootOverrides(latinIME, enLocale)
             StudioRootOverrideHelper.resetAllRootOverrides(latinIME, myLocale)
             funcFile.delete()
+            LayoutUtilsCustom.onLayoutFileChanged()
+            LayoutParser.clearCache()
+            com.macboard.keyboard.keyboard.internal.keyboard_parser.clearCache()
+        }
+    }
+
+    @Test
+    fun splitLanguagePriorityAndNonPriorityPopups_englishArabicGerman_andPersistence() {
+        val enLocale = Locale.US
+        val arLocale = Locale.forLanguageTag("ar")
+        val deLocale = Locale.GERMAN
+
+        val enSubtype = com.macboard.keyboard.latin.utils.SubtypeSettings
+            .getResourceSubtypesForLocale(enLocale).first().toSettingsSubtype()
+        val arSubtype = com.macboard.keyboard.latin.utils.SubtypeSettings
+            .getResourceSubtypesForLocale(arLocale).first().toSettingsSubtype()
+        val deSubtype = com.macboard.keyboard.latin.utils.SubtypeSettings
+            .getResourceSubtypesForLocale(deLocale).first().toSettingsSubtype()
+
+        val mainCustomName = LayoutUtilsCustom.getLayoutName("test_split_lang_popups", LayoutType.MAIN, enLocale)
+        val mainFile = LayoutUtilsCustom.getLayoutFile(mainCustomName, LayoutType.MAIN, latinIME)
+
+        try {
+            StudioRootOverrideHelper.resetAllRootOverrides(latinIME, enLocale)
+            StudioRootOverrideHelper.resetAllRootOverrides(latinIME, arLocale)
+            StudioRootOverrideHelper.resetAllRootOverrides(latinIME, deLocale)
+
+            // 1. English 'a': Language (priority) = empty, Language = [à, á, â, ä, æ, ã, å, ā]
+            val enResolver = PopupSourceResolver.create(latinIME, enLocale, enSubtype)
+            assertTrue(enResolver.resolveLanguagePriorityPopups("a").isEmpty(), "English 'a' must have empty Language (priority)")
+            val enLangLabels = enResolver.resolveLanguagePopups("a").map { it.label }
+            assertEquals(listOf("à", "á", "â", "ä", "æ", "ã", "å", "ā"), enLangLabels)
+
+            // 2. Arabic 'ا': Language (priority) = [آ, ء, أ, إ, ٱ], Language = empty
+            val arResolver = PopupSourceResolver.create(latinIME, arLocale, arSubtype)
+            val arPrioLabels = arResolver.resolveLanguagePriorityPopups("ا").map { it.label }
+            assertEquals(listOf("آ", "ء", "أ", "إ", "ٱ"), arPrioLabels)
+            assertTrue(arResolver.resolveLanguagePopups("ا").isEmpty(), "Arabic 'ا' must have empty non-priority Language")
+
+            // 3. German 'a': Language (priority) = [ä], Language = [à, á, â, æ, ã, å, ā] (no duplicate 'ä'!)
+            val deResolver = PopupSourceResolver.create(latinIME, deLocale, deSubtype)
+            val dePrioLabels = deResolver.resolveLanguagePriorityPopups("a").map { it.label }
+            val deLangLabels = deResolver.resolveLanguagePopups("a").map { it.label }
+            assertTrue("ä" in dePrioLabels, "German 'a' Language (priority) must contain 'ä'")
+            assertFalse("ä" in deLangLabels, "German 'a' non-priority Language must NOT duplicate 'ä'")
+            assertTrue(listOf("à", "á", "â", "æ", "ã", "å", "ā").all { it in deLangLabels })
+
+            // 4. Edit BOTH Language (priority) AND Language on English 'a' + verify Undo/Redo, Reset popups, and Save persistence!
+            val rawQwerty = LayoutUtils.getContent(LayoutType.MAIN, "qwerty", latinIME)
+            val initial = VisualLayoutSerializer.loadFromLayout(
+                rawContent = rawQwerty,
+                locale = enLocale,
+                popupResolver = enResolver,
+                baseLayoutName = "qwerty",
+            )
+            val ctrl = VisualLayoutStudioController(initial, enResolver)
+            val aKey = ctrl.state.rows[1].keys.first { it.label == "a" }
+            ctrl.selectKey(aKey.id)
+
+            // Add priority popups to English 'a' and reorder them
+            assertTrue(ctrl.addPopupToSelected("ă", VisualKeyType.CHARACTER, VisualPopupSource.LANGUAGE_PRIORITY))
+            assertTrue(ctrl.addPopupToSelected("ą", VisualKeyType.CHARACTER, VisualPopupSource.LANGUAGE_PRIORITY))
+            val prioItems = ctrl.state.selectedKey()!!.popups.languagePriorityPopups
+            assertEquals(listOf("ă", "ą"), prioItems.map { it.label })
+            assertTrue(ctrl.movePopupInSelectedToGap(VisualPopupSource.LANGUAGE_PRIORITY, prioItems[1].id, 0))
+            assertEquals(listOf("ą", "ă"), ctrl.state.selectedKey()!!.popups.languagePriorityPopups.map { it.label })
+
+            // Delete 'ä' from non-priority Language row on English 'a'
+            val äItem = ctrl.state.selectedKey()!!.popups.languagePopups.first { it.label == "ä" }
+            ctrl.removePopupFromSelected(VisualPopupSource.LANGUAGE, äItem.id)
+            assertFalse("ä" in ctrl.state.selectedKey()!!.popups.languagePopups.map { it.label })
+
+            // Undo restores 'ä', Redo removes it again
+            assertTrue(ctrl.undo())
+            assertTrue("ä" in ctrl.state.selectedKey()!!.popups.languagePopups.map { it.label })
+            assertTrue(ctrl.redo())
+            assertFalse("ä" in ctrl.state.selectedKey()!!.popups.languagePopups.map { it.label })
+
+            // Persist priority root override + compiled MAIN JSON and verify through real KeyboardLayoutSet!
+            assertTrue(StudioRootOverrideHelper.persistRootOverrides(latinIME, enLocale, ctrl.state, enResolver.labelComma))
+            val compiledMain = VisualLayoutSerializer.compileToHeliBoardJson(ctrl.state)
+            assertTrue(LayoutUtilsCustom.checkLayout(compiledMain, latinIME))
+            mainFile.parentFile?.mkdirs()
+            mainFile.writeText(compiledMain)
+            LayoutUtilsCustom.onLayoutFileChanged()
+            LayoutParser.clearCache()
+            com.macboard.keyboard.keyboard.internal.keyboard_parser.clearCache()
+
+            // Verify English priority root override persisted cleanly in filesDir/locale_key_texts/en.txt!
+            val reloadedEnResolver = PopupSourceResolver.create(latinIME, enLocale, enSubtype)
+            assertEquals(listOf("ą", "ă"), reloadedEnResolver.resolveLanguagePriorityPopups("a").map { it.label })
+
+            // Verify real KeyboardLayoutSet renders exact popups ('ą', 'ă' first, 'ä' removed!)
+            val customSubtype = enSubtype.withLayout(LayoutType.MAIN, mainCustomName)
+            val rich = com.macboard.keyboard.latin.RichInputMethodSubtype.get(customSubtype.toAdditionalSubtype())
+            val ei = android.view.inputmethod.EditorInfo().apply { inputType = android.text.InputType.TYPE_CLASS_TEXT }
+            val kb = KeyboardLayoutSet.Builder(latinIME, ei)
+                .setKeyboardGeometry(1080, 600)
+                .setSubtype(rich)
+                .build()
+                .getKeyboard(KeyboardId.ELEMENT_ALPHABET)
+            val renderedA = kb.sortedKeys.first { it.label == "a" }
+            val renderedAPopups = renderedA.popupKeys?.mapNotNull { it.mLabel }.orEmpty()
+            assertTrue("ą" in renderedAPopups && "ă" in renderedAPopups, "Rendered 'a' must include added priority popups")
+            assertFalse("ä" in renderedAPopups, "Rendered 'a' must exclude deleted 'ä'")
+
+            // Reset popups restores defaults cleanly
+            ctrl.resetSelectedKeyPopups()
+            assertTrue(ctrl.state.selectedKey()!!.popups.languagePriorityPopups.isEmpty())
+            assertTrue("ä" in ctrl.state.selectedKey()!!.popups.languagePopups.map { it.label })
+        } finally {
+            StudioRootOverrideHelper.resetAllRootOverrides(latinIME, enLocale)
+            StudioRootOverrideHelper.resetAllRootOverrides(latinIME, arLocale)
+            StudioRootOverrideHelper.resetAllRootOverrides(latinIME, deLocale)
+            mainFile.delete()
             LayoutUtilsCustom.onLayoutFileChanged()
             LayoutParser.clearCache()
             com.macboard.keyboard.keyboard.internal.keyboard_parser.clearCache()

@@ -27,17 +27,31 @@ class PopupSourceResolver private constructor(
     private val symbolsRows: List<List<String>>,
     private val numberRowLabels: List<String>,
 ) {
-    fun resolveLanguagePopups(keyLabel: String): List<VisualPopupItem> {
-        val raw = buildList {
-            params.mLocaleKeyboardInfos.getPriorityPopupKeys(keyLabel)?.let { addAll(it) }
-            params.mLocaleKeyboardInfos.getPopupKeys(keyLabel)?.let { addAll(it) }
-        }
+    fun resolveLanguagePriorityPopups(keyLabel: String): List<VisualPopupItem> {
+        val raw = params.mLocaleKeyboardInfos.getPriorityPopupKeys(keyLabel).orEmpty()
         val seen = LinkedHashSet<String>()
         val items = mutableListOf<VisualPopupItem>()
         for (entry in raw) {
             if (entry.isBlank() || isHeliBoardDirective(entry)) continue
             val cleaned = cleanHeliBoardPopupToken(entry)
             if (cleaned.isNotEmpty() && !isHeliBoardDirective(cleaned) && seen.add(cleaned)) {
+                items.add(VisualPopupItem(label = cleaned, keyType = VisualKeyType.CHARACTER))
+            }
+        }
+        return items
+    }
+
+    fun resolveLanguagePopups(keyLabel: String): List<VisualPopupItem> {
+        val priorityLabels = resolveLanguagePriorityPopups(keyLabel).map { it.label }.toHashSet()
+        val raw = params.mLocaleKeyboardInfos.getPopupKeys(keyLabel).orEmpty()
+        val seen = LinkedHashSet<String>()
+        val items = mutableListOf<VisualPopupItem>()
+        for (entry in raw) {
+            if (entry.isBlank() || isHeliBoardDirective(entry)) continue
+            val cleaned = cleanHeliBoardPopupToken(entry)
+            if (cleaned.isNotEmpty() && !isHeliBoardDirective(cleaned) &&
+                cleaned !in priorityLabels && seen.add(cleaned)
+            ) {
                 items.add(VisualPopupItem(label = cleaned, keyType = VisualKeyType.CHARACTER))
             }
         }
@@ -153,6 +167,7 @@ class PopupSourceResolver private constructor(
     ): VisualKeyPopups {
         return VisualKeyPopups(
             layoutPopups = layoutPopups,
+            languagePriorityPopups = resolveLanguagePriorityPopups(keyLabel),
             languagePopups = resolveLanguagePopups(keyLabel),
             numberPopup = resolveNumberRowPopup(rowIndex, colIndex),
             symbolPopup = resolveSymbolPopup(rowIndex, colIndex),

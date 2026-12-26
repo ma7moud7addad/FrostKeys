@@ -69,6 +69,7 @@ enum class VisualKeyStyleType(val displayLabel: String, val jsonType: String) {
 
 enum class VisualPopupSource {
     LAYOUT,
+    LANGUAGE_PRIORITY,
     LANGUAGE,
     NUMBER_ROW,
     SYMBOLS,
@@ -142,16 +143,19 @@ data class VisualPopupItem(
  */
 data class VisualKeyPopups(
     val layoutPopups: List<VisualPopupItem> = emptyList(),
+    val languagePriorityPopups: List<VisualPopupItem> = emptyList(),
     val languagePopups: List<VisualPopupItem> = emptyList(),
     val numberPopup: VisualPopupItem? = null,
     val symbolPopup: VisualPopupItem? = null,
     val mainHintItemId: String? = null,
     val isExplicit: Boolean = false,
+    val languagePriorityPopupsEdited: Boolean = false,
     val languagePopupsEdited: Boolean = false,
 ) {
     /** Ordered, label-deduplicated list of all active popups, with [mainHintItemId] placed first. */
     fun allItemsInOrder(): List<VisualPopupItem> {
         val raw = buildList {
+            addAll(languagePriorityPopups)
             numberPopup?.let { add(it) }
             addAll(layoutPopups)
             symbolPopup?.let { add(it) }

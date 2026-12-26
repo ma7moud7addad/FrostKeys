@@ -162,7 +162,6 @@ class LocaleKeyboardInfos(dataStream: InputStream?, locale: Locale) {
             }
             return
         }
-        popupKeys.remove(key)
         priorityPopupKeys.remove(key)
         if (!isCleared) {
             priorityPopupKeys[key] = rawItems.toMutableList()

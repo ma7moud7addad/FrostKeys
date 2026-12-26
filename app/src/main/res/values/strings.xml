@@ -288,6 +288,7 @@
     <string name="visual_studio_mode_main">Main Key</string>
     <string name="visual_studio_mode_popups">Popups</string>
     <string name="visual_studio_popup_source_layout">Layout</string>
+    <string name="visual_studio_popup_source_language_priority">Language (priority)</string>
     <string name="visual_studio_popup_source_language">Language</string>
     <string name="visual_studio_popup_source_number">Number Row</string>
     <string name="visual_studio_popup_source_symbols">Symbols</string>

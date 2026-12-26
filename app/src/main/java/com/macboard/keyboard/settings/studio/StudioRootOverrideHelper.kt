@@ -91,15 +91,15 @@ object StudioRootOverrideHelper {
             }
         }
 
-        // 3. Per-letter Language popups edited on Main content rows -> per-locale [popup_keys]
+        // 3. Per-letter Language (priority) popups edited on Main content rows -> per-locale [popup_keys]
         for (row in state.rows) {
             for (key in row.keys) {
-                if (key.popups.languagePopupsEdited && key.label.isNotEmpty() && key.keyType != VisualKeyType.PLACEHOLDER) {
+                if (key.popups.languagePriorityPopupsEdited && key.label.isNotEmpty() && key.keyType != VisualKeyType.PLACEHOLDER) {
                     LocaleKeyTextsOverrideStore.setPopupOverride(
                         context = context,
                         locale = locale,
                         popupKey = key.label,
-                        items = key.popups.languagePopups.map { it.label },
+                        items = key.popups.languagePriorityPopups.map { it.label },
                     )
                     wroteAny = true
                 }
@@ -124,7 +124,7 @@ object StudioRootOverrideHelper {
             if (n.labelEdited && n.keyType != VisualKeyType.ACTION) return true
             if (BottomRowContext.entries.any { commaKey.configFor(it).popupsEdited }) return true
         }
-        return state.rows.any { row -> row.keys.any { it.popups.languagePopupsEdited } }
+        return state.rows.any { row -> row.keys.any { it.popups.languagePriorityPopupsEdited } }
     }
 
     /**

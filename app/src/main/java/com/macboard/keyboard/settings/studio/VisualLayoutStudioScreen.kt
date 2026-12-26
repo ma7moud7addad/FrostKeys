@@ -771,6 +771,7 @@ fun VisualLayoutStudioDialog(
                             val p = selectedKey.popups
                             val exists = when (sel.first) {
                                 VisualPopupSource.LAYOUT -> p.layoutPopups.any { it.id == sel.second }
+                                VisualPopupSource.LANGUAGE_PRIORITY -> p.languagePriorityPopups.any { it.id == sel.second }
                                 VisualPopupSource.LANGUAGE -> p.languagePopups.any { it.id == sel.second }
                                 VisualPopupSource.NUMBER_ROW -> p.numberPopup?.id == sel.second
                                 VisualPopupSource.SYMBOLS -> p.symbolPopup?.id == sel.second
@@ -2190,7 +2191,7 @@ private fun MultiSourcePopupInspector(
             .fillMaxWidth()
             .heightIn(max = 180.dp)
             .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(5.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text(
             text = stringResource(R.string.visual_studio_popup_tap_hint),
@@ -2211,6 +2212,20 @@ private fun MultiSourcePopupInspector(
             onSelectTarget = { onActivePopupSourceChange(VisualPopupSource.LAYOUT) },
             onSelectItem = { onSelectPopup(VisualPopupSource.LAYOUT, it.id) },
             onMoveItemToGap = { item, gap -> onMovePopupToGap(VisualPopupSource.LAYOUT, item.id, gap) },
+        )
+
+        PopupSourceRow(
+            title = stringResource(R.string.visual_studio_popup_source_language_priority),
+            source = VisualPopupSource.LANGUAGE_PRIORITY,
+            items = popups.languagePriorityPopups,
+            currencySymbol = currencySymbol,
+            popupResolver = popupResolver,
+            selectedPopupId = selectedPopup?.takeIf { it.first == VisualPopupSource.LANGUAGE_PRIORITY }?.second,
+            isActiveTarget = activePopupSource == VisualPopupSource.LANGUAGE_PRIORITY,
+            canReorder = true,
+            onSelectTarget = { onActivePopupSourceChange(VisualPopupSource.LANGUAGE_PRIORITY) },
+            onSelectItem = { onSelectPopup(VisualPopupSource.LANGUAGE_PRIORITY, it.id) },
+            onMoveItemToGap = { item, gap -> onMovePopupToGap(VisualPopupSource.LANGUAGE_PRIORITY, item.id, gap) },
         )
 
         PopupSourceRow(
@@ -2279,14 +2294,19 @@ private fun PopupSourceRow(
         Surface(
             shape = RoundedCornerShape(7.dp),
             color = if (isActiveTarget) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
-            modifier = Modifier.clickable { onSelectTarget() },
+            modifier = Modifier
+                .widthIn(min = 66.dp, max = 78.dp)
+                .clickable { onSelectTarget() },
         ) {
             Text(
                 text = title,
-                fontSize = 11.sp,
+                fontSize = 10.sp,
+                lineHeight = 11.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = if (isActiveTarget) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp),
+                maxLines = 2,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 5.dp, vertical = 4.dp),
             )
         }
 
