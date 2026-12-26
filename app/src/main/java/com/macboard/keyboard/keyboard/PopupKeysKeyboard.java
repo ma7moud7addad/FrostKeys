@@ -23,7 +23,7 @@ public final class PopupKeysKeyboard extends Keyboard {
 
     PopupKeysKeyboard(final PopupKeysKeyboardParams params) {
         super(params);
-        mDefaultKeyCoordX = params.getDefaultKeyCoordX() + params.mAbsolutePopupKeyWidth / 2;
+        mDefaultKeyCoordX = params.getDefaultKeyCoordX() + params.mDefaultAbsoluteKeyWidth / 2;
     }
 
     public int getDefaultCoordX() {
@@ -306,12 +306,21 @@ public final class PopupKeysKeyboard extends Keyboard {
             }
             final PopupKeySpec[] popupKeys = key.getPopupKeys();
             final int defaultColumns = key.getPopupKeysColumnNumber();
-            final int spaceForKeys = keyboard.mId.mWidth / keyWidth;
+            int effectiveKeyWidth = keyWidth;
+            if (key.isPopupKeysFixedColumn() && defaultColumns > 5 && popupKeys.length > 5) {
+                final int targetCols = Math.min(popupKeys.length, Math.min(defaultColumns, 8));
+                final int totalGaps = Math.max(0, targetCols - 1) * (mParams.mHorizontalGap + dividerWidth);
+                final int maxCellWidth = (keyboard.mId.mWidth - totalGaps) / targetCols;
+                if (maxCellWidth > 0 && effectiveKeyWidth > maxCellWidth) {
+                    effectiveKeyWidth = maxCellWidth;
+                }
+            }
+            final int spaceForKeys = keyboard.mId.mWidth / effectiveKeyWidth;
             int finalNumColumns = spaceForKeys >= Math.min(popupKeys.length, defaultColumns)
                     ? defaultColumns
                     : (spaceForKeys > 0 ? spaceForKeys : defaultColumns);
             if (finalNumColumns < 1) finalNumColumns = 1; // avoid exception in setParameters
-            mParams.setParameters(popupKeys.length, finalNumColumns, keyWidth,
+            mParams.setParameters(popupKeys.length, finalNumColumns, effectiveKeyWidth,
                     rowHeight, key.getX() + key.getWidth() / 2, keyboard.mId.mWidth,
                     key.isPopupKeysFixedColumn(), key.isPopupKeysFixedOrder(), dividerWidth);
         }

@@ -125,7 +125,10 @@ data class VisualPopupItem(
         if (keyType == VisualKeyType.ACTION) {
             StudioToolPresets.byJsonLabel(label)?.shortCapLabel?.let { return it }
         }
-        return resolveCurrencyPlaceholder(cleanHeliBoardPopupToken(label), resolver, currencySymbol)
+        val cleaned = cleanHeliBoardPopupToken(label)
+        val displayPart = if (!cleaned.startsWith("!")) cleaned.substringBefore("|") else cleaned
+        val resolved = resolveCurrencyPlaceholder(displayPart, resolver, currencySymbol)
+        return com.macboard.keyboard.latin.common.formatCombiningMarkForDisplay(resolved)
     }
 }
 

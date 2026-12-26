@@ -1583,8 +1583,9 @@ private fun StudioPickerPalette(
                                 )
                             }
                             items(section.chars) { ch ->
-                                val dragItem = remember(ch) {
-                                    PaletteDragItem(label = ch, keyType = VisualKeyType.CHARACTER, displayCap = ch)
+                                val displayCh = com.macboard.keyboard.latin.common.formatCombiningMarkForDisplay(ch)
+                                val dragItem = remember(ch, displayCh) {
+                                    PaletteDragItem(label = ch, keyType = VisualKeyType.CHARACTER, displayCap = displayCh)
                                 }
                                 var itemRect by remember { mutableStateOf(Rect.Zero) }
                                 Surface(
@@ -1610,7 +1611,7 @@ private fun StudioPickerPalette(
                                         },
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
-                                        Text(ch, fontSize = 16.sp, textAlign = TextAlign.Center)
+                                        Text(displayCh, fontSize = 16.sp, textAlign = TextAlign.Center)
                                     }
                                 }
                             }

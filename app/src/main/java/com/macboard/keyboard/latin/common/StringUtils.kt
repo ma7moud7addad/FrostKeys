@@ -70,6 +70,35 @@ fun getFullEmojiAtEnd(text: CharSequence): String {
     return if (isEmoji(lastGrapheme)) lastGrapheme else ""
 }
 
+private const val DOTTED_CIRCLE = '\u25CC'
+
+/**
+ * Display-only formatter: if [label] (ignoring leading/trailing spaces) consists solely of
+ * standalone combining / non-spacing mark(s) (such as Arabic harakat `َ ُ ِ ّ ْ ً ٌ ٍ ٰ ٓ ٔ ٕ ٖ`,
+ * NOT tatweel `ـــ`/`ـ` and NOT normal letters), renders it prefixed with Unicode Dotted Circle
+ * `◌` (`U+25CC`). Never alters committed output text.
+ */
+fun formatCombiningMarkForDisplay(label: String): String {
+    val trimmed = label.trim()
+    if (trimmed.isEmpty() || trimmed[0] == DOTTED_CIRCLE) return label
+    var i = 0
+    while (i < trimmed.length) {
+        val cp = trimmed.codePointAt(i)
+        if (!isCombiningDiacriticCodePoint(cp)) return label
+        i += Character.charCount(cp)
+    }
+    return "$DOTTED_CIRCLE$trimmed"
+}
+
+fun isCombiningDiacriticCodePoint(cp: Int): Boolean {
+    if (cp == 0x0640) return false // Arabic tatweel/kashida ('ـ') is not a combining mark
+    val type = Character.getType(cp)
+    if (type == Character.NON_SPACING_MARK.toInt() || type == Character.ENCLOSING_MARK.toInt()) {
+        return true
+    }
+    return cp in 0x064B..0x065F || cp == 0x0670 || cp in 0x06D6..0x06ED
+}
+
 /**
  *  Returns whether the [text] ends with word codepoint, ignoring all word connectors.
  *  If the [text] is empty (after ignoring word connectors), the method returns false.

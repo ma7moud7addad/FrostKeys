@@ -828,7 +828,8 @@ public class KeyboardView extends View {
                 : getDeleteIconOverride(key, defaultIcon);
         float labelX = centerX;
         float labelBaseline = centerY;
-        final String label = isEnterIconOverridden ? null : key.getLabel();
+        final String rawLabel = isEnterIconOverridden ? null : key.getLabel();
+        final String label = rawLabel != null ? StringUtilsKt.formatCombiningMarkForDisplay(rawLabel) : null;
         if (label != null) {
             paint.setTypeface(KeyboardTypeface.resolve(label, key.selectTypeface(params)));
             paint.setTextSize(key.selectTextSize(params) * mFontSizeMultiplier);
@@ -895,7 +896,8 @@ public class KeyboardView extends View {
         }
 
         // Draw hint label.
-        String hintLabel = key.getHintLabel();
+        final String rawHintLabel = key.getHintLabel();
+        final String hintLabel = rawHintLabel != null ? StringUtilsKt.formatCombiningMarkForDisplay(rawHintLabel) : null;
         if (hintLabel != null && mShowsHints) {
             paint.setTextSize(key.selectHintTextSize(params) * mHintFontSizeMultiplier);
             paint.setColor(key.selectHintTextColor(params));

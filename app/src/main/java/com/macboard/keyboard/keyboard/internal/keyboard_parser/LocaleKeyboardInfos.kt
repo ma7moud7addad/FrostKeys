@@ -151,7 +151,10 @@ class LocaleKeyboardInfos(dataStream: InputStream?, locale: Locale) {
                 popupKeys["punctuation"] = mutableListOf()
             } else {
                 val list = mutableListOf<String>()
-                if (rawItems.size > 5) {
+                if (rawItems.size >= 8) {
+                    val cols = ((rawItems.size + 1) / 2).coerceIn(5, 8)
+                    list.add("${Key.POPUP_KEYS_FIXED_COLUMN_ORDER}$cols")
+                } else if (rawItems.size > 5) {
                     list.add("${Key.POPUP_KEYS_AUTO_COLUMN_ORDER}${((rawItems.size + 1) / 2).coerceAtMost(9)}")
                 }
                 list.addAll(rawItems)
