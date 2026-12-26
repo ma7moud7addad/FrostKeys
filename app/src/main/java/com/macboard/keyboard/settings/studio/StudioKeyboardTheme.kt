@@ -145,18 +145,8 @@ data class StudioKeyboardTheme(
             )
         }
 
-        private fun resolveSpaceBarLabel(prefs: android.content.SharedPreferences, locale: Locale): String {
-            val legacy = if (prefs.contains(Settings.PREF_SPACE_BAR_TEXT)) {
-                prefs.getString(Settings.PREF_SPACE_BAR_TEXT, Defaults.PREF_SPACE_BAR_TEXT)
-            } else null
-            val fallback = legacy ?: Defaults.PREF_SPACE_BAR_TEXT
-            val lang = locale.language.lowercase(Locale.US)
-            return when (lang) {
-                "ar" -> prefs.getString(Settings.PREF_SPACE_BAR_TEXT_ARABIC, fallback) ?: fallback
-                "en" -> prefs.getString(Settings.PREF_SPACE_BAR_TEXT_ENGLISH, fallback) ?: fallback
-                else -> fallback
-            }
-        }
+        private fun resolveSpaceBarLabel(prefs: android.content.SharedPreferences, locale: Locale): String =
+            com.macboard.keyboard.latin.settings.SpacebarTextHelper.resolveSpaceBarText(prefs, locale)
 
         private fun decodeSampledBitmap(file: File, maxDim: Int): ImageBitmap? {
             val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }

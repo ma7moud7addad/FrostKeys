@@ -1031,9 +1031,8 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
         final int height = key.getHeight();
         paint.setTextAlign(Align.CENTER);
         paint.setTextSize(mLanguageOnSpacebarTextSize);
-        final String customText = "ar".equals(keyboard.mId.mSubtype.getLocale().getLanguage())
-                ? Settings.getValues().mArabicSpaceBarText
-                : Settings.getValues().mEnglishSpaceBarText;
+        final String customText = Settings.getValues()
+                .getSpaceBarTextForLocale(keyboard.mId.mSubtype.getLocale());
         final String spaceText;
         if (!customText.isEmpty()) {
             spaceText = customText;
