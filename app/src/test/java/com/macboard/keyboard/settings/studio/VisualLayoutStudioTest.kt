@@ -1687,6 +1687,157 @@ class VisualLayoutStudioTest {
         assertFalse(ctrlScope.state.showEmojiKey, "Adding Emoji to Symbols Bottom Row must NOT flip Show emoji key")
         assertFalse(ctrlScope.hasPreferenceToggleChanges)
     }
+
+    @Test
+    fun scopedFunctionalJsonSliceAndLosslessReMerge_endToEnd() {
+        val rawQwerty = LayoutUtils.getContent(LayoutType.MAIN, "qwerty", latinIME)
+        val rawFunc = LayoutUtils.getContent(LayoutType.FUNCTIONAL, "functional_keys", latinIME)
+        val enSubtype = com.macboard.keyboard.latin.utils.SubtypeSettings
+            .getResourceSubtypesForLocale(Locale.US).first().toSettingsSubtype()
+        val resolver = PopupSourceResolver.create(latinIME, Locale.US, enSubtype)
+
+        // 1. Scoped slice for Main (alphabet): clean unwrapped 2 rows, zero symbols/moreSymbols/dpad clutter!
+        val mainSlice = FunctionalLayoutSerializer.extractFunctionalSliceJson(rawFunc, FunctionalRowMode.ALPHABET)
+        assertTrue(LayoutUtilsCustom.checkLayout(mainSlice, latinIME), "Main slice must be valid JSON layout")
+        assertFalse(mainSlice.contains("\"symbols\""), "Main slice must not contain symbols selector")
+        assertFalse(mainSlice.contains("\"moreSymbols\""), "Main slice must not contain moreSymbols selector")
+        assertFalse(mainSlice.contains("\"dpad\""), "Main slice must not contain dpad selector")
+        assertTrue(mainSlice.contains("\"variation_selector\""), "Main slice must preserve inner variation_selector")
+        assertTrue(mainSlice.contains("\"emojiKeyEnabled\""), "Main slice must preserve emojiKeyEnabled")
+        assertTrue(mainSlice.contains("\"languageKeyEnabled\""), "Main slice must preserve languageKeyEnabled")
+        assertTrue(mainSlice.contains("\"placeholder\""), "Main slice must include Row 0 placeholder")
+
+        // Scoped slice for Symbols: includes numpad & dpad keys, zero alphabet/moreSymbols/emojiKeyEnabled clutter!
+        val symbolsSlice = FunctionalLayoutSerializer.extractFunctionalSliceJson(rawFunc, FunctionalRowMode.SYMBOLS)
+        assertTrue(LayoutUtilsCustom.checkLayout(symbolsSlice, latinIME), "Symbols slice must be valid JSON layout")
+        assertTrue(symbolsSlice.contains("\"numpad\""), "Symbols slice must include numpad key")
+        assertTrue(symbolsSlice.contains("\"dpad\""), "Symbols slice must include dpad key")
+        assertFalse(symbolsSlice.contains("\"alphabet\""), "Symbols slice must not contain alphabet selector")
+        assertFalse(symbolsSlice.contains("\"moreSymbols\""), "Symbols slice must not contain moreSymbols selector")
+        assertFalse(symbolsSlice.contains("\"emojiKeyEnabled\""), "Symbols slice must not contain emojiKeyEnabled")
+
+        // Verify self-contained pages report takesBottomFunctionalRow() == false
+        assertFalse(StudioPage.NUMPAD.takesBottomFunctionalRow())
+        assertFalse(StudioPage.PHONE.takesBottomFunctionalRow())
+        assertFalse(StudioPage.EMOJI_BOTTOM.takesBottomFunctionalRow())
+        assertFalse(StudioPage.CLIPBOARD_BOTTOM.takesBottomFunctionalRow())
+        assertTrue(StudioPage.MAIN.takesBottomFunctionalRow())
+        assertTrue(StudioPage.SYMBOLS.takesBottomFunctionalRow())
+        assertTrue(StudioPage.MORE_SYMBOLS.takesBottomFunctionalRow())
+        assertTrue(StudioPage.DPAD.takesBottomFunctionalRow())
+
+        // 2. Edit ONLY Main's slice: delete {"type":"placeholder"} from Row 0 AND change action width to 0.22
+        val editedMainSlice = mainSlice
+            .replace(Regex("""\s*\{\s*"type"\s*:\s*"placeholder"\s*\},?"""), "")
+            .replace("""{"label":"action","width":0.15}""", """{"label":"action","width":0.22}""")
+        assertFalse(editedMainSlice.contains("\"placeholder\""))
+        assertTrue(editedMainSlice.contains("0.22"))
+        assertTrue(LayoutUtilsCustom.checkLayout(editedMainSlice, latinIME))
+
+        val mergedFullJson = FunctionalLayoutSerializer.mergeFunctionalSliceIntoFullJson(
+            currentFullFunctionalJson = rawFunc,
+            mode = FunctionalRowMode.ALPHABET,
+            editedSliceJson = editedMainSlice,
+        )
+        assertTrue(LayoutUtilsCustom.checkLayout(mergedFullJson, latinIME), "Merged full functional JSON must validate cleanly")
+
+        // Re-extracting Main slice keeps exact edits; Symbols/More/D-Pad slices remain 100% untouched!
+        val reExtractedMain = FunctionalLayoutSerializer.extractFunctionalSliceJson(mergedFullJson, FunctionalRowMode.ALPHABET)
+        assertFalse(reExtractedMain.contains("\"placeholder\""), "Re-extracted Main slice must still omit placeholder")
+        assertTrue(reExtractedMain.contains("0.22"), "Re-extracted Main slice must keep action width 0.22")
+
+        val reExtractedSymbols = FunctionalLayoutSerializer.extractFunctionalSliceJson(mergedFullJson, FunctionalRowMode.SYMBOLS)
+        assertTrue(reExtractedSymbols.contains("\"placeholder\""), "Symbols slice must still keep Row 0 placeholder")
+        assertTrue(reExtractedSymbols.contains("\"numpad\""), "Symbols slice must still keep numpad")
+        assertTrue(reExtractedSymbols.contains("\"dpad\""), "Symbols slice must still keep dpad")
+        assertFalse(reExtractedSymbols.contains("0.22"), "Symbols slice must NOT inherit Main's 0.22 action width")
+
+        // 3. Apply into VisualLayoutStudioController + verify Undo/Redo cleanly reverts & re-applies
+        val parsedInit = FunctionalLayoutSerializer.loadFunctionalLayout(rawFunc, resolver)
+        val initial = VisualLayoutSerializer.loadFromLayout(
+            rawContent = rawQwerty,
+            locale = Locale.US,
+            popupResolver = resolver,
+            bottomKeys = parsedInit.sideKeysByMode[FunctionalRowMode.ALPHABET].orEmpty() +
+                parsedInit.bottomKeysByMode[FunctionalRowMode.ALPHABET].orEmpty(),
+            baseLayoutName = "qwerty",
+            bottomKeysByMode = parsedInit.bottomKeysByMode,
+            sideKeysByMode = parsedInit.sideKeysByMode,
+            hasRow0PlaceholderByMode = parsedInit.hasRow0PlaceholderByMode,
+        )
+        val ctrl = VisualLayoutStudioController(initial, resolver)
+        val parsedMerged = FunctionalLayoutSerializer.loadFunctionalLayout(mergedFullJson, resolver)
+        assertTrue(ctrl.applyParsedFunctionalLayout(parsedMerged, rawFunctionalJsonOverride = mergedFullJson))
+        assertTrue(ctrl.isBottomRowDirty)
+        assertFalse(ctrl.state.hasRow0Placeholder(FunctionalRowMode.ALPHABET))
+        assertTrue(ctrl.state.hasRow0Placeholder(FunctionalRowMode.SYMBOLS))
+        assertTrue(ctrl.state.hasRow0Placeholder(FunctionalRowMode.MORE_SYMBOLS))
+        assertTrue(ctrl.state.hasRow0Placeholder(FunctionalRowMode.DPAD))
+
+        // 4. Verify real KeyboardLayoutSet renders [Shift][Delete][z..m] on Main while leaving Symbols/More/D-Pad untouched!
+        val funcCustomName = LayoutUtilsCustom.getLayoutName("test_scoped_merge", LayoutType.FUNCTIONAL)
+        val funcFile = LayoutUtilsCustom.getLayoutFile(funcCustomName, LayoutType.FUNCTIONAL, latinIME)
+        try {
+            funcFile.parentFile?.mkdirs()
+            funcFile.writeText(ctrl.state.rawFunctionalJsonOverride!!)
+            LayoutUtilsCustom.onLayoutFileChanged()
+            LayoutParser.clearCache()
+
+            val customSubtype = enSubtype.withLayout(LayoutType.FUNCTIONAL, funcCustomName)
+            val richSubtype = com.macboard.keyboard.latin.RichInputMethodSubtype.get(customSubtype.toAdditionalSubtype())
+            val editorInfo = android.view.inputmethod.EditorInfo().apply {
+                inputType = android.text.InputType.TYPE_CLASS_TEXT
+            }
+            val layoutSet = KeyboardLayoutSet.Builder(latinIME, editorInfo)
+                .setKeyboardGeometry(1080, 600)
+                .setSubtype(richSubtype)
+                .build()
+
+            // Main (ELEMENT_ALPHABET): Shift + Delete both on LEFT before 'z', right edge = 'm'
+            val alphaKb = layoutSet.getKeyboard(KeyboardId.ELEMENT_ALPHABET)
+            val alphaNonSpacers = alphaKb.sortedKeys.filter { !it.isSpacer }
+            val zKey = alphaNonSpacers.first { it.label == "z" }
+            val alphaRow3 = alphaNonSpacers.filter { it.y == zKey.y }.sortedBy { it.x }
+            assertEquals(KeyCode.SHIFT, alphaRow3[0].code)
+            assertEquals(KeyCode.DELETE, alphaRow3[1].code)
+            assertEquals("z", alphaRow3[2].label)
+            assertEquals("m", alphaRow3.last().label)
+
+            // Symbols (ELEMENT_SYMBOLS): Delete stays on RIGHT edge of Row 3!
+            val symKb = layoutSet.getKeyboard(KeyboardId.ELEMENT_SYMBOLS)
+            val symNonSpacers = symKb.sortedKeys.filter { !it.isSpacer }
+            val symDel = symNonSpacers.first { it.code == KeyCode.DELETE }
+            val symRow3 = symNonSpacers.filter { it.y == symDel.y }.sortedBy { it.x }
+            assertEquals(KeyCode.DELETE, symRow3.last().code, "Symbols Delete must remain on the right edge!")
+            assertTrue(symNonSpacers.any { it.code == KeyCode.NUMPAD }, "Symbols must still have Numpad key")
+            assertTrue(symNonSpacers.any { it.code == KeyCode.DPAD }, "Symbols must still have D-Pad key")
+
+            // More Symbols (ELEMENT_SYMBOLS_SHIFTED): Delete stays on RIGHT edge!
+            val moreKb = layoutSet.getKeyboard(KeyboardId.ELEMENT_SYMBOLS_SHIFTED)
+            val moreNonSpacers = moreKb.sortedKeys.filter { !it.isSpacer }
+            val moreDel = moreNonSpacers.first { it.code == KeyCode.DELETE }
+            val moreRow3 = moreNonSpacers.filter { it.y == moreDel.y }.sortedBy { it.x }
+            assertEquals(KeyCode.DELETE, moreRow3.last().code, "More Symbols Delete must remain on the right edge!")
+
+            // D-Pad (ELEMENT_DPAD): parses cleanly with bottom row intact
+            val dpadKb = layoutSet.getKeyboard(KeyboardId.ELEMENT_DPAD)
+            assertTrue(dpadKb.sortedKeys.any { it.code == com.macboard.keyboard.latin.common.Constants.CODE_SPACE })
+        } finally {
+            funcFile.delete()
+            LayoutUtilsCustom.onLayoutFileChanged()
+            LayoutParser.clearCache()
+        }
+
+        // 5. Undo reverts cleanly to initial placeholder state; Redo restores merged override!
+        assertTrue(ctrl.undo())
+        assertTrue(ctrl.state.hasRow0Placeholder(FunctionalRowMode.ALPHABET))
+        assertEquals(null, ctrl.state.rawFunctionalJsonOverride)
+        assertFalse(ctrl.isBottomRowDirty)
+        assertTrue(ctrl.redo())
+        assertFalse(ctrl.state.hasRow0Placeholder(FunctionalRowMode.ALPHABET))
+        assertEquals(mergedFullJson, ctrl.state.rawFunctionalJsonOverride)
+        assertTrue(ctrl.isBottomRowDirty)
+    }
 }
 
 

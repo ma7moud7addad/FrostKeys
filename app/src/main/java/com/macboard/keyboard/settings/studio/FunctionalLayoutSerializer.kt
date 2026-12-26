@@ -12,12 +12,17 @@ import com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.SimplePopu
 import com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.TextKeyData
 import com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.VariationSelector
 import com.macboard.keyboard.latin.common.isEmoji
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import java.util.Locale
 
 /**
@@ -340,6 +345,202 @@ object FunctionalLayoutSerializer {
     private fun wrapStateSelector(stateKey: String, inner: JsonElement): JsonObject = buildJsonObject {
         put("$", JsonPrimitive("keyboard_state_selector"))
         put(stateKey, inner)
+    }
+
+    private fun FunctionalRowMode.jsonStateKey(): String = when (this) {
+        FunctionalRowMode.ALPHABET -> "alphabet"
+        FunctionalRowMode.SYMBOLS -> "symbols"
+        FunctionalRowMode.MORE_SYMBOLS -> "moreSymbols"
+        FunctionalRowMode.DPAD -> "dpad"
+    }
+
+    private fun parseRawJsonRows(jsonText: String): List<List<JsonElement>> {
+        val stripped = jsonText.lines()
+            .filterNot { it.trimStart().startsWith("//") }
+            .joinToString("\n")
+            .trim()
+        if (stripped.isEmpty()) return emptyList()
+        return runCatching {
+            Json.parseToJsonElement(stripped).jsonArray.map { rowEl -> rowEl.jsonArray.toList() }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun isPlaceholderJson(el: JsonElement): Boolean {
+        val obj = el as? JsonObject ?: return false
+        return obj["type"]?.jsonPrimitive?.contentOrNull == "placeholder"
+    }
+
+    private fun extractModeRowsFromFull(
+        fullRows: List<List<JsonElement>>,
+        mode: FunctionalRowMode,
+    ): Pair<List<JsonElement>, List<JsonElement>> {
+        val stateKey = mode.jsonStateKey()
+        val rawRow0 = if (fullRows.size >= 2) fullRows[fullRows.lastIndex - 1] else emptyList()
+        val rawRow1 = fullRows.lastOrNull().orEmpty()
+
+        val sliceRow0 = mutableListOf<JsonElement>()
+        for (el in rawRow0) {
+            val obj = el as? JsonObject
+            if (obj != null && obj["$"]?.jsonPrimitive?.contentOrNull == "keyboard_state_selector") {
+                val chosen = obj[stateKey] ?: obj["default"]
+                if (chosen != null) sliceRow0.add(chosen)
+            } else {
+                sliceRow0.add(el)
+            }
+        }
+
+        val sliceRow1 = mutableListOf<JsonElement>()
+        for (el in rawRow1) {
+            val obj = el as? JsonObject
+            if (obj != null && obj["$"]?.jsonPrimitive?.contentOrNull == "keyboard_state_selector") {
+                val emojiBranch = obj["emojiKeyEnabled"]
+                val langBranch = obj["languageKeyEnabled"]
+                if (emojiBranch != null || langBranch != null) {
+                    if (mode != FunctionalRowMode.ALPHABET) continue
+                    val toggleKey = if (emojiBranch != null) "emojiKeyEnabled" else "languageKeyEnabled"
+                    val rawInner = emojiBranch ?: langBranch!!
+                    val innerObj = rawInner as? JsonObject
+                    val unwrappedInner = if (innerObj != null && innerObj["$"]?.jsonPrimitive?.contentOrNull == "keyboard_state_selector") {
+                        innerObj["alphabet"] ?: innerObj["default"] ?: rawInner
+                    } else rawInner
+                    sliceRow1.add(wrapStateSelector(toggleKey, unwrappedInner))
+                } else {
+                    val chosen = obj[stateKey] ?: obj["default"]
+                    if (chosen != null) sliceRow1.add(chosen)
+                }
+            } else {
+                sliceRow1.add(el)
+            }
+        }
+        return sliceRow0 to sliceRow1
+    }
+
+    /**
+     * Extracts a clean, unwrapped 2-row Functional JSON slice containing ONLY the keys belonging
+     * to [mode] (`alphabet`, `symbols`, `moreSymbols`, or `dpad`), preserving all inner selectors
+     * (`variation_selector`, `emojiKeyEnabled`, `languageKeyEnabled`) and custom key flags.
+     */
+    fun extractFunctionalSliceJson(
+        fullFunctionalJson: String,
+        mode: FunctionalRowMode,
+    ): String {
+        val fullRows = parseRawJsonRows(fullFunctionalJson)
+        val (row0, row1) = extractModeRowsFromFull(fullRows, mode)
+        val root = buildJsonArray {
+            if (row0.isNotEmpty() || fullRows.size >= 2) {
+                add(buildJsonArray { row0.forEach { add(it) } })
+            }
+            add(buildJsonArray { row1.forEach { add(it) } })
+        }
+        return formatJsonPretty(root)
+    }
+
+    /**
+     * Losslessly merges an edited 2-row [editedSliceJson] for [mode] back into [currentFullFunctionalJson],
+     * leaving the other 3 modes 100% untouched.
+     *
+     * Row 0 `placeholder` handling:
+     * - If a mode omits `{"type":"placeholder"}` from Row 0, all of that mode's Row 0 keys are
+     *   emitted BEFORE the shared `{"type":"placeholder"}` (with empty right-edge keys for that mode),
+     *   while modes that keep `{"type":"placeholder"}` retain their left/right split cleanly.
+     * - If all 4 modes omit `{"type":"placeholder"}`, `{"type":"placeholder"}` is omitted completely.
+     */
+    fun mergeFunctionalSliceIntoFullJson(
+        currentFullFunctionalJson: String,
+        mode: FunctionalRowMode,
+        editedSliceJson: String,
+    ): String {
+        val fullRows = parseRawJsonRows(currentFullFunctionalJson)
+        val editedRows = parseRawJsonRows(editedSliceJson)
+        val editedRow0 = if (editedRows.size >= 2) editedRows[editedRows.lastIndex - 1] else emptyList()
+        val editedRow1 = editedRows.lastOrNull().orEmpty()
+
+        val row0ByMode = LinkedHashMap<FunctionalRowMode, List<JsonElement>>()
+        val row1ByMode = LinkedHashMap<FunctionalRowMode, List<JsonElement>>()
+        for (m in FunctionalRowMode.entries) {
+            if (m == mode) {
+                row0ByMode[m] = editedRow0
+                row1ByMode[m] = editedRow1
+            } else {
+                val (r0, r1) = extractModeRowsFromFull(fullRows, m)
+                row0ByMode[m] = r0
+                row1ByMode[m] = r1
+            }
+        }
+
+        val leftByMode = LinkedHashMap<FunctionalRowMode, List<JsonElement>>()
+        val rightByMode = LinkedHashMap<FunctionalRowMode, List<JsonElement>>()
+        val modesWithPlaceholder = mutableListOf<FunctionalRowMode>()
+        for (m in FunctionalRowMode.entries) {
+            val r0 = row0ByMode[m].orEmpty()
+            val phIdx = r0.indexOfFirst { isPlaceholderJson(it) }
+            if (phIdx >= 0) {
+                modesWithPlaceholder.add(m)
+                leftByMode[m] = r0.subList(0, phIdx)
+                rightByMode[m] = r0.subList(phIdx + 1, r0.size)
+            } else {
+                leftByMode[m] = r0
+                rightByMode[m] = emptyList()
+            }
+        }
+
+        val root = buildJsonArray {
+            // Preserve any extra leading rows above Row 0 (e.g. tablet functional layouts)
+            if (fullRows.size > 2) {
+                for (rIdx in 0 until fullRows.size - 2) {
+                    add(buildJsonArray { fullRows[rIdx].forEach { add(it) } })
+                }
+            }
+
+            // Merged Row 0
+            add(buildJsonArray {
+                for (m in FunctionalRowMode.entries) {
+                    val key = m.jsonStateKey()
+                    leftByMode[m].orEmpty().forEach { add(wrapStateSelector(key, it)) }
+                }
+                if (modesWithPlaceholder.size == FunctionalRowMode.entries.size) {
+                    add(buildJsonObject { put("type", JsonPrimitive("placeholder")) })
+                } else if (modesWithPlaceholder.isNotEmpty()) {
+                    add(buildJsonObject {
+                        put("$", JsonPrimitive("keyboard_state_selector"))
+                        for (m in modesWithPlaceholder) {
+                            put(m.jsonStateKey(), buildJsonObject { put("type", JsonPrimitive("placeholder")) })
+                        }
+                    })
+                }
+                for (m in FunctionalRowMode.entries) {
+                    val key = m.jsonStateKey()
+                    rightByMode[m].orEmpty().forEach { add(wrapStateSelector(key, it)) }
+                }
+            })
+
+            // Merged Row 1
+            add(buildJsonArray {
+                for (m in FunctionalRowMode.entries) {
+                    val stateKey = m.jsonStateKey()
+                    for (el in row1ByMode[m].orEmpty()) {
+                        val obj = el as? JsonObject
+                        val isToggleSelector = m == FunctionalRowMode.ALPHABET &&
+                            obj != null &&
+                            obj["$"]?.jsonPrimitive?.contentOrNull == "keyboard_state_selector" &&
+                            (obj.containsKey("emojiKeyEnabled") || obj.containsKey("languageKeyEnabled"))
+                        if (isToggleSelector) {
+                            val toggleKey = if (obj!!.containsKey("emojiKeyEnabled")) "emojiKeyEnabled" else "languageKeyEnabled"
+                            val inner = obj[toggleKey]!!
+                            val innerObj = inner as? JsonObject
+                            val alreadyScopedToAlphabet = innerObj != null &&
+                                innerObj["$"]?.jsonPrimitive?.contentOrNull == "keyboard_state_selector" &&
+                                innerObj.containsKey("alphabet")
+                            val wrappedInner = if (alreadyScopedToAlphabet) inner else wrapStateSelector("alphabet", inner)
+                            add(wrapStateSelector(toggleKey, wrappedInner))
+                        } else {
+                            add(wrapStateSelector(stateKey, el))
+                        }
+                    }
+                }
+            })
+        }
+        return formatJsonPretty(root)
     }
 
     /**

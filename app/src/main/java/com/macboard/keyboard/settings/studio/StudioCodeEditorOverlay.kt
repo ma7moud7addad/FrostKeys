@@ -59,21 +59,28 @@ import com.macboard.keyboard.latin.utils.LayoutUtilsCustom
 internal fun StudioCodeEditorOverlay(
     pageTitle: String,
     initialPageJson: String,
-    initialFunctionalJson: String?,
+    initialFunctionalSliceJson: String?,
+    initialFunctionalFullJson: String?,
     startOnFunctional: Boolean,
     onDismiss: () -> Unit,
-    onApplyJson: (isFunctional: Boolean, validatedJson: String) -> Unit,
+    onApplyJson: (isFunctional: Boolean, isFullFunctional: Boolean, validatedJson: String) -> Unit,
 ) {
     val ctx = LocalContext.current
-    val supportsFunctionalToggle = initialFunctionalJson != null
+    val supportsFunctionalToggle = initialFunctionalSliceJson != null && initialFunctionalFullJson != null
     var editingFunctional by remember(startOnFunctional, supportsFunctionalToggle) {
         mutableStateOf(startOnFunctional && supportsFunctionalToggle)
     }
+    var showFullFunctional by remember { mutableStateOf(false) }
     var pageDraft by remember(initialPageJson) { mutableStateOf(initialPageJson) }
-    var functionalDraft by remember(initialFunctionalJson) { mutableStateOf(initialFunctionalJson.orEmpty()) }
+    var functionalSliceDraft by remember(initialFunctionalSliceJson) { mutableStateOf(initialFunctionalSliceJson.orEmpty()) }
+    var functionalFullDraft by remember(initialFunctionalFullJson) { mutableStateOf(initialFunctionalFullJson.orEmpty()) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    val activeDraft = if (editingFunctional) functionalDraft else pageDraft
+    val activeDraft = when {
+        !editingFunctional -> pageDraft
+        showFullFunctional -> functionalFullDraft
+        else -> functionalSliceDraft
+    }
 
     fun validateAndApply() {
         val candidate = activeDraft.trim()
@@ -88,7 +95,7 @@ internal fun StudioCodeEditorOverlay(
             return
         }
         errorMessage = null
-        onApplyJson(editingFunctional, candidate)
+        onApplyJson(editingFunctional, showFullFunctional, candidate)
     }
 
     Dialog(
@@ -149,6 +156,7 @@ internal fun StudioCodeEditorOverlay(
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp, vertical = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
                         FilterChip(
                             selected = !editingFunctional,
@@ -169,6 +177,44 @@ internal fun StudioCodeEditorOverlay(
                             modifier = Modifier.height(30.dp),
                         )
                     }
+                    if (editingFunctional) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            FilterChip(
+                                selected = !showFullFunctional,
+                                onClick = {
+                                    showFullFunctional = false
+                                    errorMessage = null
+                                },
+                                label = {
+                                    Text(
+                                        text = stringResource(R.string.visual_studio_code_page_only, pageTitle),
+                                        fontSize = 11.sp,
+                                    )
+                                },
+                                modifier = Modifier.height(26.dp),
+                            )
+                            FilterChip(
+                                selected = showFullFunctional,
+                                onClick = {
+                                    showFullFunctional = true
+                                    errorMessage = null
+                                },
+                                label = {
+                                    Text(
+                                        text = stringResource(R.string.visual_studio_code_full_json),
+                                        fontSize = 11.sp,
+                                    )
+                                },
+                                modifier = Modifier.height(26.dp),
+                            )
+                        }
+                    }
                 }
 
                 HorizontalDivider()
@@ -187,7 +233,11 @@ internal fun StudioCodeEditorOverlay(
                 OutlinedTextField(
                     value = activeDraft,
                     onValueChange = { next ->
-                        if (editingFunctional) functionalDraft = next else pageDraft = next
+                        when {
+                            !editingFunctional -> pageDraft = next
+                            showFullFunctional -> functionalFullDraft = next
+                            else -> functionalSliceDraft = next
+                        }
                         if (errorMessage != null) errorMessage = null
                     },
                     textStyle = TextStyle(

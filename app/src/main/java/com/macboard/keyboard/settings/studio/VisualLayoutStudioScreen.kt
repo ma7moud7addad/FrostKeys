@@ -865,7 +865,7 @@ fun VisualLayoutStudioDialog(
     if (showInStudioCodeEditor) {
         val currentPageJson = pageController.state.rawJsonOverride
             ?: VisualLayoutSerializer.compileToHeliBoardJson(pageController.state)
-        val currentFuncJson = if (activePage.takesBottomFunctionalRow()) {
+        val currentFullFuncJson = if (activePage.takesBottomFunctionalRow()) {
             mainController.state.rawFunctionalJsonOverride
                 ?: FunctionalLayoutSerializer.compileFunctionalJsonByMode(
                     originalFunctionalContent = rawFunctionalContent,
@@ -875,16 +875,36 @@ fun VisualLayoutStudioDialog(
                     hasRow0PlaceholderByMode = mainController.state.effectiveHasRow0PlaceholderByMode(),
                 )
         } else null
+        val currentSliceFuncJson = currentFullFuncJson?.let { full ->
+            FunctionalLayoutSerializer.extractFunctionalSliceJson(full, activePage.functionalRowMode())
+        }
+        val activePageShortTitle = when (activePage) {
+            StudioPage.MAIN, StudioPage.SHIFT -> ctx.getString(R.string.visual_studio_page_main)
+            StudioPage.SYMBOLS -> ctx.getString(R.string.visual_studio_page_symbols)
+            StudioPage.MORE_SYMBOLS -> ctx.getString(R.string.visual_studio_page_more_symbols)
+            StudioPage.DPAD -> ctx.getString(R.string.visual_studio_page_dpad)
+            else -> ctx.getString(activePage.toLayoutType().displayNameId)
+        }
         StudioCodeEditorOverlay(
-            pageTitle = ctx.getString(activePage.toLayoutType().displayNameId),
+            pageTitle = activePageShortTitle,
             initialPageJson = currentPageJson,
-            initialFunctionalJson = currentFuncJson,
+            initialFunctionalSliceJson = currentSliceFuncJson,
+            initialFunctionalFullJson = currentFullFuncJson,
             startOnFunctional = selectedFunctionalKey != null,
             onDismiss = { showInStudioCodeEditor = false },
-            onApplyJson = { isFunctional, validatedJson ->
+            onApplyJson = { isFunctional, isFullFunctional, validatedJson ->
                 if (isFunctional) {
+                    val mergedFullJson = if (isFullFunctional || currentFullFuncJson == null) {
+                        validatedJson
+                    } else {
+                        FunctionalLayoutSerializer.mergeFunctionalSliceIntoFullJson(
+                            currentFullFunctionalJson = currentFullFuncJson,
+                            mode = activePage.functionalRowMode(),
+                            editedSliceJson = validatedJson,
+                        )
+                    }
                     val parsedFunc = FunctionalLayoutSerializer.loadFunctionalLayout(
-                        functionalContent = validatedJson,
+                        functionalContent = mergedFullJson,
                         popupResolver = popupResolver,
                         showEmojiKey = mainController.state.showEmojiKey,
                         showLanguageSwitchKey = mainController.state.showLanguageSwitchKey,
@@ -892,7 +912,7 @@ fun VisualLayoutStudioDialog(
                     applyChange {
                         mainController.applyParsedFunctionalLayout(
                             parsed = parsedFunc,
-                            rawFunctionalJsonOverride = validatedJson,
+                            rawFunctionalJsonOverride = mergedFullJson,
                         )
                     }
                 } else {

@@ -176,6 +176,8 @@
     <string name="visual_studio_code_invalid">تخطيط JSON غير صالح. يرجى التحقق من الصيغة.</string>
     <string name="visual_studio_code_page_tab">كود الصفحة</string>
     <string name="visual_studio_code_functional_tab">كود الصف السفلي</string>
+    <string name="visual_studio_code_page_only">%s فقط</string>
+    <string name="visual_studio_code_full_json">JSON كامل</string>
     <string name="visual_studio_placeholder">مسافة فارغة</string>
     <string name="show_hints">أظهِر تلميحات المفاتيح</string>
     <string name="select_input_method">"اختيار أسلوب الإدخال"</string>
