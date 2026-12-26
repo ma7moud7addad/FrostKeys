@@ -889,6 +889,25 @@ class VisualLayoutStudioController(
         }
     }
 
+    fun movePopupInSelectedBottomKeyToGap(itemId: String, insertGapIndex: Int): Boolean {
+        val current = state.selectedBottomKey() ?: return false
+        val ctx = if (current.supportsContexts) state.activeBottomContext else BottomRowContext.NORMAL
+        val popups = current.configFor(ctx).popups
+        val srcIdx = popups.indexOfFirst { it.id == itemId }
+        if (srcIdx < 0) return false
+        val clampedGap = insertGapIndex.coerceIn(0, popups.size)
+        if (clampedGap == srcIdx || clampedGap == srcIdx + 1) return false
+        val targetIdx = if (clampedGap > srcIdx) clampedGap - 1 else clampedGap
+        mutateSelectedBottomKey { key ->
+            val cfg = key.configFor(ctx)
+            val mutable = cfg.popups.toMutableList()
+            val moved = mutable.removeAt(srcIdx)
+            mutable.add(targetIdx, moved)
+            key.copy(contexts = key.contexts + (ctx to cfg.copy(popups = mutable, popupsEdited = true)))
+        }
+        return true
+    }
+
     fun resetSelectedBottomContext() {
         mutateSelectedBottomKey { key ->
             val ctx = if (key.supportsContexts) state.activeBottomContext else BottomRowContext.NORMAL
@@ -1199,6 +1218,33 @@ class VisualLayoutStudioController(
             }
             key.copy(popups = updated)
         }
+    }
+
+    fun movePopupInSelectedToGap(source: VisualPopupSource, itemId: String, insertGapIndex: Int): Boolean {
+        val current = state.selectedKey() ?: return false
+        val list = when (source) {
+            VisualPopupSource.LAYOUT -> current.popups.layoutPopups
+            VisualPopupSource.LANGUAGE -> current.popups.languagePopups
+            else -> return false
+        }
+        val srcIdx = list.indexOfFirst { it.id == itemId }
+        if (srcIdx < 0) return false
+        val clampedGap = insertGapIndex.coerceIn(0, list.size)
+        if (clampedGap == srcIdx || clampedGap == srcIdx + 1) return false
+        val targetIdx = if (clampedGap > srcIdx) clampedGap - 1 else clampedGap
+        mutateSelectedKey { key ->
+            val p = key.popups
+            val mutable = list.toMutableList()
+            val moved = mutable.removeAt(srcIdx)
+            mutable.add(targetIdx, moved)
+            val updated = when (source) {
+                VisualPopupSource.LAYOUT -> p.copy(layoutPopups = mutable, isExplicit = true)
+                VisualPopupSource.LANGUAGE -> p.copy(languagePopups = mutable, isExplicit = true)
+                else -> p
+            }
+            key.copy(popups = updated)
+        }
+        return true
     }
 
     fun setPrimaryHintPopupOnSelected(itemId: String?) {

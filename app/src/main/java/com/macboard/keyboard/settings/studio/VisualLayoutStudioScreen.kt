@@ -209,6 +209,7 @@ fun VisualLayoutStudioDialog(
     var activePage by remember { mutableStateOf(initialPage) }
     var inspectorMode by remember { mutableStateOf(InspectorMode.MAIN_KEY) }
     var activePopupSource by remember { mutableStateOf(VisualPopupSource.LAYOUT) }
+    var selectedPopupSelection by remember { mutableStateOf<Pair<VisualPopupSource?, String>?>(null) }
 
     // Root-level drag-and-drop state for dragging directly from Top Palette onto Keyboard Canvas
     var studioRootOrigin by remember { mutableStateOf(Offset.Zero) }
@@ -679,6 +680,17 @@ fun VisualLayoutStudioDialog(
 
                     HorizontalDivider()
 
+                    // Clear popup selection cleanly when switching keys, modes, pages, or bottom contexts
+                    LaunchedEffect(
+                        selectedKey?.id,
+                        selectedFunctionalKey?.id,
+                        inspectorMode,
+                        activePage,
+                        functionalState.activeBottomContext,
+                    ) {
+                        selectedPopupSelection = null
+                    }
+
                     // ── Middle Section: Key / Functional-Key Inspector ──────────
                     if (selectedFunctionalKey != null) {
                         BottomKeyInspectorPanel(
@@ -687,14 +699,17 @@ fun VisualLayoutStudioDialog(
                             activeContext = functionalState.activeBottomContext,
                             activePage = activePage,
                             popupResolver = popupResolver,
+                            selectedPopupId = selectedPopupSelection?.takeIf { it.first == null }?.second,
                             onModeChange = { inspectorMode = it },
                             onContextChange = { c -> applyChange { mainController.setBottomContext(c) } },
                             onPreviewWidthChange = { w -> applyChange { mainController.previewSelectedBottomKeyWidth(w) } },
                             onWidthGestureEnd = { applyChange { mainController.endWidthGesture() } },
                             onSetAutoWidth = { applyChange { mainController.setSelectedBottomKeyAutoWidth() } },
                             onResetWidth = { applyChange { mainController.resetSelectedBottomKeyWidth() } },
-                            onRemovePopup = { id -> applyChange { mainController.removePopupFromSelectedBottomKey(id) } },
-                            onReorderPopup = { id, delta -> applyChange { mainController.reorderPopupInSelectedBottomKey(id, delta) } },
+                            onSelectPopup = { id -> selectedPopupSelection = null to id },
+                            onMovePopupToGap = { id, gap ->
+                                applyChange { mainController.movePopupInSelectedBottomKeyToGap(id, gap) }
+                            },
                             onResetContext = { applyChange { mainController.resetSelectedBottomContext() } },
                             onResetKey = { applyChange { mainController.resetSelectedBottomKey() } },
                         )
@@ -706,40 +721,91 @@ fun VisualLayoutStudioDialog(
                             currencySymbol = currencySymbol,
                             popupResolver = popupResolver,
                             activePopupSource = activePopupSource,
+                            selectedPopup = selectedPopupSelection?.let { (src, id) -> if (src != null) src to id else null },
                             onModeChange = { inspectorMode = it },
                             onActivePopupSourceChange = { activePopupSource = it },
                             onPreviewWidthChange = { w -> applyChange { pageController.previewSelectedKeyWidth(w) } },
                             onWidthGestureEnd = { applyChange { pageController.endWidthGesture() } },
                             onResetWidth = { applyChange { pageController.resetSelectedKeyWidth() } },
-                            onRemovePopup = { src, id -> applyChange { pageController.removePopupFromSelected(src, id) } },
-                            onReorderPopup = { src, id, delta -> applyChange { pageController.reorderPopupInSelected(src, id, delta) } },
-                            onSetPrimaryHint = { id -> applyChange { pageController.setPrimaryHintPopupOnSelected(id) } },
-                            onResetPopups = { applyChange { pageController.resetSelectedKeyPopups() } },
+                            onSelectPopup = { src, id ->
+                                activePopupSource = src
+                                selectedPopupSelection = src to id
+                            },
+                            onMovePopupToGap = { src, id, gap ->
+                                applyChange { pageController.movePopupInSelectedToGap(src, id, gap) }
+                            },
+                            onResetPopups = {
+                                selectedPopupSelection = null
+                                applyChange { pageController.resetSelectedKeyPopups() }
+                            },
                         )
                     }
 
-                    // ── Compact Editor Action Bar ───────────────────────────────
+                    // ── Tall Rounded-Square Editor Action Bar ───────────────────
                     val isPrimaryKeySelected = selectedFunctionalKey == null
                     val isRow1BottomSelected = selectedFunctionalKey?.functionalRow == 1
                     val isRow0SideSelected = selectedFunctionalKey?.functionalRow == 0
                     val row1BottomCount = functionalState.visibleRow1FunctionalKeys(activePage.functionalRowMode()).size
+                    val isEditingPopups = inspectorMode == InspectorMode.POPUPS && (
+                        selectedFunctionalKey != null || (!isShiftPage && selectedKey?.keyType != VisualKeyType.PLACEHOLDER)
+                    )
+                    val validSelectedPopup: Pair<VisualPopupSource?, String>? = if (isEditingPopups) {
+                        val sel = selectedPopupSelection
+                        if (sel == null) null
+                        else if (selectedFunctionalKey != null && sel.first == null) {
+                            val effCtx = if (selectedFunctionalKey.supportsContexts) functionalState.activeBottomContext else BottomRowContext.NORMAL
+                            sel.takeIf { selectedFunctionalKey.configFor(effCtx).popups.any { p -> p.id == sel.second } }
+                        } else if (selectedKey != null && sel.first != null) {
+                            val p = selectedKey.popups
+                            val exists = when (sel.first) {
+                                VisualPopupSource.LAYOUT -> p.layoutPopups.any { it.id == sel.second }
+                                VisualPopupSource.LANGUAGE -> p.languagePopups.any { it.id == sel.second }
+                                VisualPopupSource.NUMBER_ROW -> p.numberPopup?.id == sel.second
+                                VisualPopupSource.SYMBOLS -> p.symbolPopup?.id == sel.second
+                                null -> false
+                            }
+                            sel.takeIf { exists }
+                        } else null
+                    } else null
+
                     StudioActionBar(
                         canUndo = effectiveController.canUndo,
                         canRedo = effectiveController.canRedo,
-                        canDeleteKey = (isPrimaryKeySelected && pageState.totalKeyCount() > 1) ||
-                            (isRow1BottomSelected && row1BottomCount > 1) ||
-                            isRow0SideSelected,
+                        canDeleteKey = if (isEditingPopups) {
+                            validSelectedPopup != null
+                        } else {
+                            (isPrimaryKeySelected && pageState.totalKeyCount() > 1) ||
+                                (isRow1BottomSelected && row1BottomCount > 1) ||
+                                isRow0SideSelected
+                        },
                         canAddRow = isPrimaryKeySelected && pageState.rows.size < VisualLayoutStudioController.MAX_ROWS,
                         onUndo = { applyChange { effectiveController.undo() } },
                         onRedo = { applyChange { effectiveController.redo() } },
                         onDeleteKey = {
-                            applyChange {
-                                if (isRow1BottomSelected || isRow0SideSelected) mainController.deleteSelectedBottomKey()
-                                else pageController.deleteSelectedKey()
+                            if (isEditingPopups) {
+                                val target = validSelectedPopup
+                                if (target != null) {
+                                    selectedPopupSelection = null
+                                    applyChange {
+                                        if (target.first == null) {
+                                            mainController.removePopupFromSelectedBottomKey(target.second)
+                                        } else {
+                                            pageController.removePopupFromSelected(target.first!!, target.second)
+                                        }
+                                    }
+                                }
+                            } else {
+                                applyChange {
+                                    if (isRow1BottomSelected || isRow0SideSelected) mainController.deleteSelectedBottomKey()
+                                    else pageController.deleteSelectedKey()
+                                }
                             }
                         },
                         onAddRow = { applyChange { pageController.addRow() } },
-                        onReset = { applyChange { effectiveController.reset() } },
+                        onReset = {
+                            selectedPopupSelection = null
+                            applyChange { effectiveController.reset() }
+                        },
                     )
 
                     // ── Bottom Section: True Live-Themed 1:1 Interactive Keyboard Canvas (Zero Gap!) ──
@@ -1528,14 +1594,15 @@ private fun BottomKeyInspectorPanel(
     activeContext: BottomRowContext,
     activePage: StudioPage,
     popupResolver: PopupSourceResolver?,
+    selectedPopupId: String?,
     onModeChange: (InspectorMode) -> Unit,
     onContextChange: (BottomRowContext) -> Unit,
     onPreviewWidthChange: (Float) -> Unit,
     onWidthGestureEnd: () -> Unit,
     onSetAutoWidth: () -> Unit,
     onResetWidth: () -> Unit,
-    onRemovePopup: (String) -> Unit,
-    onReorderPopup: (String, Int) -> Unit,
+    onSelectPopup: (String) -> Unit,
+    onMovePopupToGap: (String, Int) -> Unit,
     onResetContext: () -> Unit,
     onResetKey: () -> Unit,
 ) {
@@ -1690,75 +1757,15 @@ private fun BottomKeyInspectorPanel(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 10.sp,
                 )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    if (cfg.popups.isEmpty()) {
-                        Text(
-                            text = stringResource(R.string.visual_studio_popup_none),
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                            modifier = Modifier.padding(vertical = 6.dp),
-                        )
-                    } else {
-                        cfg.popups.forEachIndexed { idx, item ->
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (idx == 0) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(
-                                    width = if (idx == 0) 1.5.dp else 0.75.dp,
-                                    color = if (idx == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                                ),
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
-                                ) {
-                                    if (idx > 0) {
-                                        Text(
-                                            "‹",
-                                            fontSize = 13.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier
-                                                .clickable { onReorderPopup(item.id, -1) }
-                                                .padding(horizontal = 2.dp),
-                                        )
-                                    }
-                                    Text(
-                                        text = item.displayLabel(popupResolver?.currencySymbol ?: "$"),
-                                        fontSize = 13.sp,
-                                        fontWeight = if (idx == 0) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (idx == 0) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.padding(horizontal = 3.dp),
-                                    )
-                                    if (idx < cfg.popups.lastIndex) {
-                                        Text(
-                                            "›",
-                                            fontSize = 13.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier
-                                                .clickable { onReorderPopup(item.id, 1) }
-                                                .padding(horizontal = 2.dp),
-                                        )
-                                    }
-                                    Icon(
-                                        painter = painterResource(R.drawable.ic_close),
-                                        contentDescription = stringResource(R.string.delete),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier
-                                            .size(14.dp)
-                                            .clickable { onRemovePopup(item.id) }
-                                            .padding(start = 2.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
+                DraggablePopupTileRow(
+                    items = cfg.popups,
+                    currencySymbol = popupResolver?.currencySymbol ?: "$",
+                    popupResolver = popupResolver,
+                    selectedPopupId = selectedPopupId,
+                    canReorder = true,
+                    onSelectItem = { onSelectPopup(it.id) },
+                    onMoveItemToGap = { item, gap -> onMovePopupToGap(item.id, gap) },
+                )
             }
         }
     }
@@ -1772,14 +1779,14 @@ private fun StudioInspectorPanel(
     currencySymbol: String,
     popupResolver: PopupSourceResolver?,
     activePopupSource: VisualPopupSource,
+    selectedPopup: Pair<VisualPopupSource, String>?,
     onModeChange: (InspectorMode) -> Unit,
     onActivePopupSourceChange: (VisualPopupSource) -> Unit,
     onPreviewWidthChange: (Float) -> Unit,
     onWidthGestureEnd: () -> Unit,
     onResetWidth: () -> Unit,
-    onRemovePopup: (VisualPopupSource, String) -> Unit,
-    onReorderPopup: (VisualPopupSource, String, Int) -> Unit,
-    onSetPrimaryHint: (String?) -> Unit,
+    onSelectPopup: (VisualPopupSource, String) -> Unit,
+    onMovePopupToGap: (VisualPopupSource, String, Int) -> Unit,
     onResetPopups: () -> Unit,
 ) {
     val popupCount = selectedKey?.popups?.totalCount() ?: 0
@@ -1845,10 +1852,10 @@ private fun StudioInspectorPanel(
                 currencySymbol = currencySymbol,
                 popupResolver = popupResolver,
                 activePopupSource = activePopupSource,
+                selectedPopup = selectedPopup,
                 onActivePopupSourceChange = onActivePopupSourceChange,
-                onRemovePopup = onRemovePopup,
-                onReorderPopup = onReorderPopup,
-                onSetPrimaryHint = onSetPrimaryHint,
+                onSelectPopup = onSelectPopup,
+                onMovePopupToGap = onMovePopupToGap,
             )
         }
     }
@@ -2108,20 +2115,19 @@ private fun MultiSourcePopupInspector(
     currencySymbol: String,
     popupResolver: PopupSourceResolver?,
     activePopupSource: VisualPopupSource,
+    selectedPopup: Pair<VisualPopupSource, String>?,
     onActivePopupSourceChange: (VisualPopupSource) -> Unit,
-    onRemovePopup: (VisualPopupSource, String) -> Unit,
-    onReorderPopup: (VisualPopupSource, String, Int) -> Unit,
-    onSetPrimaryHint: (String?) -> Unit,
+    onSelectPopup: (VisualPopupSource, String) -> Unit,
+    onMovePopupToGap: (VisualPopupSource, String, Int) -> Unit,
 ) {
     val popups = selectedKey?.popups ?: VisualKeyPopups()
-    val primaryId = popups.allItemsInOrder().firstOrNull()?.id
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(max = 156.dp)
+            .heightIn(max = 180.dp)
             .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         Text(
             text = stringResource(R.string.visual_studio_popup_tap_hint),
@@ -2136,14 +2142,12 @@ private fun MultiSourcePopupInspector(
             items = popups.layoutPopups,
             currencySymbol = currencySymbol,
             popupResolver = popupResolver,
-            primaryHintId = primaryId,
+            selectedPopupId = selectedPopup?.takeIf { it.first == VisualPopupSource.LAYOUT }?.second,
             isActiveTarget = activePopupSource == VisualPopupSource.LAYOUT,
             canReorder = true,
             onSelectTarget = { onActivePopupSourceChange(VisualPopupSource.LAYOUT) },
-            onTapItem = { onSetPrimaryHint(it.id) },
-            onRemoveItem = { onRemovePopup(VisualPopupSource.LAYOUT, it.id) },
-            onMoveLeft = { onReorderPopup(VisualPopupSource.LAYOUT, it.id, -1) },
-            onMoveRight = { onReorderPopup(VisualPopupSource.LAYOUT, it.id, 1) },
+            onSelectItem = { onSelectPopup(VisualPopupSource.LAYOUT, it.id) },
+            onMoveItemToGap = { item, gap -> onMovePopupToGap(VisualPopupSource.LAYOUT, item.id, gap) },
         )
 
         PopupSourceRow(
@@ -2152,14 +2156,12 @@ private fun MultiSourcePopupInspector(
             items = popups.languagePopups,
             currencySymbol = currencySymbol,
             popupResolver = popupResolver,
-            primaryHintId = primaryId,
+            selectedPopupId = selectedPopup?.takeIf { it.first == VisualPopupSource.LANGUAGE }?.second,
             isActiveTarget = activePopupSource == VisualPopupSource.LANGUAGE,
             canReorder = true,
             onSelectTarget = { onActivePopupSourceChange(VisualPopupSource.LANGUAGE) },
-            onTapItem = { onSetPrimaryHint(it.id) },
-            onRemoveItem = { onRemovePopup(VisualPopupSource.LANGUAGE, it.id) },
-            onMoveLeft = { onReorderPopup(VisualPopupSource.LANGUAGE, it.id, -1) },
-            onMoveRight = { onReorderPopup(VisualPopupSource.LANGUAGE, it.id, 1) },
+            onSelectItem = { onSelectPopup(VisualPopupSource.LANGUAGE, it.id) },
+            onMoveItemToGap = { item, gap -> onMovePopupToGap(VisualPopupSource.LANGUAGE, item.id, gap) },
         )
 
         PopupSourceRow(
@@ -2168,14 +2170,12 @@ private fun MultiSourcePopupInspector(
             items = listOfNotNull(popups.numberPopup),
             currencySymbol = currencySymbol,
             popupResolver = popupResolver,
-            primaryHintId = primaryId,
+            selectedPopupId = selectedPopup?.takeIf { it.first == VisualPopupSource.NUMBER_ROW }?.second,
             isActiveTarget = activePopupSource == VisualPopupSource.NUMBER_ROW,
             canReorder = false,
             onSelectTarget = { onActivePopupSourceChange(VisualPopupSource.NUMBER_ROW) },
-            onTapItem = { onSetPrimaryHint(it.id) },
-            onRemoveItem = { onRemovePopup(VisualPopupSource.NUMBER_ROW, it.id) },
-            onMoveLeft = {},
-            onMoveRight = {},
+            onSelectItem = { onSelectPopup(VisualPopupSource.NUMBER_ROW, it.id) },
+            onMoveItemToGap = { _, _ -> },
         )
 
         PopupSourceRow(
@@ -2184,14 +2184,12 @@ private fun MultiSourcePopupInspector(
             items = listOfNotNull(popups.symbolPopup),
             currencySymbol = currencySymbol,
             popupResolver = popupResolver,
-            primaryHintId = primaryId,
+            selectedPopupId = selectedPopup?.takeIf { it.first == VisualPopupSource.SYMBOLS }?.second,
             isActiveTarget = activePopupSource == VisualPopupSource.SYMBOLS,
             canReorder = false,
             onSelectTarget = { onActivePopupSourceChange(VisualPopupSource.SYMBOLS) },
-            onTapItem = { onSetPrimaryHint(it.id) },
-            onRemoveItem = { onRemovePopup(VisualPopupSource.SYMBOLS, it.id) },
-            onMoveLeft = {},
-            onMoveRight = {},
+            onSelectItem = { onSelectPopup(VisualPopupSource.SYMBOLS, it.id) },
+            onMoveItemToGap = { _, _ -> },
         )
     }
 }
@@ -2203,99 +2201,216 @@ private fun PopupSourceRow(
     items: List<VisualPopupItem>,
     currencySymbol: String,
     popupResolver: PopupSourceResolver?,
-    primaryHintId: String?,
+    selectedPopupId: String?,
     isActiveTarget: Boolean,
     canReorder: Boolean,
     onSelectTarget: () -> Unit,
-    onTapItem: (VisualPopupItem) -> Unit,
-    onRemoveItem: (VisualPopupItem) -> Unit,
-    onMoveLeft: (VisualPopupItem) -> Unit,
-    onMoveRight: (VisualPopupItem) -> Unit,
+    onSelectItem: (VisualPopupItem) -> Unit,
+    onMoveItemToGap: (VisualPopupItem, Int) -> Unit,
 ) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
+        modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Surface(
-            shape = RoundedCornerShape(6.dp),
+            shape = RoundedCornerShape(7.dp),
             color = if (isActiveTarget) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
-            modifier = Modifier
-                .clickable { onSelectTarget() }
-                .padding(end = 2.dp),
+            modifier = Modifier.clickable { onSelectTarget() },
         ) {
             Text(
                 text = title,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = if (isActiveTarget) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp),
             )
         }
 
+        DraggablePopupTileRow(
+            items = items,
+            currencySymbol = currencySymbol,
+            popupResolver = popupResolver,
+            selectedPopupId = selectedPopupId,
+            canReorder = canReorder,
+            onSelectItem = onSelectItem,
+            onMoveItemToGap = onMoveItemToGap,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+/**
+ * Clean, larger square popup tiles (`40dp` tall, `minWidth = 40dp`, minimal padding, `19sp` glyph,
+ * zero inline `×`, `‹ ›`, or `★`). Single tap selects a tile (for deletion via the Action Bar Trash
+ * button); long-press + horizontal drag reorders with a crisp blue vertical insertion bar & ghost.
+ */
+@Composable
+private fun DraggablePopupTileRow(
+    items: List<VisualPopupItem>,
+    currencySymbol: String,
+    popupResolver: PopupSourceResolver?,
+    selectedPopupId: String?,
+    canReorder: Boolean,
+    onSelectItem: (VisualPopupItem) -> Unit,
+    onMoveItemToGap: (VisualPopupItem, Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val haptic = LocalHapticFeedback.current
+    var rowOriginRoot by remember { mutableStateOf(Offset.Zero) }
+    val tileBounds = remember { mutableStateMapOf<String, Rect>() }
+    var draggingItemId by remember { mutableStateOf<String?>(null) }
+    var dragFingerRoot by remember { mutableStateOf(Offset.Zero) }
+    var insertGapIdx by remember { mutableStateOf<Int?>(null) }
+
+    val latestItems by rememberUpdatedState(items)
+    val latestOnMove by rememberUpdatedState(onMoveItemToGap)
+
+    fun resolveGap(fingerX: Float): Int {
+        val current = latestItems
+        if (current.isEmpty()) return 0
+        for (i in current.indices) {
+            val rect = tileBounds[current[i].id] ?: continue
+            if (fingerX < rect.center.x) return i
+        }
+        return current.size
+    }
+
+    Box(
+        modifier = modifier.onGloballyPositioned { coords ->
+            rowOriginRoot = coords.boundsInRoot().topLeft
+        },
+    ) {
         if (items.isEmpty()) {
             Text(
                 text = stringResource(R.string.visual_studio_popup_none),
                 fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                modifier = Modifier.padding(horizontal = 4.dp),
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 10.dp),
             )
         } else {
-            items.forEachIndexed { idx, item ->
-                val isPrimary = item.id == primaryHintId
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = if (isPrimary) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(
-                        width = if (isPrimary) 1.5.dp else 0.75.dp,
-                        color = if (isPrimary) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                    ),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
-                    ) {
-                        if (canReorder && idx > 0) {
-                            Text(
-                                "‹",
-                                fontSize = 13.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier
-                                    .clickable { onMoveLeft(item) }
-                                    .padding(horizontal = 2.dp),
-                            )
-                        }
-                        Text(
-                            text = if (isPrimary) "★ ${item.displayLabel(currencySymbol, popupResolver)}" else item.displayLabel(currencySymbol, popupResolver),
-                            fontSize = 13.sp,
-                            fontWeight = if (isPrimary) FontWeight.Bold else FontWeight.Medium,
-                            color = if (isPrimary) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                items.forEachIndexed { idx, item ->
+                    if (insertGapIdx == idx && draggingItemId != null) {
+                        Box(
                             modifier = Modifier
-                                .clickable { onTapItem(item) }
-                                .padding(horizontal = 3.dp),
-                        )
-                        if (canReorder && idx < items.lastIndex) {
-                            Text(
-                                "›",
-                                fontSize = 13.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier
-                                    .clickable { onMoveRight(item) }
-                                    .padding(horizontal = 2.dp),
-                            )
-                        }
-                        Icon(
-                            painter = painterResource(R.drawable.ic_close),
-                            contentDescription = stringResource(R.string.delete),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier
-                                .size(14.dp)
-                                .clickable { onRemoveItem(item) }
-                                .padding(start = 2.dp),
+                                .width(3.dp)
+                                .height(32.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(MaterialTheme.colorScheme.primary),
                         )
                     }
+                    val isSelected = item.id == selectedPopupId
+                    val isDragging = item.id == draggingItemId
+                    val displayText = item.displayLabel(currencySymbol, popupResolver)
+                    Surface(
+                        shape = RoundedCornerShape(9.dp),
+                        color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(
+                            width = if (isSelected) 2.dp else 0.75.dp,
+                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                        ),
+                        modifier = Modifier
+                            .height(40.dp)
+                            .widthIn(min = 40.dp)
+                            .alpha(if (isDragging) 0.35f else 1f)
+                            .onGloballyPositioned { coords ->
+                                tileBounds[item.id] = coords.boundsInRoot()
+                            }
+                            .clickable { onSelectItem(item) }
+                            .pointerInput(item.id, canReorder, items.size) {
+                                if (!canReorder || items.size <= 1) return@pointerInput
+                                detectDragGesturesAfterLongPress(
+                                    onDragStart = { localOffset ->
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        val rect = tileBounds[item.id]
+                                        draggingItemId = item.id
+                                        onSelectItem(item)
+                                        dragFingerRoot = (rect?.topLeft ?: Offset.Zero) + localOffset
+                                        insertGapIdx = resolveGap(dragFingerRoot.x)
+                                    },
+                                    onDrag = { change, dragAmount ->
+                                        change.consume()
+                                        dragFingerRoot += dragAmount
+                                        insertGapIdx = resolveGap(dragFingerRoot.x)
+                                    },
+                                    onDragEnd = {
+                                        val srcId = draggingItemId
+                                        val gap = insertGapIdx
+                                        draggingItemId = null
+                                        insertGapIdx = null
+                                        if (srcId != null && gap != null) {
+                                            val movedItem = latestItems.firstOrNull { it.id == srcId }
+                                            if (movedItem != null) {
+                                                latestOnMove(movedItem, gap)
+                                            }
+                                        }
+                                    },
+                                    onDragCancel = {
+                                        draggingItemId = null
+                                        insertGapIdx = null
+                                    },
+                                )
+                            },
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                        ) {
+                            Text(
+                                text = displayText,
+                                fontSize = if (displayText.length <= 2) 19.sp else 14.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+                if (insertGapIdx == items.size && draggingItemId != null) {
+                    Box(
+                        modifier = Modifier
+                            .width(3.dp)
+                            .height(32.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(MaterialTheme.colorScheme.primary),
+                    )
+                }
+            }
+        }
+
+        // Subtle floating drag ghost while reordering popup tiles
+        val ghostItem = draggingItemId?.let { id -> items.firstOrNull { it.id == id } }
+        if (ghostItem != null) {
+            val relOffset = dragFingerRoot - rowOriginRoot
+            val ghostLabel = ghostItem.displayLabel(currencySymbol, popupResolver)
+            Surface(
+                shape = RoundedCornerShape(9.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f),
+                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
+                shadowElevation = 6.dp,
+                modifier = Modifier
+                    .offset { IntOffset((relOffset.x - 20f).roundToInt(), (relOffset.y - 24f).roundToInt()) }
+                    .height(40.dp)
+                    .widthIn(min = 40.dp),
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        text = ghostLabel,
+                        fontSize = if (ghostLabel.length <= 2) 19.sp else 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        maxLines = 1,
+                    )
                 }
             }
         }
@@ -2317,15 +2432,15 @@ private fun StudioActionBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+            .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         ActionIconButton(R.drawable.ic_undo_rounded, "Undo", enabled = canUndo, onClick = onUndo)
         ActionIconButton(R.drawable.ic_redo_rounded, "Redo", enabled = canRedo, onClick = onRedo)
         ActionIconButton(R.drawable.ic_bin_rounded, stringResource(R.string.visual_studio_delete_key), enabled = canDeleteKey, onClick = onDeleteKey)
-        ActionChipButton("+Row", enabled = canAddRow, onClick = onAddRow)
-        ActionChipButton("↻", enabled = true, onClick = onReset)
+        ActionChipButton("+Row", enabled = canAddRow, isSquare = false, onClick = onAddRow)
+        ActionChipButton("↻", enabled = true, isSquare = true, onClick = onReset)
     }
 }
 
@@ -2340,15 +2455,16 @@ private fun ActionIconButton(
     FilledTonalButton(
         onClick = onClick,
         enabled = enabled,
-        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-        modifier = Modifier.height(30.dp),
+        shape = RoundedCornerShape(11.dp),
+        contentPadding = PaddingValues(0.dp),
+        modifier = Modifier.size(46.dp),
         colors = ButtonDefaults.filledTonalButtonColors(),
     ) {
         Icon(
             painter = painterResource(iconRes),
             contentDescription = contentDescription,
             modifier = Modifier
-                .size(16.dp)
+                .size(22.dp)
                 .rotate(rotationDegrees),
         )
     }
@@ -2358,16 +2474,23 @@ private fun ActionIconButton(
 private fun ActionChipButton(
     text: String,
     enabled: Boolean,
+    isSquare: Boolean = false,
     onClick: () -> Unit,
 ) {
     FilledTonalButton(
         onClick = onClick,
         enabled = enabled,
-        contentPadding = PaddingValues(horizontal = 9.dp, vertical = 2.dp),
-        modifier = Modifier.height(30.dp),
+        shape = RoundedCornerShape(11.dp),
+        contentPadding = if (isSquare) PaddingValues(0.dp) else PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+        modifier = if (isSquare) Modifier.size(46.dp) else Modifier.height(46.dp),
         colors = ButtonDefaults.filledTonalButtonColors(),
     ) {
-        Text(text, fontSize = 12.sp, maxLines = 1)
+        Text(
+            text = text,
+            fontSize = if (isSquare) 20.sp else 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+        )
     }
 }
 

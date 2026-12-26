@@ -1838,8 +1838,101 @@ class VisualLayoutStudioTest {
         assertEquals(mergedFullJson, ctrl.state.rawFunctionalJsonOverride)
         assertTrue(ctrl.isBottomRowDirty)
     }
+
+    @Test
+    fun popupTileSelectDeleteAndDragReorder_mainAndBottomKeys() {
+        val enSubtype = com.macboard.keyboard.latin.utils.SubtypeSettings
+            .getResourceSubtypesForLocale(Locale.US).first().toSettingsSubtype()
+        val resolver = PopupSourceResolver.create(latinIME, Locale.US, enSubtype)
+        val rawFunc = LayoutUtils.getContent(LayoutType.FUNCTIONAL, "functional_keys", latinIME)
+        val parsedFunc = FunctionalLayoutSerializer.loadFunctionalLayout(rawFunc, resolver)
+        val rawMain = LayoutUtils.getContent(LayoutType.MAIN, "qwerty", latinIME)
+        val initial = VisualLayoutSerializer.loadFromLayout(
+            rawContent = rawMain,
+            locale = Locale.US,
+            popupResolver = resolver,
+            bottomKeys = parsedFunc.sideKeysByMode[FunctionalRowMode.ALPHABET].orEmpty() +
+                parsedFunc.bottomKeysByMode[FunctionalRowMode.ALPHABET].orEmpty(),
+            baseLayoutName = "qwerty",
+            bottomKeysByMode = parsedFunc.bottomKeysByMode,
+            sideKeysByMode = parsedFunc.sideKeysByMode,
+            hasRow0PlaceholderByMode = parsedFunc.hasRow0PlaceholderByMode,
+        )
+        val ctrl = VisualLayoutStudioController(initial, resolver)
+
+        // 1. Select 'a' on Main row 1 and verify Layout popup drag-to-gap + safe delete (parent key stays!)
+        val row1 = ctrl.state.rows[1]
+        val aKey = row1.keys.first { it.label.equals("a", ignoreCase = true) }
+        val row1KeyCountBefore = row1.keys.size
+        ctrl.selectKey(aKey.id)
+
+        assertTrue(ctrl.addPopupToSelected("@", VisualKeyType.CHARACTER, VisualPopupSource.LAYOUT))
+        assertTrue(ctrl.addPopupToSelected("#", VisualKeyType.CHARACTER, VisualPopupSource.LAYOUT))
+        assertTrue(ctrl.addPopupToSelected("$", VisualKeyType.CHARACTER, VisualPopupSource.LAYOUT))
+        val layoutItems = ctrl.state.selectedKey()!!.popups.layoutPopups
+        assertEquals(listOf("@", "#", "$"), layoutItems.map { it.label })
+
+        // Drag '@' (index 0) to gap 3 (after '$') -> ['#', '$', '@']
+        assertTrue(ctrl.movePopupInSelectedToGap(VisualPopupSource.LAYOUT, layoutItems[0].id, 3))
+        assertEquals(listOf("#", "$", "@"), ctrl.state.selectedKey()!!.popups.layoutPopups.map { it.label })
+        assertTrue(ctrl.state.selectedKey()!!.popups.isExplicit)
+
+        // Drag '@' (index 2) to gap 0 (before '#') -> ['@', '#', '$']
+        val atId = ctrl.state.selectedKey()!!.popups.layoutPopups[2].id
+        assertTrue(ctrl.movePopupInSelectedToGap(VisualPopupSource.LAYOUT, atId, 0))
+        assertEquals(listOf("@", "#", "$"), ctrl.state.selectedKey()!!.popups.layoutPopups.map { it.label })
+
+        // Dropping at adjacent gap (same position) returns false (no-op)
+        assertFalse(ctrl.movePopupInSelectedToGap(VisualPopupSource.LAYOUT, atId, 0))
+        assertFalse(ctrl.movePopupInSelectedToGap(VisualPopupSource.LAYOUT, atId, 1))
+
+        // Deleting a selected popup removes ONLY that popup — parent 'a' key and row size stay intact!
+        val hashId = ctrl.state.selectedKey()!!.popups.layoutPopups[1].id
+        ctrl.removePopupFromSelected(VisualPopupSource.LAYOUT, hashId)
+        assertEquals(listOf("@", "$"), ctrl.state.selectedKey()!!.popups.layoutPopups.map { it.label })
+        assertEquals(row1KeyCountBefore, ctrl.state.rows[1].keys.size)
+        assertEquals(aKey.id, ctrl.state.selectedKey()!!.id)
+
+        // Undo restores '#', Redo removes it again
+        assertTrue(ctrl.undo())
+        assertEquals(listOf("@", "#", "$"), ctrl.state.selectedKey()!!.popups.layoutPopups.map { it.label })
+        assertTrue(ctrl.redo())
+        assertEquals(listOf("@", "$"), ctrl.state.selectedKey()!!.popups.layoutPopups.map { it.label })
+
+        // 2. Language popup drag-to-gap on 'a' (e.g., à, á, â, ...)
+        val langBefore = ctrl.state.selectedKey()!!.popups.languagePopups
+        assertTrue(langBefore.size >= 3, "Expected at least 3 language popups for 'a'")
+        val firstLang = langBefore[0]
+        assertTrue(ctrl.movePopupInSelectedToGap(VisualPopupSource.LANGUAGE, firstLang.id, 3))
+        assertEquals(firstLang.label, ctrl.state.selectedKey()!!.popups.languagePopups[2].label)
+        assertTrue(ctrl.undo())
+        assertEquals(firstLang.label, ctrl.state.selectedKey()!!.popups.languagePopups[0].label)
+
+        // 3. Bottom functional row key popup drag-to-gap + safe delete (parent bottom key stays!)
+        val periodKey = ctrl.state.visibleRow1FunctionalKeys(FunctionalRowMode.ALPHABET)
+            .first { it.role == BottomKeyRole.PERIOD }
+        val bottomCountBefore = ctrl.state.visibleRow1FunctionalKeys(FunctionalRowMode.ALPHABET).size
+        ctrl.selectBottomKey(periodKey.id)
+
+        val periodPopupsBefore = ctrl.state.selectedBottomKey()!!.configFor(BottomRowContext.NORMAL).popups
+        assertTrue(periodPopupsBefore.size >= 3, "Expected at least 3 Normal popups on Period key")
+        val firstPeriodPopup = periodPopupsBefore[0]
+        val secondPeriodPopup = periodPopupsBefore[1]
+
+        // Drag index 0 to gap 3 -> moves to index 2
+        assertTrue(ctrl.movePopupInSelectedBottomKeyToGap(firstPeriodPopup.id, 3))
+        val afterDrag = ctrl.state.selectedBottomKey()!!.configFor(BottomRowContext.NORMAL).popups
+        assertEquals(secondPeriodPopup.label, afterDrag[0].label)
+        assertEquals(firstPeriodPopup.label, afterDrag[2].label)
+        assertTrue(ctrl.state.selectedBottomKey()!!.configFor(BottomRowContext.NORMAL).popupsEdited)
+
+        // Delete selected bottom popup removes ONLY that popup, leaving bottom row key intact
+        ctrl.removePopupFromSelectedBottomKey(firstPeriodPopup.id)
+        assertEquals(periodPopupsBefore.size - 1, ctrl.state.selectedBottomKey()!!.configFor(BottomRowContext.NORMAL).popups.size)
+        assertEquals(bottomCountBefore, ctrl.state.visibleRow1FunctionalKeys(FunctionalRowMode.ALPHABET).size)
+
+        // Undo restores deleted bottom popup
+        assertTrue(ctrl.undo())
+        assertEquals(periodPopupsBefore.size, ctrl.state.selectedBottomKey()!!.configFor(BottomRowContext.NORMAL).popups.size)
+    }
 }
-
-
-
-
