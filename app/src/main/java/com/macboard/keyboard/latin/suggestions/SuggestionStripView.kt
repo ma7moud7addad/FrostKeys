@@ -448,7 +448,7 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
                                                             painter = painterResource(resId),
                                                             contentDescription = slot.name,
                                                             tint = contentColor,
-                                                            modifier = Modifier.size(20.dp)
+                                                            modifier = Modifier.size(OUTER_STRIP_ICON_SIZE_DP.dp)
                                                         )
                                                     }
                                                 }
@@ -1539,7 +1539,7 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
         var DEBUG_SUGGESTIONS = false
         private const val DEBUG_INFO_TEXT_SIZE_IN_DIP = 6.5f
         private const val OUTER_STRIP_ICON_SIZE_DP = 25
-        private const val INLINE_TOOLBAR_ICON_SIZE_DP = 20
+        private const val INLINE_TOOLBAR_ICON_SIZE_DP = OUTER_STRIP_ICON_SIZE_DP
         private const val OUTER_DIVIDER_ALPHA = 72 // ~28% peak center opacity
         private const val ACTIVE_VOICE_TINT = 0xFFE53935.toInt()
         private const val EXPAND_ARROW_FLIP_DURATION_MS = 200L
