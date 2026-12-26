@@ -2078,6 +2078,14 @@ public class LatinIME extends InputMethodService implements
             }
             return;
         }
+        if (event.getKeyCode() == KeyCode.ACCESS_POINT) {
+            final KeyboardSwitcher switcher = KeyboardSwitcher.getInstance();
+            switcher.onToggleKeyboard(KeyboardSwitcher.KeyboardSwitchState.ACCESS_POINT);
+            if (switcher.getSuggestionStripView() != null) {
+                switcher.getSuggestionStripView().setAccessPointMenuOpen(switcher.isShowingAccessPointMenu());
+            }
+            return;
+        }
         if (event.getKeyCode() == KeyCode.AI_TOOLS || event.getKeyCode() == -214) {
             KeyboardSwitcher.getInstance().onToggleKeyboard(KeyboardSwitcher.KeyboardSwitchState.AI_TOOLS);
             return;

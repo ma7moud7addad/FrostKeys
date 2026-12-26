@@ -156,6 +156,7 @@ class KeyboardIconsSet private constructor() {
                     ToolbarKey.STICKERS -> R.drawable.ic_klipy_stickers
                     ToolbarKey.RESIZE -> R.drawable.ic_resize_vertical_rounded
                     ToolbarKey.BACKGROUND_GATHERING -> R.drawable.ic_settings_gesture
+                    ToolbarKey.ACCESS_POINT_MENU -> R.drawable.ic_access_point_grid
                 })
             }
         } }

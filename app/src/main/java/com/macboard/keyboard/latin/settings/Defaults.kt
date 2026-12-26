@@ -182,7 +182,10 @@ object Defaults {
     const val PREF_TOOLBAR_SWIPE_DOWN_TO_HIDE = false
     const val PREF_QUICK_PIN_TOOLBAR_KEYS = false
     val PREF_PINNED_TOOLBAR_KEYS = defaultPinnedToolbarPref
+    val PREF_LEFT_TOOLBAR_KEY = com.macboard.keyboard.latin.utils.defaultLeftToolbarKey
     val PREF_PERSISTENT_TOOLBAR_KEY = defaultPersistentToolbarKey
+    val PREF_BOTTOM_LEFT_TOOLBAR_KEY = com.macboard.keyboard.latin.utils.defaultBottomLeftToolbarKey
+    val PREF_BOTTOM_RIGHT_TOOLBAR_KEY = com.macboard.keyboard.latin.utils.defaultBottomRightToolbarKey
     val PREF_TOOLBAR_KEYS = defaultToolbarPref
     const val PREF_AUTO_SHOW_TOOLBAR = false
     const val PREF_AUTO_HIDE_TOOLBAR = false

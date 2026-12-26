@@ -1,13 +1,29 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package com.macboard.keyboard.keyboard
 
-import com.macboard.keyboard.keyboard.BottomActionBarView.TopLeftStripRole
+import android.content.Context
+import android.view.MotionEvent
+import android.view.View
+import android.view.inputmethod.EditorInfo
+import androidx.core.content.edit
+import androidx.test.core.app.ApplicationProvider
+import com.macboard.keyboard.latin.InputAttributes
+import com.macboard.keyboard.latin.R
 import com.macboard.keyboard.latin.settings.Defaults
+import com.macboard.keyboard.latin.settings.Settings
+import com.macboard.keyboard.latin.settings.SettingsValues
+import com.macboard.keyboard.latin.suggestions.SuggestionStripView
+import com.macboard.keyboard.latin.utils.TOOLBAR_KEY_NONE
+import com.macboard.keyboard.latin.utils.ToolbarKey
+import com.macboard.keyboard.latin.utils.prefs
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
+@RunWith(RobolectricTestRunner::class)
 class BottomActionBarTest {
 
     @Test
@@ -17,7 +33,6 @@ class BottomActionBarTest {
 
     @Test
     fun shouldShowOnlyWhenEnabledAndOnMainKeyboardOutsideSecondaryPanels() {
-        // Setting ON + main frame & keyboard visible + not in secondary panel -> visible.
         assertTrue(
             BottomActionBarView.shouldShow(
                 settingEnabled = true,
@@ -26,8 +41,6 @@ class BottomActionBarTest {
                 isInSecondaryPanel = false,
             )
         )
-
-        // Setting OFF -> hidden.
         assertFalse(
             BottomActionBarView.shouldShow(
                 settingEnabled = false,
@@ -36,8 +49,6 @@ class BottomActionBarTest {
                 isInSecondaryPanel = false,
             )
         )
-
-        // Secondary panel open (Emoji, Clipboard, Klipy, Access Point Menu, AI Tools) -> hidden.
         assertFalse(
             BottomActionBarView.shouldShow(
                 settingEnabled = true,
@@ -46,8 +57,6 @@ class BottomActionBarTest {
                 isInSecondaryPanel = true,
             )
         )
-
-        // Main keyboard view hidden -> hidden.
         assertFalse(
             BottomActionBarView.shouldShow(
                 settingEnabled = true,
@@ -56,8 +65,6 @@ class BottomActionBarTest {
                 isInSecondaryPanel = false,
             )
         )
-
-        // Main keyboard frame hidden -> hidden.
         assertFalse(
             BottomActionBarView.shouldShow(
                 settingEnabled = true,
@@ -69,39 +76,97 @@ class BottomActionBarTest {
     }
 
     @Test
-    fun topLeftSuggestionStripButtonSwapsBetweenEmojiAndAccessPointFallback() {
-        // Bottom action bar ON + menu closed -> top-left slot becomes Emoji button.
-        assertEquals(
-            TopLeftStripRole.EMOJI,
-            BottomActionBarView.resolveTopLeftStripRole(
-                bottomActionBarEnabled = true,
-                isAccessPointMenuOpen = false,
-            )
-        )
+    fun togglingBottomActionBarNeverMutatesTopLeftOrTopRightToolbarKeys() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.prefs()
+        prefs.edit {
+            putString(Settings.PREF_LEFT_TOOLBAR_KEY, ToolbarKey.EMOJI.name)
+            putString(Settings.PREF_PERSISTENT_TOOLBAR_KEY, ToolbarKey.CLIPBOARD.name)
+            putBoolean(Settings.PREF_BOTTOM_ACTION_BAR, false)
+        }
+        val attrs = InputAttributes(EditorInfo(), false, context.packageName)
+        val offValues = SettingsValues(context, prefs, context.resources, attrs)
+        assertEquals(ToolbarKey.EMOJI, offValues.mLeftToolbarKey)
+        assertEquals(ToolbarKey.CLIPBOARD, offValues.mPersistentToolbarKey)
 
-        // Bottom action bar OFF + menu closed -> safety fallback keeps Access Point Menu in top-left.
-        assertEquals(
-            TopLeftStripRole.ACCESS_POINT_MENU,
-            BottomActionBarView.resolveTopLeftStripRole(
-                bottomActionBarEnabled = false,
-                isAccessPointMenuOpen = false,
-            )
-        )
+        prefs.edit { putBoolean(Settings.PREF_BOTTOM_ACTION_BAR, true) }
+        val onValues = SettingsValues(context, prefs, context.resources, attrs)
+        assertEquals(ToolbarKey.EMOJI, onValues.mLeftToolbarKey)
+        assertEquals(ToolbarKey.CLIPBOARD, onValues.mPersistentToolbarKey)
+    }
 
-        // Access Point Menu open -> top-left slot is always the Back arrow regardless of setting.
-        assertEquals(
-            TopLeftStripRole.BACK_FROM_ACCESS_POINT,
-            BottomActionBarView.resolveTopLeftStripRole(
-                bottomActionBarEnabled = true,
-                isAccessPointMenuOpen = true,
-            )
-        )
-        assertEquals(
-            TopLeftStripRole.BACK_FROM_ACCESS_POINT,
-            BottomActionBarView.resolveTopLeftStripRole(
-                bottomActionBarEnabled = false,
-                isAccessPointMenuOpen = true,
-            )
-        )
+    @Test
+    fun settingTopLeftOrTopRightToNoneHidesButtonAndAdjacentTaperedDivider() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.prefs()
+        val attrs = InputAttributes(EditorInfo(), false, context.packageName)
+
+        // Both set -> both buttons and both dividers visible
+        prefs.edit {
+            putString(Settings.PREF_LEFT_TOOLBAR_KEY, ToolbarKey.EMOJI.name)
+            putString(Settings.PREF_PERSISTENT_TOOLBAR_KEY, ToolbarKey.CLIPBOARD.name)
+        }
+        Settings.getInstance().loadSettings(context, context.resources.configuration.locale, attrs)
+        val stripBoth = SuggestionStripView(context, null)
+        assertEquals(View.VISIBLE, stripBoth.findViewById<View>(R.id.access_point_trigger_btn).visibility)
+        assertEquals(View.VISIBLE, stripBoth.findViewById<View>(R.id.suggestion_strip_left_divider).visibility)
+        assertEquals(View.VISIBLE, stripBoth.findViewById<View>(R.id.persistent_toolbar_key).visibility)
+        assertEquals(View.VISIBLE, stripBoth.findViewById<View>(R.id.suggestion_strip_right_divider).visibility)
+
+        // Top-Left = None -> left button and left divider hidden; right stays visible
+        prefs.edit { putString(Settings.PREF_LEFT_TOOLBAR_KEY, TOOLBAR_KEY_NONE) }
+        Settings.getInstance().loadSettings(context, context.resources.configuration.locale, attrs)
+        val stripLeftNone = SuggestionStripView(context, null)
+        assertEquals(View.GONE, stripLeftNone.findViewById<View>(R.id.access_point_trigger_btn).visibility)
+        assertEquals(View.GONE, stripLeftNone.findViewById<View>(R.id.suggestion_strip_left_divider).visibility)
+        assertEquals(View.VISIBLE, stripLeftNone.findViewById<View>(R.id.persistent_toolbar_key).visibility)
+        assertEquals(View.VISIBLE, stripLeftNone.findViewById<View>(R.id.suggestion_strip_right_divider).visibility)
+
+        // Top-Right = None -> right button and right divider hidden; left stays visible
+        prefs.edit {
+            putString(Settings.PREF_LEFT_TOOLBAR_KEY, ToolbarKey.ACCESS_POINT_MENU.name)
+            putString(Settings.PREF_PERSISTENT_TOOLBAR_KEY, TOOLBAR_KEY_NONE)
+        }
+        Settings.getInstance().loadSettings(context, context.resources.configuration.locale, attrs)
+        val stripRightNone = SuggestionStripView(context, null)
+        assertEquals(View.VISIBLE, stripRightNone.findViewById<View>(R.id.access_point_trigger_btn).visibility)
+        assertEquals(View.VISIBLE, stripRightNone.findViewById<View>(R.id.suggestion_strip_left_divider).visibility)
+        assertEquals(View.GONE, stripRightNone.findViewById<View>(R.id.persistent_toolbar_key).visibility)
+        assertEquals(View.GONE, stripRightNone.findViewById<View>(R.id.suggestion_strip_right_divider).visibility)
+    }
+
+    @Test
+    fun bottomActionBarSupportsAnyCornerKeyNoneAndUniversalVoiceTouch() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val bar = BottomActionBarView(context)
+        val leftBtn = bar.getChildAt(0)
+        val rightBtn = bar.getChildAt(2)
+
+        var voiceDownCount = 0
+        var voiceUpCount = 0
+        bar.setVoiceTouchListener(object : BottomActionBarView.VoiceTouchListener {
+            override fun onVoiceButtonDown(): Boolean {
+                voiceDownCount++
+                return true
+            }
+            override fun onVoiceButtonUp() {
+                voiceUpCount++
+            }
+            override fun onVoiceButtonCancel() {}
+        })
+
+        // Place VOICE on bottom-left and NONE on bottom-right
+        bar.applySlots(leftKey = ToolbarKey.VOICE, rightKey = null, showsVoiceInputKey = true)
+        assertEquals(View.VISIBLE, leftBtn.visibility)
+        assertEquals(View.GONE, rightBtn.visibility)
+
+        val down = MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, 10f, 10f, 0)
+        val up = MotionEvent.obtain(0, 100, MotionEvent.ACTION_UP, 10f, 10f, 0)
+        assertTrue(leftBtn.dispatchTouchEvent(down))
+        assertTrue(leftBtn.dispatchTouchEvent(up))
+        down.recycle()
+        up.recycle()
+        assertEquals(1, voiceDownCount)
+        assertEquals(1, voiceUpCount)
     }
 }

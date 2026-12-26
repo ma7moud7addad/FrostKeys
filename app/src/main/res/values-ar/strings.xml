@@ -632,4 +632,10 @@
     <string name="prefs_bottom_action_bar">شريط الأزرار السفلي</string>
     <string name="prefs_bottom_action_bar_summary">إظهار أزرار اختصار أسفل الكيبورد</string>
     <string name="prefs_bottom_action_bar_height">ارتفاع الشريط السفلي</string>
+    <string name="access_point_menu">قائمة أدوات الوصول</string>
+    <string name="left_toolbar_key">الزر العلوي الأيسر</string>
+    <string name="bottom_left_toolbar_key">الزر السفلي الأيسر</string>
+    <string name="bottom_right_toolbar_key">الزر السفلي الأيمن</string>
+    <string name="toolbar_key_none">بدون</string>
+    <string name="voice_long_press_protected_note">الضغط المطوّل محجوز لـ Gemini AI Voice</string>
 </resources>

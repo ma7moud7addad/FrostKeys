@@ -96,16 +96,17 @@ private fun ToolbarKeyCustomizer(
 ) {
     val ctx = LocalContext.current
     val prefs = ctx.prefs()
+    val isVoiceKey = key == ToolbarKey.VOICE
     var code by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(getCodeForToolbarKey(key).toString())) }
     var longPressCode by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(getCodeForToolbarKeyLongClick(key).toString())) }
     ThreeButtonAlertDialog(
         onDismissRequest = onDismissRequest,
         onConfirmed = {
             val codes = readCustomKeyCodes(prefs)
-            codes[key] = checkCode(code) to checkCode(longPressCode)
+            codes[key] = checkCode(code) to if (isVoiceKey) null else checkCode(longPressCode)
             writeCustomKeyCodes(prefs, codes)
         },
-        checkOk = { checkCode(code) != null && checkCode(longPressCode) != null },
+        checkOk = { checkCode(code) != null && (isVoiceKey || checkCode(longPressCode) != null) },
         neutralButtonText = if (readCustomKeyCodes(prefs).containsKey(key))
                 stringResource(R.string.button_default)
             else null,
@@ -117,7 +118,7 @@ private fun ToolbarKeyCustomizer(
         },
         title = { Text(key.name.lowercase().getStringResourceOrName("", ctx)) },
         content = {
-            Column {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.key_code), Modifier.weight(0.5f))
                     TextField(
@@ -127,14 +128,22 @@ private fun ToolbarKeyCustomizer(
                         modifier = Modifier.weight(0.5f)
                     )
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.long_press_code), Modifier.weight(0.5f))
-                    TextField(
-                        value = longPressCode,
-                        onValueChange = { longPressCode = it },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.weight(0.5f)
+                if (isVoiceKey) {
+                    Text(
+                        text = stringResource(R.string.voice_long_press_protected_note),
+                        style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                        color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.long_press_code), Modifier.weight(0.5f))
+                        TextField(
+                            value = longPressCode,
+                            onValueChange = { longPressCode = it },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.weight(0.5f)
+                        )
+                    }
                 }
             }
         },

@@ -22,11 +22,13 @@ import com.macboard.keyboard.latin.R
 import com.macboard.keyboard.latin.common.ColorType
 import com.macboard.keyboard.latin.common.Colors
 import com.macboard.keyboard.latin.utils.ToolbarKey
+import com.macboard.keyboard.latin.utils.getCodeForToolbarKeyLongClick
+import com.macboard.keyboard.latin.utils.getStringResourceOrName
 
 /**
- * Optional utility action bar displayed below the main keyboard (Access Point Menu on physical left,
- * Microphone / Voice Input on physical right). Always LTR so left/right positions stay fixed across
- * English and Arabic subtypes.
+ * Optional utility action bar displayed below the main keyboard with independently configurable
+ * physical-left and physical-right [ToolbarKey] slots (or empty when set to None). Always LTR so
+ * left/right positions stay fixed across English and Arabic subtypes.
  */
 class BottomActionBarView @JvmOverloads constructor(
     context: Context,
@@ -34,19 +36,9 @@ class BottomActionBarView @JvmOverloads constructor(
     defStyleAttr: Int = 0,
 ) : FrameLayout(context, attrs, defStyleAttr) {
 
-    enum class ActionSlot {
-        ACCESS_POINT_MENU,
-        VOICE_INPUT,
-    }
-
-    enum class TopLeftStripRole {
-        BACK_FROM_ACCESS_POINT,
-        EMOJI,
-        ACCESS_POINT_MENU,
-    }
-
     interface ActionListener {
-        fun onBottomActionClicked(slot: ActionSlot)
+        fun onBottomKeyClicked(key: ToolbarKey)
+        fun onBottomKeyLongClicked(key: ToolbarKey)
     }
 
     interface VoiceTouchListener {
@@ -86,16 +78,6 @@ class BottomActionBarView @JvmOverloads constructor(
             isMainKeyboardVisible: Boolean,
             isInSecondaryPanel: Boolean,
         ): Boolean = settingEnabled && isMainFrameVisible && isMainKeyboardVisible && !isInSecondaryPanel
-
-        @JvmStatic
-        fun resolveTopLeftStripRole(
-            bottomActionBarEnabled: Boolean,
-            isAccessPointMenuOpen: Boolean,
-        ): TopLeftStripRole = when {
-            isAccessPointMenuOpen -> TopLeftStripRole.BACK_FROM_ACCESS_POINT
-            bottomActionBarEnabled -> TopLeftStripRole.EMOJI
-            else -> TopLeftStripRole.ACCESS_POINT_MENU
-        }
     }
 
     private val leftButton: ImageButton
@@ -103,6 +85,9 @@ class BottomActionBarView @JvmOverloads constructor(
     private val statusTextView: android.widget.TextView
     private var actionListener: ActionListener? = null
     private var voiceTouchListener: VoiceTouchListener? = null
+    private var leftKey: ToolbarKey? = ToolbarKey.ACCESS_POINT_MENU
+    private var rightKey: ToolbarKey? = ToolbarKey.VOICE
+    private var showsVoiceInputKey: Boolean = true
     private var isVoiceActive: Boolean = false
     private var lastColors: Colors? = null
     private var currentHeightDp: Int = BAR_HEIGHT_DP.toInt()
@@ -130,8 +115,6 @@ class BottomActionBarView @JvmOverloads constructor(
         val verticalPad = (((currentHeightDp * density).toInt() - iconSizePx) / 2).coerceAtLeast(0)
 
         leftButton = createActionButton(
-            slot = ActionSlot.ACCESS_POINT_MENU,
-            contentDescriptionText = "Access Point Menu",
             horizontalPad = horizontalPad,
             verticalPad = verticalPad,
         )
@@ -161,18 +144,31 @@ class BottomActionBarView @JvmOverloads constructor(
         )
 
         rightButton = createActionButton(
-            slot = ActionSlot.VOICE_INPUT,
-            contentDescriptionText = context.getString(R.string.spoken_description_mic),
             horizontalPad = horizontalPad,
             verticalPad = verticalPad,
         )
-        installVoiceTouchHandling(rightButton)
         addView(
             rightButton,
             LayoutParams(buttonWidthPx, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END or Gravity.CENTER_VERTICAL).apply {
                 marginEnd = edgeMarginPx
             }
         )
+
+        bindSlotButton(leftButton, leftKey)
+        bindSlotButton(rightButton, rightKey)
+    }
+
+    fun applySlots(
+        leftKey: ToolbarKey?,
+        rightKey: ToolbarKey?,
+        showsVoiceInputKey: Boolean = true,
+    ) {
+        this.leftKey = leftKey
+        this.rightKey = rightKey
+        this.showsVoiceInputKey = showsVoiceInputKey
+        bindSlotButton(leftButton, leftKey)
+        bindSlotButton(rightButton, rightKey)
+        lastColors?.let { applyTheme(it) }
     }
 
     fun applyHeightDp(heightDp: Int) {
@@ -242,18 +238,34 @@ class BottomActionBarView @JvmOverloads constructor(
     fun applyTheme(colors: Colors) {
         lastColors = colors
         val iconTint = colors.get(ColorType.KEY_ICON)
-        val voiceTint = if (isVoiceActive) ACTIVE_VOICE_TINT else iconTint
 
         val bgLuminance = androidx.core.graphics.ColorUtils.calculateLuminance(colors.get(ColorType.MAIN_BACKGROUND))
         val statusColor = if (bgLuminance < 0.5) STATUS_ERROR_DARK_BG else STATUS_ERROR_LIGHT_BG
         statusTextView.setTextColor(statusColor)
 
-        val accessPointIcon = ContextCompat.getDrawable(context, R.drawable.ic_access_point_grid)
-        val voiceIcon = KeyboardIconsSet.instance.getNewDrawable(ToolbarKey.VOICE.name, context)
-            ?: ContextCompat.getDrawable(context, R.drawable.sym_keyboard_voice_rounded)
+        applyButtonStyle(leftButton, leftKey, iconTint)
+        applyButtonStyle(rightButton, rightKey, iconTint)
+    }
 
-        applyButtonStyle(leftButton, accessPointIcon, iconTint)
-        applyButtonStyle(rightButton, voiceIcon, voiceTint)
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    private fun bindSlotButton(button: ImageButton, key: ToolbarKey?) {
+        button.tag = key
+        val visible = key != null && (key != ToolbarKey.VOICE || showsVoiceInputKey)
+        button.visibility = if (visible) VISIBLE else GONE
+        if (key == null) {
+            button.contentDescription = null
+            button.setOnTouchListener(null)
+            button.isLongClickable = false
+            return
+        }
+        button.contentDescription = key.name.lowercase().getStringResourceOrName("", context)
+        if (key == ToolbarKey.VOICE) {
+            installVoiceTouchHandling(button)
+            button.isLongClickable = false
+        } else {
+            button.setOnTouchListener(null)
+            button.isLongClickable = true
+        }
     }
 
     @android.annotation.SuppressLint("ClickableViewAccessibility")
@@ -288,8 +300,6 @@ class BottomActionBarView @JvmOverloads constructor(
     }
 
     private fun createActionButton(
-        slot: ActionSlot,
-        contentDescriptionText: CharSequence,
         horizontalPad: Int,
         verticalPad: Int,
     ): ImageButton = ImageButton(context).apply {
@@ -297,28 +307,51 @@ class BottomActionBarView @JvmOverloads constructor(
         foreground = null
         setPadding(horizontalPad, verticalPad, horizontalPad, verticalPad)
         scaleType = ImageView.ScaleType.FIT_CENTER
-        contentDescription = contentDescriptionText
         setOnClickListener { view ->
+            val key = view.tag as? ToolbarKey ?: return@setOnClickListener
             AudioAndHapticFeedbackManager.getInstance().performHapticAndAudioFeedback(
                 KeyCode.NOT_SPECIFIED,
                 view,
                 HapticEvent.KEY_PRESS
             )
-            actionListener?.onBottomActionClicked(slot)
+            actionListener?.onBottomKeyClicked(key)
+        }
+        setOnLongClickListener { view ->
+            val key = view.tag as? ToolbarKey ?: return@setOnLongClickListener false
+            if (key == ToolbarKey.VOICE) return@setOnLongClickListener false
+            val longCode = getCodeForToolbarKeyLongClick(key)
+            if (longCode == KeyCode.UNSPECIFIED) return@setOnLongClickListener false
+            AudioAndHapticFeedbackManager.getInstance().performHapticFeedback(view, HapticEvent.KEY_LONG_PRESS)
+            actionListener?.onBottomKeyLongClicked(key)
+            true
         }
     }
 
+    private fun resolveIcon(key: ToolbarKey): Drawable? =
+        KeyboardIconsSet.instance.getNewDrawable(key.name, context)
+            ?: when (key) {
+                ToolbarKey.ACCESS_POINT_MENU -> ContextCompat.getDrawable(context, R.drawable.ic_access_point_grid)
+                ToolbarKey.VOICE -> ContextCompat.getDrawable(context, R.drawable.sym_keyboard_voice_rounded)
+                else -> null
+            }
+
     private fun applyButtonStyle(
         button: ImageButton,
-        icon: Drawable?,
-        iconTint: Int,
+        key: ToolbarKey?,
+        defaultTint: Int,
     ) {
         button.background = null
         button.foreground = null
+        if (key == null) {
+            button.setImageDrawable(null)
+            return
+        }
+        val icon = resolveIcon(key)
         if (icon == null) {
             button.setImageDrawable(null)
             return
         }
+        val iconTint = if (key == ToolbarKey.VOICE && isVoiceActive) ACTIVE_VOICE_TINT else defaultTint
         val wrapped = DrawableCompat.wrap(icon.mutate())
         DrawableCompat.setTint(wrapped, iconTint)
         DrawableCompat.setTintMode(wrapped, PorterDuff.Mode.SRC_IN)

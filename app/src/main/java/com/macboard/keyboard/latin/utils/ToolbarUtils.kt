@@ -121,44 +121,52 @@ fun getCodeForToolbarKey(key: ToolbarKey) = Settings.getInstance().getCustomTool
     STICKERS -> KeyCode.STICKERS
     RESIZE -> KeyCode.RESIZE_KEYBOARD
     BACKGROUND_GATHERING -> KeyCode.BACKGROUND_GATHERING
+    ACCESS_POINT_MENU -> KeyCode.ACCESS_POINT
 }
 
-fun getCodeForToolbarKeyLongClick(key: ToolbarKey) = Settings.getInstance().getCustomToolbarLongpressCode(key) ?: when (key) {
-    CLIPBOARD -> KeyCode.CLIPBOARD_PASTE
-    UNDO -> KeyCode.REDO
-    REDO -> KeyCode.UNDO
-    SELECT_ALL -> KeyCode.CLIPBOARD_SELECT_WORD
-    SELECT_WORD -> KeyCode.CLIPBOARD_SELECT_ALL
-    COPY -> KeyCode.CLIPBOARD_CUT
-    PASTE -> KeyCode.CLIPBOARD
-    LEFT -> KeyCode.WORD_LEFT
-    RIGHT -> KeyCode.WORD_RIGHT
-    UP -> KeyCode.PAGE_UP
-    DOWN -> KeyCode.PAGE_DOWN
-    WORD_LEFT -> KeyCode.MOVE_START_OF_LINE
-    WORD_RIGHT -> KeyCode.MOVE_END_OF_LINE
-    PAGE_UP -> KeyCode.MOVE_START_OF_PAGE
-    PAGE_DOWN -> KeyCode.MOVE_END_OF_PAGE
-    BACKGROUND_GATHERING -> KeyCode.BACKGROUND_GATHERING_TEMP_OFF
-    else -> KeyCode.UNSPECIFIED
+fun getCodeForToolbarKeyLongClick(key: ToolbarKey): Int {
+    // VOICE long-press is strictly reserved for Gemini AI Voice push-to-talk recording.
+    if (key == VOICE) return KeyCode.UNSPECIFIED
+    return Settings.getInstance().getCustomToolbarLongpressCode(key) ?: when (key) {
+        CLIPBOARD -> KeyCode.CLIPBOARD_PASTE
+        UNDO -> KeyCode.REDO
+        REDO -> KeyCode.UNDO
+        SELECT_ALL -> KeyCode.CLIPBOARD_SELECT_WORD
+        SELECT_WORD -> KeyCode.CLIPBOARD_SELECT_ALL
+        COPY -> KeyCode.CLIPBOARD_CUT
+        PASTE -> KeyCode.CLIPBOARD
+        LEFT -> KeyCode.WORD_LEFT
+        RIGHT -> KeyCode.WORD_RIGHT
+        UP -> KeyCode.PAGE_UP
+        DOWN -> KeyCode.PAGE_DOWN
+        WORD_LEFT -> KeyCode.MOVE_START_OF_LINE
+        WORD_RIGHT -> KeyCode.MOVE_END_OF_LINE
+        PAGE_UP -> KeyCode.MOVE_START_OF_PAGE
+        PAGE_DOWN -> KeyCode.MOVE_END_OF_PAGE
+        BACKGROUND_GATHERING -> KeyCode.BACKGROUND_GATHERING_TEMP_OFF
+        else -> KeyCode.UNSPECIFIED
+    }
 }
 
 // names need to be aligned with resources strings (using lowercase of key.name)
 enum class ToolbarKey {
     VOICE, CLIPBOARD, NUMPAD, DPAD, UNDO, REDO, SETTINGS, SELECT_ALL, SELECT_WORD, COPY, CUT, PASTE, ONE_HANDED, SPLIT,
     INCOGNITO, AUTOCORRECT, CLEAR_CLIPBOARD, CLOSE_HISTORY, EMOJI, LEFT, RIGHT, UP, DOWN, WORD_LEFT, WORD_RIGHT,
-    PAGE_UP, PAGE_DOWN, FULL_LEFT, FULL_RIGHT, PAGE_START, PAGE_END, AI_TOOLS, GIFS, STICKERS, RESIZE, BACKGROUND_GATHERING
+    PAGE_UP, PAGE_DOWN, FULL_LEFT, FULL_RIGHT, PAGE_START, PAGE_END, AI_TOOLS, GIFS, STICKERS, RESIZE, BACKGROUND_GATHERING,
+    ACCESS_POINT_MENU
 }
 
 enum class ToolbarMode {
     EXPANDABLE, TOOLBAR_KEYS, SUGGESTION_STRIP, HIDDEN,
 }
 
+const val TOOLBAR_KEY_NONE = "NONE"
+
 val toolbarKeyStrings = entries.associateWithTo(EnumMap(ToolbarKey::class.java)) { it.toString().lowercase(Locale.US) }
 
 val defaultToolbarPref by lazy {
     val default = listOf(SETTINGS, VOICE, CLIPBOARD, UNDO, REDO, SELECT_WORD, COPY, PASTE, LEFT, RIGHT, RESIZE)
-    val others = entries.filterNot { it in default || it == CLOSE_HISTORY }
+    val others = entries.filterNot { it in default || it == CLOSE_HISTORY || it == ACCESS_POINT_MENU }
     default.joinToString(Separators.ENTRY) { it.name + Separators.KV + true } + Separators.ENTRY +
             others.joinToString(Separators.ENTRY) { it.name + Separators.KV + false }
 }
@@ -167,7 +175,13 @@ val defaultPinnedToolbarPref = entries.filterNot { it == CLOSE_HISTORY }.joinToS
     it.name + Separators.KV + false
 }
 
-val defaultPersistentToolbarKey = VOICE.name
+val defaultLeftToolbarKey = EMOJI.name
+val defaultPersistentToolbarKey = CLIPBOARD.name
+val defaultBottomLeftToolbarKey = ACCESS_POINT_MENU.name
+val defaultBottomRightToolbarKey = VOICE.name
+
+/** All ToolbarKeys selectable for any of the 4 corner slots (includes ACCESS_POINT_MENU, excludes CLOSE_HISTORY). */
+fun selectableCornerToolbarKeys(): List<ToolbarKey> = entries.filterNot { it == CLOSE_HISTORY }
 
 /** add missing keys, typically because a new key has been added */
 fun upgradeToolbarPrefs(prefs: SharedPreferences) {
@@ -178,7 +192,7 @@ fun upgradeToolbarPrefs(prefs: SharedPreferences) {
 private fun upgradeToolbarPref(prefs: SharedPreferences, pref: String, default: String) {
     if (!prefs.contains(pref)) return
     val list = prefs.getString(pref, default)!!.split(Separators.ENTRY).toMutableList()
-    val splitDefault = defaultToolbarPref.split(Separators.ENTRY)
+    val splitDefault = default.split(Separators.ENTRY)
     splitDefault.forEach { entry ->
         val keyWithSeparator = entry.substringBefore(Separators.KV) + Separators.KV
         if (list.none { it.startsWith(keyWithSeparator) }) {
@@ -189,17 +203,24 @@ private fun upgradeToolbarPref(prefs: SharedPreferences, pref: String, default: 
     }
     // likely not needed, but better prepare for possibility of key removal
     list.removeAll {
-        try {
-            ToolbarKey.valueOf(it.substringBefore(Separators.KV))
-            false
-        } catch (_: IllegalArgumentException) {
+        val keyName = it.substringBefore(Separators.KV)
+        if (pref == Settings.PREF_TOOLBAR_KEYS && keyName == ACCESS_POINT_MENU.name) {
             true
+        } else {
+            try {
+                ToolbarKey.valueOf(keyName)
+                false
+            } catch (_: IllegalArgumentException) {
+                true
+            }
         }
     }
     prefs.edit { putString(pref, list.joinToString(Separators.ENTRY)) }
 }
 
-fun getEnabledToolbarKeys(prefs: SharedPreferences) = getEnabledToolbarKeys(prefs, Settings.PREF_TOOLBAR_KEYS, defaultToolbarPref)
+fun getEnabledToolbarKeys(prefs: SharedPreferences) =
+    getEnabledToolbarKeys(prefs, Settings.PREF_TOOLBAR_KEYS, defaultToolbarPref)
+        .filterNot { it == ACCESS_POINT_MENU }
 
 fun getPinnedToolbarKeys(prefs: SharedPreferences, excludedKey: ToolbarKey? = null) =
     getEnabledToolbarKeys(prefs, Settings.PREF_PINNED_TOOLBAR_KEYS, defaultPinnedToolbarPref)
@@ -212,14 +233,28 @@ fun getToolbarKeyFromDragData(localState: Any?, clipData: ClipData?): ToolbarKey
     return runCatching { ToolbarKey.valueOf(keyName ?: "") }.getOrNull()
 }
 
-fun getPersistentToolbarKey(prefs: SharedPreferences): ToolbarKey {
-    val stored = prefs.getString(Settings.PREF_PERSISTENT_TOOLBAR_KEY, Defaults.PREF_PERSISTENT_TOOLBAR_KEY)
+fun getCornerToolbarKey(prefs: SharedPreferences, prefKey: String, defaultValue: String): ToolbarKey? {
+    val stored = prefs.getString(prefKey, defaultValue)
+    if (stored == TOOLBAR_KEY_NONE) return null
     val key = runCatching { ToolbarKey.valueOf(stored ?: "") }.getOrNull()
     if (key != null && key != CLOSE_HISTORY) return key
 
-    prefs.edit { putString(Settings.PREF_PERSISTENT_TOOLBAR_KEY, defaultPersistentToolbarKey) }
-    return VOICE
+    prefs.edit { putString(prefKey, defaultValue) }
+    if (defaultValue == TOOLBAR_KEY_NONE) return null
+    return runCatching { ToolbarKey.valueOf(defaultValue) }.getOrNull()
 }
+
+fun getLeftToolbarKey(prefs: SharedPreferences): ToolbarKey? =
+    getCornerToolbarKey(prefs, Settings.PREF_LEFT_TOOLBAR_KEY, Defaults.PREF_LEFT_TOOLBAR_KEY)
+
+fun getPersistentToolbarKey(prefs: SharedPreferences): ToolbarKey? =
+    getCornerToolbarKey(prefs, Settings.PREF_PERSISTENT_TOOLBAR_KEY, Defaults.PREF_PERSISTENT_TOOLBAR_KEY)
+
+fun getBottomLeftToolbarKey(prefs: SharedPreferences): ToolbarKey? =
+    getCornerToolbarKey(prefs, Settings.PREF_BOTTOM_LEFT_TOOLBAR_KEY, Defaults.PREF_BOTTOM_LEFT_TOOLBAR_KEY)
+
+fun getBottomRightToolbarKey(prefs: SharedPreferences): ToolbarKey? =
+    getCornerToolbarKey(prefs, Settings.PREF_BOTTOM_RIGHT_TOOLBAR_KEY, Defaults.PREF_BOTTOM_RIGHT_TOOLBAR_KEY)
 
 fun addPinnedKey(prefs: SharedPreferences, key: ToolbarKey): Boolean {
     val persistentKey = getPersistentToolbarKey(prefs)
@@ -304,7 +339,10 @@ private fun getEnabledToolbarKeys(prefs: SharedPreferences, pref: String, defaul
 }
 
 fun writeCustomKeyCodes(prefs: SharedPreferences, codes: EnumMap<ToolbarKey, Pair<Int?, Int?>>) {
-    val string = codes.mapNotNull { entry -> entry.value?.let { "${entry.key.name},${it.first},${it.second}" } }.joinToString(";")
+    val string = codes.mapNotNull { entry ->
+        val sanitized = if (entry.key == VOICE) entry.value?.first to null else entry.value
+        sanitized?.let { "${entry.key.name},${it.first},${it.second}" }
+    }.joinToString(";")
     prefs.edit { putString(Settings.PREF_TOOLBAR_CUSTOM_KEY_CODES, string) }
 }
 
@@ -314,7 +352,9 @@ fun readCustomKeyCodes(prefs: SharedPreferences): EnumMap<ToolbarKey, Pair<Int?,
         .split(";").forEach {
             runCatching {
                 val s = it.split(",")
-                map[ToolbarKey.valueOf(s[0])] = s[1].toIntOrNull() to s[2].toIntOrNull()
+                val key = ToolbarKey.valueOf(s[0])
+                val longPress = if (key == VOICE) null else s[2].toIntOrNull()
+                map[key] = s[1].toIntOrNull() to longPress
             }
         }
     return map
@@ -327,6 +367,7 @@ fun getCustomKeyCode(key: ToolbarKey, prefs: SharedPreferences): Int? {
 }
 
 fun getCustomLongpressKeyCode(key: ToolbarKey, prefs: SharedPreferences): Int? {
+    if (key == VOICE) return null
     if (customToolbarKeyCodes == null)
         customToolbarKeyCodes = readCustomKeyCodes(prefs)
     return customToolbarKeyCodes!![key]?.second

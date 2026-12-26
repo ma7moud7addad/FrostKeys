@@ -28,11 +28,85 @@ class ToolbarUtilsTest {
     }
 
     @Test
-    fun persistentToolbarKeyFallsBackToVoiceForInvalidValue() {
+    fun persistentToolbarKeyFallsBackToClipboardForInvalidValue() {
         prefs.edit { putString(Settings.PREF_PERSISTENT_TOOLBAR_KEY, "NOT_A_TOOLBAR_KEY") }
 
-        assertEquals(ToolbarKey.VOICE, getPersistentToolbarKey(prefs))
+        assertEquals(ToolbarKey.CLIPBOARD, getPersistentToolbarKey(prefs))
         assertEquals(Defaults.PREF_PERSISTENT_TOOLBAR_KEY, prefs.getString(Settings.PREF_PERSISTENT_TOOLBAR_KEY, null))
+    }
+
+    @Test
+    fun fourCornerSlotsHaveIndependentDefaultsAndAcceptAnyKeyOrNone() {
+        // Exact required defaults
+        assertEquals(ToolbarKey.EMOJI, getLeftToolbarKey(prefs))
+        assertEquals(ToolbarKey.CLIPBOARD, getPersistentToolbarKey(prefs))
+        assertEquals(ToolbarKey.ACCESS_POINT_MENU, getBottomLeftToolbarKey(prefs))
+        assertEquals(ToolbarKey.VOICE, getBottomRightToolbarKey(prefs))
+
+        // Independently assign any ToolbarKey (including ACCESS_POINT_MENU & VOICE)
+        prefs.edit {
+            putString(Settings.PREF_LEFT_TOOLBAR_KEY, ToolbarKey.ACCESS_POINT_MENU.name)
+            putString(Settings.PREF_PERSISTENT_TOOLBAR_KEY, ToolbarKey.VOICE.name)
+            putString(Settings.PREF_BOTTOM_LEFT_TOOLBAR_KEY, ToolbarKey.UNDO.name)
+            putString(Settings.PREF_BOTTOM_RIGHT_TOOLBAR_KEY, ToolbarKey.REDO.name)
+        }
+        assertEquals(ToolbarKey.ACCESS_POINT_MENU, getLeftToolbarKey(prefs))
+        assertEquals(ToolbarKey.VOICE, getPersistentToolbarKey(prefs))
+        assertEquals(ToolbarKey.UNDO, getBottomLeftToolbarKey(prefs))
+        assertEquals(ToolbarKey.REDO, getBottomRightToolbarKey(prefs))
+
+        // Independently assign NONE to all 4 corners
+        prefs.edit {
+            putString(Settings.PREF_LEFT_TOOLBAR_KEY, TOOLBAR_KEY_NONE)
+            putString(Settings.PREF_PERSISTENT_TOOLBAR_KEY, TOOLBAR_KEY_NONE)
+            putString(Settings.PREF_BOTTOM_LEFT_TOOLBAR_KEY, TOOLBAR_KEY_NONE)
+            putString(Settings.PREF_BOTTOM_RIGHT_TOOLBAR_KEY, TOOLBAR_KEY_NONE)
+        }
+        assertEquals(null, getLeftToolbarKey(prefs))
+        assertEquals(null, getPersistentToolbarKey(prefs))
+        assertEquals(null, getBottomLeftToolbarKey(prefs))
+        assertEquals(null, getBottomRightToolbarKey(prefs))
+    }
+
+    @Test
+    fun accessPointMenuExcludedFromInnerMenuGridButSelectableInCorners() {
+        assertTrue(ToolbarKey.ACCESS_POINT_MENU in selectableCornerToolbarKeys())
+        assertFalse(ToolbarKey.CLOSE_HISTORY in selectableCornerToolbarKeys())
+        assertFalse(ToolbarKey.ACCESS_POINT_MENU in getEnabledToolbarKeys(prefs))
+        assertFalse(defaultToolbarPref.contains(ToolbarKey.ACCESS_POINT_MENU.name))
+    }
+
+    @Test
+    fun accessPointMenuSupportsCustomPressAndLongPressWhileVoiceLongPressIsProtected() {
+        val codes = java.util.EnumMap<ToolbarKey, Pair<Int?, Int?>>(ToolbarKey::class.java)
+        codes[ToolbarKey.ACCESS_POINT_MENU] =
+            com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode.ACCESS_POINT to
+                com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode.SETTINGS
+        // Attempt to set a custom long-press code on VOICE — must be strictly stripped/ignored
+        codes[ToolbarKey.VOICE] =
+            com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode.VOICE_INPUT to
+                com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode.CLIPBOARD
+        writeCustomKeyCodes(prefs, codes)
+        clearCustomToolbarKeyCodes()
+
+        assertEquals(
+            com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode.ACCESS_POINT,
+            getCustomKeyCode(ToolbarKey.ACCESS_POINT_MENU, prefs)
+        )
+        assertEquals(
+            com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode.SETTINGS,
+            getCustomLongpressKeyCode(ToolbarKey.ACCESS_POINT_MENU, prefs)
+        )
+        assertEquals(
+            com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode.VOICE_INPUT,
+            getCustomKeyCode(ToolbarKey.VOICE, prefs)
+        )
+        assertEquals(null, getCustomLongpressKeyCode(ToolbarKey.VOICE, prefs))
+        assertEquals(
+            com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode.UNSPECIFIED,
+            getCodeForToolbarKeyLongClick(ToolbarKey.VOICE)
+        )
+        clearCustomToolbarKeyCodes()
     }
 
     @Test
@@ -105,7 +179,10 @@ class ToolbarUtilsTest {
     @Test
     fun dragPinFromAccessAppendsWhenDroppedPastShortRow() {
         val enabled = listOf(ToolbarKey.CLIPBOARD, ToolbarKey.NUMPAD, ToolbarKey.UNDO)
-        prefs.edit { putString(Settings.PREF_PINNED_TOOLBAR_KEYS, pinnedPref(enabled)) }
+        prefs.edit {
+            putString(Settings.PREF_PERSISTENT_TOOLBAR_KEY, ToolbarKey.VOICE.name)
+            putString(Settings.PREF_PINNED_TOOLBAR_KEYS, pinnedPref(enabled))
+        }
 
         assertEquals(
             listOf(ToolbarKey.CLIPBOARD, ToolbarKey.NUMPAD, ToolbarKey.UNDO, ToolbarKey.STICKERS),
@@ -116,7 +193,10 @@ class ToolbarUtilsTest {
     @Test
     fun dragPinnedKeyMovesExistingKeyWithoutDuplicating() {
         val enabled = listOf(ToolbarKey.CLIPBOARD, ToolbarKey.NUMPAD, ToolbarKey.UNDO, ToolbarKey.REDO)
-        prefs.edit { putString(Settings.PREF_PINNED_TOOLBAR_KEYS, pinnedPref(enabled)) }
+        prefs.edit {
+            putString(Settings.PREF_PERSISTENT_TOOLBAR_KEY, ToolbarKey.VOICE.name)
+            putString(Settings.PREF_PINNED_TOOLBAR_KEYS, pinnedPref(enabled))
+        }
 
         assertEquals(
             listOf(ToolbarKey.NUMPAD, ToolbarKey.UNDO, ToolbarKey.CLIPBOARD, ToolbarKey.REDO),

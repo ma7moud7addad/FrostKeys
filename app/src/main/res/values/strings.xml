@@ -1451,4 +1451,10 @@ New dictionary:
     <string name="prefs_bottom_action_bar">Bottom action bar</string>
     <string name="prefs_bottom_action_bar_summary">Show extra shortcut buttons below the keyboard</string>
     <string name="prefs_bottom_action_bar_height">Bottom action bar height</string>
+    <string name="access_point_menu">Access Point Menu</string>
+    <string name="left_toolbar_key">Left toolbar button</string>
+    <string name="bottom_left_toolbar_key">Bottom-left button</string>
+    <string name="bottom_right_toolbar_key">Bottom-right button</string>
+    <string name="toolbar_key_none">None</string>
+    <string name="voice_long_press_protected_note">Long-press is reserved for Gemini AI Voice</string>
 </resources>

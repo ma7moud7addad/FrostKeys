@@ -16,6 +16,7 @@ import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodSubtype;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.core.util.TypedValueCompat;
 
 import com.macboard.keyboard.compat.ConfigurationCompatKt;
@@ -134,7 +135,14 @@ public class SettingsValues {
     public final float mBottomPaddingScale;
     public final float mSidePaddingScale;
     public final ToolbarMode mToolbarMode;
+    @Nullable
+    public final ToolbarKey mLeftToolbarKey;
+    @Nullable
     public final ToolbarKey mPersistentToolbarKey;
+    @Nullable
+    public final ToolbarKey mBottomLeftToolbarKey;
+    @Nullable
+    public final ToolbarKey mBottomRightToolbarKey;
     public final boolean mToolbarSwipeDownToHide;
     public final boolean mToolbarHidingGlobal;
     public final boolean mAutoShowToolbar;
@@ -193,7 +201,10 @@ public class SettingsValues {
         // Get the settings preferences
         boolean isLocked = IsLockedCompatKt.isDeviceLocked(context); // we want to hide the toolbar / suggestion strip entirely if device is locked
         mToolbarMode = isLocked ? ToolbarMode.HIDDEN : Settings.readToolbarMode(prefs);
+        mLeftToolbarKey = ToolbarUtilsKt.getLeftToolbarKey(prefs);
         mPersistentToolbarKey = ToolbarUtilsKt.getPersistentToolbarKey(prefs);
+        mBottomLeftToolbarKey = ToolbarUtilsKt.getBottomLeftToolbarKey(prefs);
+        mBottomRightToolbarKey = ToolbarUtilsKt.getBottomRightToolbarKey(prefs);
         mToolbarSwipeDownToHide = prefs.getBoolean(Settings.PREF_TOOLBAR_SWIPE_DOWN_TO_HIDE, Defaults.PREF_TOOLBAR_SWIPE_DOWN_TO_HIDE);
         mToolbarHidingGlobal = isLocked || prefs.getBoolean(Settings.PREF_TOOLBAR_HIDING_GLOBAL, Defaults.PREF_TOOLBAR_HIDING_GLOBAL);
         mAutoCap = prefs.getBoolean(Settings.PREF_AUTO_CAP, Defaults.PREF_AUTO_CAP) && ScriptUtils.scriptSupportsUppercase(mLocale);

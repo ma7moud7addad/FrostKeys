@@ -1988,19 +1988,31 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
         mPersistentEmojiRowContainer = mCurrentInputView.findViewById(R.id.persistent_emoji_row_container);
         mBottomActionBarView = mCurrentInputView.findViewById(R.id.bottom_action_bar);
         if (mBottomActionBarView != null) {
-            mBottomActionBarView.setActionListener(slot -> {
-                if (mLatinIME == null) return;
-                if (slot == BottomActionBarView.ActionSlot.ACCESS_POINT_MENU) {
-                    onToggleKeyboard(KeyboardSwitchState.ACCESS_POINT);
-                    if (mSuggestionStripView != null) {
-                        mSuggestionStripView.setAccessPointMenuOpen(isShowingAccessPointMenu());
+            mBottomActionBarView.setActionListener(new BottomActionBarView.ActionListener() {
+                @Override
+                public void onBottomKeyClicked(@NonNull com.macboard.keyboard.latin.utils.ToolbarKey key) {
+                    if (mLatinIME == null) return;
+                    final int code = com.macboard.keyboard.latin.utils.ToolbarUtilsKt.getCodeForToolbarKey(key);
+                    if (code != com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode.UNSPECIFIED) {
+                        mLatinIME.mKeyboardActionListener.onCodeInput(
+                                code,
+                                com.macboard.keyboard.latin.common.Constants.SUGGESTION_STRIP_COORDINATE,
+                                com.macboard.keyboard.latin.common.Constants.SUGGESTION_STRIP_COORDINATE,
+                                false);
                     }
-                } else if (slot == BottomActionBarView.ActionSlot.VOICE_INPUT) {
-                    mLatinIME.mKeyboardActionListener.onCodeInput(
-                            com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode.VOICE_INPUT,
-                            com.macboard.keyboard.latin.common.Constants.NOT_A_COORDINATE,
-                            com.macboard.keyboard.latin.common.Constants.NOT_A_COORDINATE,
-                            false);
+                }
+
+                @Override
+                public void onBottomKeyLongClicked(@NonNull com.macboard.keyboard.latin.utils.ToolbarKey key) {
+                    if (mLatinIME == null) return;
+                    final int code = com.macboard.keyboard.latin.utils.ToolbarUtilsKt.getCodeForToolbarKeyLongClick(key);
+                    if (code != com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode.UNSPECIFIED) {
+                        mLatinIME.mKeyboardActionListener.onCodeInput(
+                                code,
+                                com.macboard.keyboard.latin.common.Constants.SUGGESTION_STRIP_COORDINATE,
+                                com.macboard.keyboard.latin.common.Constants.SUGGESTION_STRIP_COORDINATE,
+                                false);
+                    }
                 }
             });
             mBottomActionBarView.setVoiceTouchListener(new BottomActionBarView.VoiceTouchListener() {
@@ -2052,6 +2064,11 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
         return mCurrentInputView;
     }
 
+    @Nullable
+    public SuggestionStripView getSuggestionStripView() {
+        return mSuggestionStripView;
+    }
+
     public int getKeyboardShiftMode() {
         final Keyboard keyboard = getKeyboard();
         if (keyboard == null) {
@@ -2097,6 +2114,10 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
         final boolean show = BottomActionBarView.shouldShow(enabled, mainFrameVisible, mainKeyboardVisible, inPanel);
         mBottomActionBarView.setVisibility(show ? View.VISIBLE : View.GONE);
         if (show) {
+            mBottomActionBarView.applySlots(
+                    values.mBottomLeftToolbarKey,
+                    values.mBottomRightToolbarKey,
+                    values.mShowsVoiceInputKey);
             mBottomActionBarView.applyHeightDp(values.mBottomActionBarHeightDp);
             mBottomActionBarView.applyTheme(values.mColors);
         } else {
@@ -2124,6 +2145,9 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
     public void setBottomActionBarVoiceActive(final boolean active) {
         if (mBottomActionBarView != null) {
             mBottomActionBarView.setVoiceActive(active);
+        }
+        if (mSuggestionStripView != null) {
+            mSuggestionStripView.setVoiceActive(active);
         }
     }
 

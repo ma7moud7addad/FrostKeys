@@ -225,6 +225,7 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
     private var isVoiceInputStatusActive = false
     private var isPinnedToolbarDragActive = false
     private var isAccessPointMenuOpen = false
+    private var isVoiceActive = false
     private var pinnedDropPreviewKey: ToolbarKey? = null
     private var pinnedDropPreviewSource: ToolbarDragSource? = null
     private var pinnedDropPreviewRequestedIndex = -1
@@ -637,14 +638,25 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
         setToolbarButtonsActivatedStateOnPrefChange(toolbar, key)
         if (key == Settings.PREF_ALWAYS_INCOGNITO_MODE
             || key == Settings.PREF_PINNED_TOOLBAR_KEYS
-            || key == Settings.PREF_PERSISTENT_TOOLBAR_KEY
-            || key == Settings.PREF_BOTTOM_ACTION_BAR)
+            || key == Settings.PREF_LEFT_TOOLBAR_KEY
+            || key == Settings.PREF_PERSISTENT_TOOLBAR_KEY) {
             GlobalScope.launch {
                 delay(10)
                 withContext(Dispatchers.Main) {
                     updateKeys()
                 }
             }
+        } else if (key == Settings.PREF_BOTTOM_ACTION_BAR
+            || key == Settings.PREF_BOTTOM_ACTION_BAR_HEIGHT
+            || key == Settings.PREF_BOTTOM_LEFT_TOOLBAR_KEY
+            || key == Settings.PREF_BOTTOM_RIGHT_TOOLBAR_KEY) {
+            GlobalScope.launch {
+                delay(10)
+                withContext(Dispatchers.Main) {
+                    KeyboardSwitcher.getInstance().updateBottomActionBar()
+                }
+            }
+        }
     }
 
     override fun onVisibilityChanged(view: View, visibility: Int) {
@@ -729,27 +741,10 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
     override fun onClick(view: View) {
         if (dragRemoveOverlay?.isDragActive() == true) return
         AudioAndHapticFeedbackManager.getInstance().performHapticAndAudioFeedback(KeyCode.NOT_SPECIFIED, this, HapticEvent.KEY_PRESS)
-        if (view.id == R.id.access_point_trigger_btn) {
+        if (view.id == R.id.access_point_trigger_btn && isAccessPointMenuOpen) {
             val switcher = KeyboardSwitcher.getInstance()
-            val role = com.macboard.keyboard.keyboard.BottomActionBarView.resolveTopLeftStripRole(
-                bottomActionBarEnabled = Settings.getValues().mShowBottomActionBar,
-                isAccessPointMenuOpen = switcher.isShowingAccessPointMenu,
-            )
-            when (role) {
-                com.macboard.keyboard.keyboard.BottomActionBarView.TopLeftStripRole.EMOJI -> {
-                    listener.onCodeInput(
-                        KeyCode.EMOJI,
-                        Constants.SUGGESTION_STRIP_COORDINATE,
-                        Constants.SUGGESTION_STRIP_COORDINATE,
-                        false
-                    )
-                }
-                com.macboard.keyboard.keyboard.BottomActionBarView.TopLeftStripRole.BACK_FROM_ACCESS_POINT,
-                com.macboard.keyboard.keyboard.BottomActionBarView.TopLeftStripRole.ACCESS_POINT_MENU -> {
-                    switcher.onToggleKeyboard(KeyboardSwitcher.KeyboardSwitchState.ACCESS_POINT)
-                    setAccessPointIcon(isMenuOpen = switcher.isShowingAccessPointMenu)
-                }
-            }
+            switcher.onToggleKeyboard(KeyboardSwitcher.KeyboardSwitchState.ACCESS_POINT)
+            setAccessPointIcon(isMenuOpen = switcher.isShowingAccessPointMenu)
             return
         }
         val tag = view.tag
@@ -773,10 +768,21 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
     }
 
     override fun onLongClick(view: View): Boolean {
-        if (view.tag is ToolbarKey) {
-            AudioAndHapticFeedbackManager.getInstance().performHapticFeedback(this, HapticEvent.KEY_LONG_PRESS)
-            onLongClickToolbarKey(view)
-            return true
+        val tag = view.tag
+        if (tag is ToolbarKey) {
+            if (tag == ToolbarKey.VOICE) return false
+            if (view.parent === pinnedKeys) {
+                AudioAndHapticFeedbackManager.getInstance().performHapticFeedback(this, HapticEvent.KEY_LONG_PRESS)
+                startPinnedToolbarDrag(view, tag)
+                return true
+            }
+            val longClickCode = getCodeForToolbarKeyLongClick(tag)
+            if (longClickCode != KeyCode.UNSPECIFIED) {
+                AudioAndHapticFeedbackManager.getInstance().performHapticFeedback(this, HapticEvent.KEY_LONG_PRESS)
+                listener.onCodeInput(longClickCode, Constants.SUGGESTION_STRIP_COORDINATE, Constants.SUGGESTION_STRIP_COORDINATE, false)
+                return true
+            }
+            return false
         }
         if (view is TextView && wordViews.contains(view)) {
             return startDragToRemoveSuggestion(view)
@@ -785,18 +791,6 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
     }
 
     // actually private stuff
-
-    private fun onLongClickToolbarKey(view: View) {
-        val tag = view.tag as? ToolbarKey ?: return
-        if (view.parent === pinnedKeys) {
-            startPinnedToolbarDrag(view, tag)
-            return
-        }
-        val longClickCode = getCodeForToolbarKeyLongClick(tag)
-        if (longClickCode != KeyCode.UNSPECIFIED) {
-            listener.onCodeInput(longClickCode, Constants.SUGGESTION_STRIP_COORDINATE, Constants.SUGGESTION_STRIP_COORDINATE, false)
-        }
-    }
 
     private fun startDragToRemoveSuggestion(wordView: TextView): Boolean {
         if (suggestedWords.isPunctuationSuggestions) return false
@@ -916,9 +910,29 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
         val show = Settings.getValues().mShowsVoiceInputKey
         toolbar.findViewWithTag<View>(ToolbarKey.VOICE)?.isVisible = show
         activatedStateVersion.value++
+        var cornerChanged = false
+        if (!isAccessPointMenuOpen && accessPointTriggerBtn.tag == ToolbarKey.VOICE) {
+            accessPointTriggerBtn.isVisible = show
+            cornerChanged = true
+        }
         if (persistentToolbarKey.tag == ToolbarKey.VOICE) {
             persistentToolbarKey.isVisible = show
+            cornerChanged = true
+        }
+        if (cornerChanged) {
             updateOuterDividers()
+        }
+    }
+
+    fun setVoiceActive(active: Boolean) {
+        if (isVoiceActive == active) return
+        isVoiceActive = active
+        val colors = Settings.getValues().mColors
+        if (!isAccessPointMenuOpen && accessPointTriggerBtn.tag == ToolbarKey.VOICE) {
+            applyOuterStripButtonStyle(accessPointTriggerBtn, colors, isActiveVoice = active)
+        }
+        if (persistentToolbarKey.tag == ToolbarKey.VOICE) {
+            applyOuterStripButtonStyle(persistentToolbarKey, colors, isActiveVoice = active)
         }
     }
 
@@ -1108,11 +1122,22 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
         val settingsValues = Settings.getValues()
         val colors = settingsValues.mColors
         val key = settingsValues.mPersistentToolbarKey
+        if (key == null) {
+            persistentToolbarKey.tag = null
+            persistentToolbarKey.contentDescription = null
+            persistentToolbarKey.setImageDrawable(null)
+            persistentToolbarKey.setOnTouchListener(null)
+            persistentToolbarKey.isLongClickable = false
+            persistentToolbarKey.isVisible = false
+            updateOuterDividers(colors)
+            return
+        }
         persistentToolbarKey.tag = key
         persistentToolbarKey.contentDescription = key.name.lowercase().getStringResourceOrName("", context)
-        persistentToolbarKey.setImageDrawable(KeyboardIconsSet.instance.getNewDrawable(key.name, context))
+        persistentToolbarKey.setImageDrawable(resolveToolbarKeyDrawable(key))
         setupKey(persistentToolbarKey, colors)
-        applyOuterStripButtonStyle(persistentToolbarKey, colors)
+        applyOuterStripButtonStyle(persistentToolbarKey, colors, isActiveVoice = key == ToolbarKey.VOICE && isVoiceActive)
+        installVoiceTouchHandlingIfNeeded(persistentToolbarKey, key)
         updateToolbarButtonActivatedState(persistentToolbarKey)
         persistentToolbarKey.isVisible = key != ToolbarKey.VOICE || settingsValues.mShowsVoiceInputKey
         updateOuterDividers(colors)
@@ -1120,9 +1145,7 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
 
     fun updateThemeColors(colors: Colors) {
         colors.setBackground(this, ColorType.STRIP_BACKGROUND)
-        findViewById<ImageButton>(R.id.access_point_trigger_btn)?.let {
-            applyOuterStripButtonStyle(it, colors)
-        }
+        setAccessPointIcon(isMenuOpen = isAccessPointMenuOpen)
         updatePersistentToolbarKey()
         updateOuterDividers(colors)
         colorsState.value = colors
@@ -1315,10 +1338,10 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
         view.background = createToolbarPillBackground(colors)
     }
 
-    private fun applyOuterStripButtonStyle(view: ImageButton, colors: Colors) {
+    private fun applyOuterStripButtonStyle(view: ImageButton, colors: Colors, isActiveVoice: Boolean = false) {
         view.background = null
         view.foreground = null
-        applyAlphabetIconTint(view, colors)
+        applyAlphabetIconTint(view, colors, isActiveVoice)
         applySuggestionStripButtonIconSizing(view, iconSizeDp = OUTER_STRIP_ICON_SIZE_DP)
     }
 
@@ -1337,10 +1360,11 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
         rightOuterDivider.isVisible = !isVoiceInputStatusActive && persistentToolbarKey.isVisible
     }
 
-    private fun applyAlphabetIconTint(view: ImageButton, colors: Colors) {
+    private fun applyAlphabetIconTint(view: ImageButton, colors: Colors, isActiveVoice: Boolean = false) {
         view.clearColorFilter()
         view.imageTintMode = PorterDuff.Mode.SRC_IN
-        view.imageTintList = ColorStateList.valueOf(colors.get(ColorType.KEY_TEXT))
+        val tintColor = if (isActiveVoice) ACTIVE_VOICE_TINT else colors.get(ColorType.KEY_TEXT)
+        view.imageTintList = ColorStateList.valueOf(tintColor)
     }
 
     private fun applySuggestionStripButtonIconSizing(view: ImageButton, iconSizeDp: Int = 20) {
@@ -1377,33 +1401,92 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
         colors.setBackground(view, ColorType.STRIP_BACKGROUND)
     }
 
+    private fun resolveToolbarKeyDrawable(key: ToolbarKey): Drawable? =
+        (KeyboardIconsSet.instance.getNewDrawable(key.name, context)
+            ?: when (key) {
+                ToolbarKey.ACCESS_POINT_MENU -> androidx.core.content.ContextCompat.getDrawable(context, R.drawable.ic_access_point_grid)
+                ToolbarKey.VOICE -> androidx.core.content.ContextCompat.getDrawable(context, R.drawable.sym_keyboard_voice_rounded)
+                ToolbarKey.EMOJI -> androidx.core.content.ContextCompat.getDrawable(context, R.drawable.sym_keyboard_smiley_rounded)
+                else -> null
+            })?.mutate()
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun installVoiceTouchHandlingIfNeeded(button: ImageButton, key: ToolbarKey?) {
+        if (key != ToolbarKey.VOICE) {
+            button.setOnTouchListener(null)
+            button.isLongClickable = key != null
+            return
+        }
+        button.isLongClickable = false
+        var handledByDualMode = false
+        button.setOnTouchListener { view, event ->
+            val ime = getLatinIME() ?: return@setOnTouchListener false
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    handledByDualMode = ime.onAiVoiceButtonDown()
+                    if (handledByDualMode) {
+                        AudioAndHapticFeedbackManager.getInstance()
+                            .performHapticFeedback(view, HapticEvent.KEY_PRESS)
+                    }
+                    handledByDualMode
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (!handledByDualMode) return@setOnTouchListener false
+                    handledByDualMode = false
+                    ime.onAiVoiceButtonUp()
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    if (!handledByDualMode) return@setOnTouchListener false
+                    handledByDualMode = false
+                    ime.onAiVoiceButtonCancel()
+                    true
+                }
+                else -> handledByDualMode
+            }
+        }
+    }
+
     private fun setAccessPointIcon(isMenuOpen: Boolean) {
         isAccessPointMenuOpen = isMenuOpen
         val values = Settings.getValues()
         val colors = values.mColors
-        val role = com.macboard.keyboard.keyboard.BottomActionBarView.resolveTopLeftStripRole(
-            bottomActionBarEnabled = values.mShowBottomActionBar,
-            isAccessPointMenuOpen = isMenuOpen,
-        )
-        val drawable = when (role) {
-            com.macboard.keyboard.keyboard.BottomActionBarView.TopLeftStripRole.BACK_FROM_ACCESS_POINT -> {
-                accessPointTriggerBtn.contentDescription = "Back"
+        if (isMenuOpen) {
+            accessPointTriggerBtn.tag = null
+            accessPointTriggerBtn.contentDescription = "Back"
+            accessPointTriggerBtn.setImageDrawable(
                 androidx.core.content.ContextCompat.getDrawable(context, R.drawable.ic_arrow_back)?.mutate()
-            }
-            com.macboard.keyboard.keyboard.BottomActionBarView.TopLeftStripRole.EMOJI -> {
-                accessPointTriggerBtn.contentDescription =
-                    ToolbarKey.EMOJI.name.lowercase().getStringResourceOrName("", context)
-                (KeyboardIconsSet.instance.getNewDrawable(ToolbarKey.EMOJI.name, context)
-                    ?: androidx.core.content.ContextCompat.getDrawable(context, R.drawable.sym_keyboard_smiley_rounded))
-                    ?.mutate()
-            }
-            com.macboard.keyboard.keyboard.BottomActionBarView.TopLeftStripRole.ACCESS_POINT_MENU -> {
-                accessPointTriggerBtn.contentDescription = "Access Point Menu"
-                androidx.core.content.ContextCompat.getDrawable(context, R.drawable.ic_access_point_grid)?.mutate()
-            }
-        } ?: return
-        accessPointTriggerBtn.setImageDrawable(drawable)
-        applyOuterStripButtonStyle(accessPointTriggerBtn, colors)
+            )
+            setupKey(accessPointTriggerBtn, colors)
+            accessPointTriggerBtn.setOnTouchListener(null)
+            accessPointTriggerBtn.isLongClickable = false
+            accessPointTriggerBtn.isVisible = true
+            applyOuterStripButtonStyle(accessPointTriggerBtn, colors)
+            updateOuterDividers(colors)
+            updateSuggestionContainersVisibility(true)
+            return
+        }
+        val key = values.mLeftToolbarKey
+        if (key == null) {
+            accessPointTriggerBtn.tag = null
+            accessPointTriggerBtn.contentDescription = null
+            accessPointTriggerBtn.setImageDrawable(null)
+            accessPointTriggerBtn.setOnTouchListener(null)
+            accessPointTriggerBtn.isLongClickable = false
+            accessPointTriggerBtn.isVisible = false
+            updateOuterDividers(colors)
+            updateSuggestionContainersVisibility(true)
+            return
+        }
+        accessPointTriggerBtn.tag = key
+        accessPointTriggerBtn.contentDescription = key.name.lowercase().getStringResourceOrName("", context)
+        accessPointTriggerBtn.setImageDrawable(resolveToolbarKeyDrawable(key))
+        setupKey(accessPointTriggerBtn, colors)
+        applyOuterStripButtonStyle(accessPointTriggerBtn, colors, isActiveVoice = key == ToolbarKey.VOICE && isVoiceActive)
+        installVoiceTouchHandlingIfNeeded(accessPointTriggerBtn, key)
+        updateToolbarButtonActivatedState(accessPointTriggerBtn)
+        accessPointTriggerBtn.isVisible = key != ToolbarKey.VOICE || values.mShowsVoiceInputKey
+        updateOuterDividers(colors)
         updateSuggestionContainersVisibility(true)
     }
 
@@ -1413,6 +1496,7 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
         private const val DEBUG_INFO_TEXT_SIZE_IN_DIP = 6.5f
         private const val OUTER_STRIP_ICON_SIZE_DP = 25
         private const val OUTER_DIVIDER_ALPHA = 72 // ~28% peak center opacity
+        private const val ACTIVE_VOICE_TINT = 0xFFE53935.toInt()
         private val TAG = SuggestionStripView::class.java.simpleName
         private val PinnedDropPlaceholder = Any()
     }

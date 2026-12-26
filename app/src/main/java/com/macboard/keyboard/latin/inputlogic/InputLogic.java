@@ -1041,7 +1041,7 @@ public final class InputLogic {
                 // #onPressKey(int,int,boolean)} and {@link #onReleaseKey(int,boolean)}.
                 // We need to switch to the shortcut IME. This is handled by LatinIME since the
             case KeyCode.EMOJI, KeyCode.TOGGLE_ONE_HANDED_MODE, KeyCode.SWITCH_ONE_HANDED_MODE, KeyCode.AI_TOOLS,
-                    KeyCode.ALPHA, KeyCode.DPAD, KeyCode.NOT_SPECIFIED:
+                    KeyCode.ACCESS_POINT, KeyCode.ALPHA, KeyCode.DPAD, KeyCode.NOT_SPECIFIED:
                 break;
             case KeyCode.CAPS_LOCK:
                 if (KeyboardSwitcher.getInstance().getKeyboard() == null
