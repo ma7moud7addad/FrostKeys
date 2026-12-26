@@ -114,6 +114,58 @@ class LocaleKeyboardInfos(dataStream: InputStream?, locale: Locale) {
         readStream(dataStream, true, priority)
     }
 
+    /**
+     * Layers a user-edited per-locale root override stream (`filesDir/locale_key_texts/<lang>.txt`)
+     * on top of the built-in APK asset defaults. Unlike [addFile] (which appends), override
+     * `[popup_keys]` entries REPLACE the key's default popups so reordering or removing items takes
+     * exact effect while leaving the APK asset untouched as the permanent Reset backup.
+     */
+    fun applyOverrideStream(stream: InputStream?) {
+        if (stream == null) return
+        stream.reader().use { reader ->
+            var mode = READER_MODE_NONE
+            val colonSpaceRegex = ":\\s+".toRegex()
+            reader.forEachLine { raw ->
+                val line = raw.trim()
+                if (line.isEmpty()) return@forEachLine
+                when (line) {
+                    "[popup_keys]" -> { mode = READER_MODE_POPUP_KEYS; return@forEachLine }
+                    "[labels]" -> { mode = READER_MODE_LABELS; return@forEachLine }
+                }
+                when (mode) {
+                    READER_MODE_LABELS -> addLabel(line.split(colonSpaceRegex, 2))
+                    READER_MODE_POPUP_KEYS -> applyPopupKeyOverride(line)
+                }
+            }
+        }
+    }
+
+    private fun applyPopupKeyOverride(line: String) {
+        val tokens = line.splitOnWhitespace()
+        if (tokens.size < 2) return
+        val key = tokens.first()
+        val rawItems = tokens.drop(1)
+        val isCleared = rawItems.size == 1 && rawItems[0] == LocaleKeyTextsOverrideStore.EMPTY_SENTINEL
+        if (key == "punctuation") {
+            if (isCleared) {
+                popupKeys["punctuation"] = mutableListOf()
+            } else {
+                val list = mutableListOf<String>()
+                if (rawItems.size > 5) {
+                    list.add("${Key.POPUP_KEYS_AUTO_COLUMN_ORDER}${((rawItems.size + 1) / 2).coerceAtMost(9)}")
+                }
+                list.addAll(rawItems)
+                popupKeys["punctuation"] = list
+            }
+            return
+        }
+        popupKeys.remove(key)
+        priorityPopupKeys.remove(key)
+        if (!isCleared) {
+            priorityPopupKeys[key] = rawItems.toMutableList()
+        }
+    }
+
     private fun addPopupKeys(line: String, priority: Boolean) {
         val split = if (line.contains("|"))
                 // if a popup key contains label/code separately, there are cases where space can be in there too
@@ -190,11 +242,16 @@ private fun adjustAutoColumnOrder(popupKeys: MutableCollection<String>) {
 
 // no caching because this might get called first, and thus can mess with the cache
 // those 2 ways of creating could be unified, but whatever...
-fun getOrCreate(context: Context, locale: Locale): LocaleKeyboardInfos =
-    localeKeyboardInfosCache[locale.toString()]
-        ?: LocaleKeyboardInfos(getStreamForLocale(locale, context), locale)
+fun getOrCreate(context: Context, locale: Locale): LocaleKeyboardInfos {
+    CommaPopupOverrideStore.ensureLoaded(context)
+    return localeKeyboardInfosCache[locale.toString()]
+        ?: LocaleKeyboardInfos(getStreamForLocale(locale, context), locale).also { lkt ->
+            LocaleKeyTextsOverrideStore.getOverrideStreams(context, locale).forEach { lkt.applyOverrideStream(it) }
+        }
+}
 
 fun addLocaleKeyTextsToParams(context: Context, params: KeyboardParams, popupKeysSetting: String) {
+    CommaPopupOverrideStore.ensureLoaded(context)
     val locales = params.mSecondaryLocales + params.mId.locale
     params.mLocaleKeyboardInfos = localeKeyboardInfosCache.getOrPut(locales.joinToString { it.toString() }) {
         createLocaleKeyTexts(context, params, popupKeysSetting)
@@ -216,6 +273,7 @@ private fun createLocaleKeyTexts(context: Context, params: KeyboardParams, popup
         POPUP_KEYS_ALL -> lkt.addFile(context.assets.open("$LOCALE_TEXTS_FOLDER/more_popups_all.txt"), false)
     }
     lkt.addLocaleTlds(params.mId.locale)
+    LocaleKeyTextsOverrideStore.getOverrideStreams(context, params.mId.locale).forEach { lkt.applyOverrideStream(it) }
     return lkt
 }
 

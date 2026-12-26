@@ -422,13 +422,24 @@ fun VisualLayoutStudioDialog(
     fun saveAllLayouts(dismissAfter: Boolean): Boolean {
         val toSave = StudioDirtyTracker.dirtyLayoutTypes(mainController, secondaryControllers)
         val hasPrefToggleChanges = mainController.hasPreferenceToggleChanges
-        if (toSave.isEmpty() && !hasPrefToggleChanges) {
+        val hasRootOverrideEdits = StudioRootOverrideHelper.hasPendingRootOverrides(mainController.state)
+        if (toSave.isEmpty() && !hasPrefToggleChanges && !hasRootOverrideEdits) {
             if (dismissAfter) onDismissRequest()
             return true
         }
 
         val saved = LinkedHashMap<LayoutType, String>()
         val baseLabel = layoutDisplayName.trim().ifEmpty { initialDisplayName }
+
+        // 0. Persist per-locale active root overrides (locale_key_texts/<lang>.txt) & global smart comma popups
+        val wroteRootOverrides = if (hasRootOverrideEdits) {
+            StudioRootOverrideHelper.persistRootOverrides(
+                context = ctx,
+                locale = locale,
+                state = mainController.state,
+                activeLocaleComma = popupResolver?.labelComma,
+            )
+        } else false
 
         // 1. Main layout: bind switched preset directly if unmodified, or save raw override / compiled JSON if edited
         if (LayoutType.MAIN in toSave) {
@@ -486,11 +497,12 @@ fun VisualLayoutStudioDialog(
             }
         }
 
-        if (saved.isNotEmpty() || hasPrefToggleChanges) {
-            if (saved.isNotEmpty()) {
+        if (saved.isNotEmpty() || hasPrefToggleChanges || wroteRootOverrides) {
+            if (saved.isNotEmpty() || wroteRootOverrides) {
                 LayoutUtilsCustom.onLayoutFileChanged()
                 LayoutParser.clearCache()
-                onSavedLayouts(saved)
+                com.macboard.keyboard.keyboard.internal.keyboard_parser.clearCache()
+                if (saved.isNotEmpty()) onSavedLayouts(saved)
             }
             (ctx.getActivity() as? SettingsActivity)?.prefChanged()
             KeyboardSwitcher.getInstance().setThemeNeedsReload()
@@ -823,6 +835,10 @@ fun VisualLayoutStudioDialog(
                         },
                         onReset = {
                             selectedPopupSelection = null
+                            if (effectiveController === mainController) {
+                                StudioRootOverrideHelper.resetAllRootOverrides(ctx, locale)
+                                KeyboardSwitcher.getInstance().setThemeNeedsReload()
+                            }
                             applyChange { effectiveController.reset() }
                         },
                     )

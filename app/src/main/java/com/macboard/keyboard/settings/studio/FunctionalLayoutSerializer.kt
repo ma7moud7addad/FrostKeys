@@ -1030,6 +1030,15 @@ object FunctionalLayoutSerializer {
         }
 
         if (key.supportsContexts) {
+            // For PERIOD: if URL and Email contexts were NOT customized, emit clean single {"label":"period"}
+            // because Normal-mode base character & punctuation popups live in per-locale root overrides!
+            if (key.role == BottomKeyRole.PERIOD) {
+                val urlCfg = key.configFor(BottomRowContext.URL)
+                val emailCfg = key.configFor(BottomRowContext.EMAIL)
+                if (!urlCfg.isEdited && !emailCfg.isEdited) {
+                    return compileContextBranch(key, BottomRowContext.NORMAL, normalCfg, widthFraction)
+                }
+            }
             return buildJsonObject {
                 put("$", JsonPrimitive("variation_selector"))
                 for (ctx in BottomRowContext.entries) {
@@ -1095,8 +1104,18 @@ object FunctionalLayoutSerializer {
             }
             else -> cfg.defaultLabel
         }
-        val effectiveLabel = if (cfg.labelEdited) cfg.label else smartLabel
-        val isBuiltInSmartKey = !cfg.labelEdited && (effectiveLabel == KeyLabel.COMMA || effectiveLabel == KeyLabel.PERIOD)
+        // Per-locale Normal character overrides on smart COMMA / PERIOD live in LocaleKeyTextsOverrideStore
+        // so functional_keys.json keeps symbolic "comma" / "period" unless replaced by an ACTION tool key.
+        val routedLabelToLocaleRoot = ctx == BottomRowContext.NORMAL &&
+            (key.role == BottomKeyRole.COMMA || key.role == BottomKeyRole.PERIOD) &&
+            cfg.keyType != VisualKeyType.ACTION
+        val effectiveLabel = if (cfg.labelEdited && !routedLabelToLocaleRoot) cfg.label else smartLabel
+        val isBuiltInSmartKey = effectiveLabel == KeyLabel.COMMA || effectiveLabel == KeyLabel.PERIOD
+
+        // Per-locale PERIOD Normal popups (punctuation) live in LocaleKeyTextsOverrideStore;
+        // Global COMMA popups (Normal / URL / Email) live in CommaPopupOverrideStore.
+        val routedPopupsToRootStore = (key.role == BottomKeyRole.PERIOD && ctx == BottomRowContext.NORMAL) ||
+            (key.role == BottomKeyRole.COMMA)
 
         return buildJsonObject {
             put("label", JsonPrimitive(effectiveLabel))
@@ -1116,7 +1135,7 @@ object FunctionalLayoutSerializer {
             if (widthFraction != null) {
                 put("width", JsonPrimitive(widthFraction))
             }
-            if (cfg.popupsEdited) {
+            if (cfg.popupsEdited && !routedPopupsToRootStore) {
                 put("explicitPopup", JsonPrimitive(true))
                 serializeExplicitPopups(cfg.popups)?.let { put("popup", it) }
             }

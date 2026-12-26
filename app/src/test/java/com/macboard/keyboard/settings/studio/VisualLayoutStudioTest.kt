@@ -413,8 +413,10 @@ class VisualLayoutStudioTest {
         val customFuncName = LayoutUtilsCustom.getLayoutName("phase3_test_func", LayoutType.FUNCTIONAL)
         val funcFile = LayoutUtilsCustom.getLayoutFile(customFuncName, LayoutType.FUNCTIONAL, latinIME)
         funcFile.writeText(compiledFunc)
+        StudioRootOverrideHelper.persistRootOverrides(latinIME, Locale.US, controller.state, resolver.labelComma)
         LayoutUtilsCustom.onLayoutFileChanged()
         LayoutParser.clearCache()
+        com.macboard.keyboard.keyboard.internal.keyboard_parser.clearCache()
         try {
             val customSubtype = enSubtype.toSettingsSubtype()
                 .withLayout(LayoutType.FUNCTIONAL, customFuncName)
@@ -463,9 +465,11 @@ class VisualLayoutStudioTest {
             val emailPeriodPopups = emailPeriod.popupKeys?.mapNotNull { it.mLabel }.orEmpty()
             assertFalse(".eg" in emailPeriodPopups, "Email period must NOT be affected by URL popup edits")
         } finally {
+            StudioRootOverrideHelper.resetAllRootOverrides(latinIME, Locale.US)
             funcFile.delete()
             LayoutUtilsCustom.onLayoutFileChanged()
             LayoutParser.clearCache()
+            com.macboard.keyboard.keyboard.internal.keyboard_parser.clearCache()
         }
 
         // 4. Reset context & reset key back to smart default
@@ -2105,5 +2109,222 @@ class VisualLayoutStudioTest {
             VisualKeyStyleType.ACTION,
             reloadedMain.visibleRow1FunctionalKeys(FunctionalRowMode.ALPHABET).first { it.role == BottomKeyRole.ACTION }.styleType,
         )
+    }
+
+    @Test
+    fun rootOverrides_arabicEnglishBurmese_pureFunctionalJsonAndReset() {
+        val arLocale = Locale.forLanguageTag("ar")
+        val enLocale = Locale.US
+        val myLocale = Locale.forLanguageTag("my")
+
+        val arSubtype = com.macboard.keyboard.latin.utils.SubtypeSettings
+            .getResourceSubtypesForLocale(arLocale).first().toSettingsSubtype()
+        val enSubtype = com.macboard.keyboard.latin.utils.SubtypeSettings
+            .getResourceSubtypesForLocale(enLocale).first().toSettingsSubtype()
+        val mySubtype = com.macboard.keyboard.latin.utils.SubtypeSettings
+            .getResourceSubtypesForLocale(myLocale).first().toSettingsSubtype()
+
+        val funcCustomName = LayoutUtilsCustom.getLayoutName("test_pure_func_shared", LayoutType.FUNCTIONAL)
+        val funcFile = LayoutUtilsCustom.getLayoutFile(funcCustomName, LayoutType.FUNCTIONAL, latinIME)
+
+        try {
+            // Ensure clean slate
+            StudioRootOverrideHelper.resetAllRootOverrides(latinIME, arLocale)
+            StudioRootOverrideHelper.resetAllRootOverrides(latinIME, enLocale)
+            StudioRootOverrideHelper.resetAllRootOverrides(latinIME, myLocale)
+
+            val arResolver = PopupSourceResolver.create(latinIME, arLocale, arSubtype)
+            val originalArabicPunct = arResolver.resolvePunctuationPopups().map { it.label }
+            assertTrue(originalArabicPunct.size >= 4, "Arabic punctuation should have diacritics")
+
+            val rawFunc = LayoutUtils.getContent(LayoutType.FUNCTIONAL, "functional_keys", latinIME)
+            val parsedFunc = FunctionalLayoutSerializer.loadFunctionalLayout(rawFunc, arResolver)
+            val rawArMain = LayoutUtils.getContent(LayoutType.MAIN, "arabic", latinIME)
+            val initial = VisualLayoutSerializer.loadFromLayout(
+                rawContent = rawArMain,
+                locale = arLocale,
+                popupResolver = arResolver,
+                bottomKeys = parsedFunc.sideKeysByMode[FunctionalRowMode.ALPHABET].orEmpty() +
+                    parsedFunc.bottomKeysByMode[FunctionalRowMode.ALPHABET].orEmpty(),
+                baseLayoutName = "arabic",
+                bottomKeysByMode = parsedFunc.bottomKeysByMode,
+                sideKeysByMode = parsedFunc.sideKeysByMode,
+                hasRow0PlaceholderByMode = parsedFunc.hasRow0PlaceholderByMode,
+            )
+            val ctrl = VisualLayoutStudioController(initial, arResolver)
+
+            // 1. In Arabic: swap period (left of space) and comma (right of space)
+            val row1Before = ctrl.state.visibleRow1FunctionalKeys(FunctionalRowMode.ALPHABET)
+            val commaKey = row1Before.first { it.role == BottomKeyRole.COMMA }
+            val periodKey = row1Before.first { it.role == BottomKeyRole.PERIOD }
+            val commaIdxBefore = row1Before.indexOfFirst { it.id == commaKey.id }
+            val periodIdxBefore = row1Before.indexOfFirst { it.id == periodKey.id }
+            assertTrue(commaIdxBefore < periodIdxBefore, "Initially comma is left of period")
+
+            // Move period to comma's left-of-space slot, then comma to right-of-space slot
+            assertTrue(ctrl.moveBottomKeyTo(periodKey.id, commaIdxBefore))
+            val afterPeriodMove = ctrl.state.visibleRow1FunctionalKeys(FunctionalRowMode.ALPHABET)
+            val newSpaceIdx = afterPeriodMove.indexOfFirst { it.role == BottomKeyRole.SPACE }
+            assertTrue(ctrl.moveBottomKeyTo(commaKey.id, newSpaceIdx + 1))
+
+            val row1Swapped = ctrl.state.visibleRow1FunctionalKeys(FunctionalRowMode.ALPHABET)
+            val pIdx = row1Swapped.indexOfFirst { it.role == BottomKeyRole.PERIOD }
+            val sIdx = row1Swapped.indexOfFirst { it.role == BottomKeyRole.SPACE }
+            val cIdx = row1Swapped.indexOfFirst { it.role == BottomKeyRole.COMMA }
+            assertTrue(pIdx < sIdx && sIdx < cIdx, "Expected period < space < comma after swap")
+
+            // 2. Reorder Arabic diacritics on period's Normal popups (move last item to first!)
+            ctrl.selectBottomKey(periodKey.id)
+            val arPeriodPopups = ctrl.state.selectedBottomKey()!!.configFor(BottomRowContext.NORMAL).popups
+            val movedDiacritic = arPeriodPopups.last()
+            assertTrue(ctrl.movePopupInSelectedBottomKeyToGap(movedDiacritic.id, 0))
+
+            // 3. Change Arabic comma base character to 'ؤ' + edit comma Normal popups (remove one_handed, add Copy)
+            ctrl.selectBottomKey(commaKey.id)
+            ctrl.assignBottomKeyLabel("ؤ", VisualKeyType.CHARACTER)
+            val oneHandedItem = ctrl.state.selectedBottomKey()!!
+                .configFor(BottomRowContext.NORMAL).popups.first { it.label == "one_handed" }
+            ctrl.removePopupFromSelectedBottomKey(oneHandedItem.id)
+            assertTrue(ctrl.addPopupToSelectedBottomKey("copy", VisualKeyType.ACTION))
+
+            // Also touch URL popups on comma (keeping the smart comma item!) to verify symbolic "comma" storage
+            ctrl.setBottomContext(BottomRowContext.URL)
+            assertTrue(ctrl.addPopupToSelectedBottomKey("copy", VisualKeyType.ACTION))
+
+            // 4. Persist root overrides & compile shared functional_keys.json
+            assertTrue(
+                StudioRootOverrideHelper.persistRootOverrides(
+                    context = latinIME,
+                    locale = arLocale,
+                    state = ctrl.state,
+                    activeLocaleComma = arResolver.labelComma,
+                )
+            )
+            val compiledFuncJson = FunctionalLayoutSerializer.compileFunctionalJsonByMode(
+                originalFunctionalContent = rawFunc,
+                row0Keys = ctrl.state.row0FunctionalKeys(FunctionalRowMode.ALPHABET),
+                bottomKeysByMode = ctrl.state.effectiveBottomKeysByMode(),
+                sideKeysByMode = ctrl.state.effectiveSideKeysByMode(),
+                hasRow0PlaceholderByMode = ctrl.state.effectiveHasRow0PlaceholderByMode(),
+            )
+            assertTrue(LayoutUtilsCustom.checkLayout(compiledFuncJson, latinIME))
+
+            // Verify compiled functional_keys.json is 100% pure & language-agnostic!
+            assertFalse(compiledFuncJson.contains("ؤ"), "functional_keys.json must NOT contain Arabic 'ؤ'")
+            assertFalse(compiledFuncJson.contains("\u064E"), "functional_keys.json must NOT contain Arabic fatha diacritic")
+            assertFalse(compiledFuncJson.contains("ـــ"), "functional_keys.json must NOT contain Arabic kashida")
+            assertFalse(compiledFuncJson.contains("\"copy\""), "functional_keys.json must NOT hardcode comma popups")
+            assertFalse(compiledFuncJson.contains("\"explicitPopup\""), "functional_keys.json must NOT bake explicitPopup for period/comma")
+            assertTrue(compiledFuncJson.contains("\"period\""), "functional_keys.json must keep symbolic 'period'")
+            assertTrue(compiledFuncJson.contains("\"comma\""), "functional_keys.json must keep symbolic 'comma'")
+
+            // Write shared functional_keys.json and bind to Arabic, English, AND Burmese
+            funcFile.parentFile?.mkdirs()
+            funcFile.writeText(compiledFuncJson)
+            LayoutUtilsCustom.onLayoutFileChanged()
+            LayoutParser.clearCache()
+            com.macboard.keyboard.keyboard.internal.keyboard_parser.clearCache()
+
+            fun buildKb(
+                subtype: com.macboard.keyboard.latin.settings.SettingsSubtype,
+                inputType: Int = android.text.InputType.TYPE_CLASS_TEXT,
+            ): com.macboard.keyboard.keyboard.Keyboard {
+                val bound = subtype.withLayout(LayoutType.FUNCTIONAL, funcCustomName)
+                val rich = com.macboard.keyboard.latin.RichInputMethodSubtype.get(bound.toAdditionalSubtype())
+                val ei = android.view.inputmethod.EditorInfo().apply { this.inputType = inputType }
+                return KeyboardLayoutSet.Builder(latinIME, ei)
+                    .setKeyboardGeometry(1080, 600)
+                    .setSubtype(rich)
+                    .build()
+                    .getKeyboard(KeyboardId.ELEMENT_ALPHABET)
+            }
+
+            // 5A. Arabic (ar): period left of space with reordered diacritic; comma right of space = 'ؤ' + Copy (no one_handed)
+            val arKb = buildKb(arSubtype)
+            val arSpace = arKb.sortedKeys.first { it.code == com.macboard.keyboard.latin.common.Constants.CODE_SPACE }
+            val arPeriod = arKb.sortedKeys.first { it.label == "." && it.y == arSpace.y }
+            val arComma = arKb.sortedKeys.first { it.label == "ؤ" && it.y == arSpace.y }
+            assertTrue(arPeriod.x < arSpace.x, "Arabic period should be left of space")
+            assertTrue(arComma.x > arSpace.x, "Arabic comma ('ؤ') should be right of space")
+            val arPeriodPopupLabels = arPeriod.popupKeys?.mapNotNull { it.mLabel }.orEmpty()
+            assertEquals(movedDiacritic.label.substringBefore("|"), arPeriodPopupLabels.first())
+            val arCommaPopupCodes = arComma.popupKeys?.map { it.mCode }.orEmpty()
+            assertTrue(KeyCode.CLIPBOARD_COPY in arCommaPopupCodes, "Arabic comma popup must include Copy")
+            assertFalse(KeyCode.TOGGLE_ONE_HANDED_MODE in arCommaPopupCodes, "Arabic comma popup must NOT include one_handed")
+
+            // Arabic URL & Email: smart "comma" popup resolves dynamically to 'ؤ'!
+            val arUrlKb = buildKb(arSubtype, android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI)
+            val arUrlSlash = arUrlKb.sortedKeys.first { it.label == "/" && it.y == arSpace.y }
+            assertTrue(arUrlSlash.popupKeys.orEmpty().any { it.mLabel == "ؤ" }, "Arabic URL '/' popup must resolve smart comma to 'ؤ'")
+            assertTrue(arUrlSlash.popupKeys.orEmpty().any { it.mCode == KeyCode.CLIPBOARD_COPY }, "Arabic URL '/' popup must include Copy")
+
+            val arEmailKb = buildKb(arSubtype, android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS)
+            val arEmailAt = arEmailKb.sortedKeys.first { it.label == "@" && it.y == arSpace.y }
+            assertTrue(arEmailAt.popupKeys.orEmpty().any { it.mLabel == "ؤ" }, "Arabic Email '@' popup must resolve smart comma to 'ؤ'")
+
+            // 5B. English (en_US): period left of space with English punctuation (ZERO Arabic diacritics!), comma = ',' + Copy
+            val enKb = buildKb(enSubtype)
+            val enSpace = enKb.sortedKeys.first { it.code == com.macboard.keyboard.latin.common.Constants.CODE_SPACE }
+            val enPeriod = enKb.sortedKeys.first { it.label == "." && it.y == enSpace.y }
+            val enComma = enKb.sortedKeys.first { it.label == "," && it.y == enSpace.y }
+            assertTrue(enPeriod.x < enSpace.x, "English period should be left of space")
+            assertTrue(enComma.x > enSpace.x, "English comma should be right of space")
+            val enPeriodPopups = enPeriod.popupKeys?.mapNotNull { it.mLabel }.orEmpty()
+            assertTrue(enPeriodPopups.contains("?"), "English period must keep English punctuation '?'")
+            assertFalse(enPeriodPopups.any { it.contains("\u064E") || it.contains("ـــ") }, "English period must have ZERO Arabic diacritics!")
+            assertTrue(enComma.popupKeys.orEmpty().any { it.mCode == KeyCode.CLIPBOARD_COPY }, "English comma popup must include Copy")
+            assertFalse(enComma.popupKeys.orEmpty().any { it.mCode == KeyCode.TOGGLE_ONE_HANDED_MODE }, "English comma popup must NOT include one_handed")
+
+            // English URL & Email: smart "comma" popup resolves dynamically to ','!
+            val enUrlKb = buildKb(enSubtype, android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI)
+            val enUrlSlash = enUrlKb.sortedKeys.first { it.label == "/" && it.y == enSpace.y }
+            assertTrue(enUrlSlash.popupKeys.orEmpty().any { it.mLabel == "," }, "English URL '/' popup must resolve smart comma to ','")
+            val enEmailKb = buildKb(enSubtype, android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS)
+            val enEmailAt = enEmailKb.sortedKeys.first { it.label == "@" && it.y == enSpace.y }
+            assertTrue(enEmailAt.popupKeys.orEmpty().any { it.mLabel == "," }, "English Email '@' popup must resolve smart comma to ','")
+
+            // 5C. Burmese (my): period ('။') left of space, comma right of space with Copy;
+            // also verify Burmese per-locale comma root override ('၊') resolves in Normal/URL/Email without affecting ar/en!
+            com.macboard.keyboard.keyboard.internal.keyboard_parser.LocaleKeyTextsOverrideStore
+                .setLabelOverride(latinIME, myLocale, com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyLabel.COMMA, "၊")
+            val myKb = buildKb(mySubtype)
+            val mySpace = myKb.sortedKeys.first { it.code == com.macboard.keyboard.latin.common.Constants.CODE_SPACE }
+            val myPeriod = myKb.sortedKeys.first { it.label == "။" && it.y == mySpace.y }
+            val myComma = myKb.sortedKeys.first { it.label == "၊" && it.y == mySpace.y }
+            assertTrue(myPeriod.x < mySpace.x, "Burmese period ('။') should be left of space")
+            assertTrue(myComma.x > mySpace.x, "Burmese comma ('၊') should be right of space")
+            assertTrue(myComma.popupKeys.orEmpty().any { it.mCode == KeyCode.CLIPBOARD_COPY }, "Burmese comma popup must include Copy")
+            assertFalse(myComma.popupKeys.orEmpty().any { it.mCode == KeyCode.TOGGLE_ONE_HANDED_MODE }, "Burmese comma popup must NOT include one_handed")
+
+            val myUrlKb = buildKb(mySubtype, android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI)
+            val myUrlComma = myUrlKb.sortedKeys.first { it.label == "၊" && it.y == mySpace.y }
+            assertTrue(myUrlComma.popupKeys.orEmpty().any { it.mCode == KeyCode.CLIPBOARD_COPY }, "Burmese URL comma popup must include Copy")
+            val myEmailKb = buildKb(mySubtype, android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS)
+            val myEmailComma = myEmailKb.sortedKeys.first { it.label == "၊" && it.y == mySpace.y }
+            assertEquals("၊", com.macboard.keyboard.keyboard.internal.keyboard_parser.getOrCreate(latinIME, myLocale).labelComma)
+            assertTrue(myEmailComma.popupKeys.orEmpty().any { it.mCode == KeyCode.CLIPBOARD_COPY || it.mCode == KeyCode.SETTINGS }, "Burmese Email comma popup must be populated")
+
+            // 6. Reset clears both per-locale & global comma overrides, restoring factory defaults from untouched built-in backups!
+            StudioRootOverrideHelper.resetAllRootOverrides(latinIME, arLocale)
+            val arResetKb = buildKb(arSubtype)
+            val arResetSpace = arResetKb.sortedKeys.first { it.code == com.macboard.keyboard.latin.common.Constants.CODE_SPACE }
+            val arResetComma = arResetKb.sortedKeys.first { it.label == "،" && it.y == arResetSpace.y }
+            assertTrue(arResetComma.popupKeys.orEmpty().any { it.mCode == KeyCode.TOGGLE_ONE_HANDED_MODE }, "Reset must restore one_handed on comma")
+            assertFalse(arResetComma.popupKeys.orEmpty().any { it.mCode == KeyCode.CLIPBOARD_COPY }, "Reset must remove custom Copy from comma")
+            val arResetPeriod = arResetKb.sortedKeys.first { it.label == "." && it.y == arResetSpace.y }
+            assertEquals(
+                originalArabicPunct.first().substringBefore("|"),
+                arResetPeriod.popupKeys?.mapNotNull { it.mLabel }?.firstOrNull(),
+                "Reset must restore original Arabic diacritic order from untouched assets/locale_key_texts/ar.txt",
+            )
+        } finally {
+            StudioRootOverrideHelper.resetAllRootOverrides(latinIME, arLocale)
+            StudioRootOverrideHelper.resetAllRootOverrides(latinIME, enLocale)
+            StudioRootOverrideHelper.resetAllRootOverrides(latinIME, myLocale)
+            funcFile.delete()
+            LayoutUtilsCustom.onLayoutFileChanged()
+            LayoutParser.clearCache()
+            com.macboard.keyboard.keyboard.internal.keyboard_parser.clearCache()
+        }
     }
 }

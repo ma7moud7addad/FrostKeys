@@ -120,6 +120,8 @@ data class VisualPopupItem(
     val keyType: VisualKeyType = VisualKeyType.CHARACTER,
 ) {
     fun displayLabel(currencySymbol: String = "$", resolver: PopupSourceResolver? = null): String {
+        if (label == KeyLabel.COMMA) return resolver?.labelComma ?: ","
+        if (label == KeyLabel.PERIOD) return resolver?.labelPeriod ?: "."
         if (keyType == VisualKeyType.ACTION) {
             StudioToolPresets.byJsonLabel(label)?.shortCapLabel?.let { return it }
         }
@@ -142,6 +144,7 @@ data class VisualKeyPopups(
     val symbolPopup: VisualPopupItem? = null,
     val mainHintItemId: String? = null,
     val isExplicit: Boolean = false,
+    val languagePopupsEdited: Boolean = false,
 ) {
     /** Ordered, label-deduplicated list of all active popups, with [mainHintItemId] placed first. */
     fun allItemsInOrder(): List<VisualPopupItem> {

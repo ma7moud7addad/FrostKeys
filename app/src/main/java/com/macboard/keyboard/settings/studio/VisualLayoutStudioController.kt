@@ -1191,6 +1191,7 @@ class VisualLayoutStudioController(
                 VisualPopupSource.LANGUAGE -> p.copy(
                     languagePopups = p.languagePopups + item,
                     isExplicit = true,
+                    languagePopupsEdited = true,
                 )
                 VisualPopupSource.NUMBER_ROW -> p.copy(
                     numberPopup = item,
@@ -1222,6 +1223,7 @@ class VisualLayoutStudioController(
                     languagePopups = p.languagePopups.filterNot { it.id == itemId },
                     mainHintItemId = if (p.mainHintItemId == itemId) null else p.mainHintItemId,
                     isExplicit = true,
+                    languagePopupsEdited = true,
                 )
                 VisualPopupSource.NUMBER_ROW -> p.copy(
                     numberPopup = null,
@@ -1254,7 +1256,11 @@ class VisualLayoutStudioController(
             }
             val updated = when (source) {
                 VisualPopupSource.LAYOUT -> p.copy(layoutPopups = moveInList(p.layoutPopups), isExplicit = true)
-                VisualPopupSource.LANGUAGE -> p.copy(languagePopups = moveInList(p.languagePopups), isExplicit = true)
+                VisualPopupSource.LANGUAGE -> p.copy(
+                    languagePopups = moveInList(p.languagePopups),
+                    isExplicit = true,
+                    languagePopupsEdited = true,
+                )
                 else -> p
             }
             key.copy(popups = updated)
@@ -1280,7 +1286,11 @@ class VisualLayoutStudioController(
             mutable.add(targetIdx, moved)
             val updated = when (source) {
                 VisualPopupSource.LAYOUT -> p.copy(layoutPopups = mutable, isExplicit = true)
-                VisualPopupSource.LANGUAGE -> p.copy(languagePopups = mutable, isExplicit = true)
+                VisualPopupSource.LANGUAGE -> p.copy(
+                    languagePopups = mutable,
+                    isExplicit = true,
+                    languagePopupsEdited = true,
+                )
                 else -> p
             }
             key.copy(popups = updated)

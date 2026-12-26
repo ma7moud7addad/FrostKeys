@@ -105,14 +105,37 @@ class PopupSourceResolver private constructor(
     }
 
     fun resolveCommaPopups(context: BottomRowContext): List<VisualPopupItem> {
+        val ctxKey = when (context) {
+            BottomRowContext.NORMAL -> com.macboard.keyboard.keyboard.internal.keyboard_parser.CommaPopupOverrideStore.CONTEXT_NORMAL
+            BottomRowContext.URL -> com.macboard.keyboard.keyboard.internal.keyboard_parser.CommaPopupOverrideStore.CONTEXT_URL
+            BottomRowContext.EMAIL -> com.macboard.keyboard.keyboard.internal.keyboard_parser.CommaPopupOverrideStore.CONTEXT_EMAIL
+        }
+        val overrideTokens = com.macboard.keyboard.keyboard.internal.keyboard_parser.CommaPopupOverrideStore.getOverride(ctxKey)
+        if (overrideTokens != null) {
+            return overrideTokens.map { token ->
+                val isTool = StudioToolPresets.byJsonLabel(token) != null ||
+                    token == com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyLabel.LANGUAGE_SWITCH ||
+                    token == "one_handed"
+                VisualPopupItem(
+                    label = token,
+                    keyType = if (isTool) VisualKeyType.ACTION else VisualKeyType.CHARACTER,
+                )
+            }
+        }
         val items = mutableListOf(
             VisualPopupItem(label = "clipboard", keyType = VisualKeyType.ACTION),
             VisualPopupItem(label = "emoji", keyType = VisualKeyType.ACTION),
             VisualPopupItem(label = com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyLabel.LANGUAGE_SWITCH, keyType = VisualKeyType.ACTION),
+            VisualPopupItem(label = "one_handed", keyType = VisualKeyType.ACTION),
             VisualPopupItem(label = "settings", keyType = VisualKeyType.ACTION),
         )
         if (context == BottomRowContext.URL || context == BottomRowContext.EMAIL) {
-            items.add(VisualPopupItem(label = ",", keyType = VisualKeyType.CHARACTER))
+            items.add(
+                VisualPopupItem(
+                    label = com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyLabel.COMMA,
+                    keyType = VisualKeyType.CHARACTER,
+                )
+            )
         }
         return items
     }

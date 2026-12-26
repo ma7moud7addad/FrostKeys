@@ -95,6 +95,15 @@ sealed interface KeyData : AbstractKeyData {
         // todo: emoji and language switch popups should actually disappear depending on current layout (including functional keys)
         //  keys could be replaced with toolbar keys, but parsing needs to be adjusted (should happen anyway...)
         private fun getCommaPopupKeys(params: KeyboardParams): List<String> {
+            val ctxKey = when (params.mId.mMode) {
+                KeyboardId.MODE_URL -> com.macboard.keyboard.keyboard.internal.keyboard_parser.CommaPopupOverrideStore.CONTEXT_URL
+                KeyboardId.MODE_EMAIL -> com.macboard.keyboard.keyboard.internal.keyboard_parser.CommaPopupOverrideStore.CONTEXT_EMAIL
+                else -> com.macboard.keyboard.keyboard.internal.keyboard_parser.CommaPopupOverrideStore.CONTEXT_NORMAL
+            }
+            val overrideTokens = com.macboard.keyboard.keyboard.internal.keyboard_parser.CommaPopupOverrideStore.getOverride(ctxKey)
+            if (overrideTokens != null) {
+                return overrideTokens.mapNotNull { token -> resolveCommaPopupToken(token, params) }
+            }
             val keys = mutableListOf<String>()
             if (!params.mId.mDeviceLocked)
                 keys.add("!icon/clipboard_normal_key|!code/key_clipboard")
@@ -107,9 +116,23 @@ sealed interface KeyData : AbstractKeyData {
             if (!params.mId.mDeviceLocked)
                 keys.add("!icon/settings_key|!code/key_settings")
             if (shouldShowTldPopups(params)) {
-                keys.add(",")
+                keys.add(params.mLocaleKeyboardInfos.labelComma)
             }
             return keys
+        }
+
+        private fun resolveCommaPopupToken(token: String, params: KeyboardParams): String? {
+            if (token.isBlank()) return null
+            return when (token) {
+                KeyLabel.COMMA -> params.mLocaleKeyboardInfos.labelComma
+                KeyLabel.PERIOD -> params.mLocaleKeyboardInfos.labelPeriod
+                KeyLabel.LANGUAGE_SWITCH -> "!icon/language_switch_key|!code/key_language_switch"
+                "clipboard" -> if (!params.mId.mDeviceLocked) "!icon/clipboard_normal_key|!code/key_clipboard" else null
+                "emoji" -> "!icon/emoji_normal_key|!code/key_emoji"
+                "one_handed" -> "!icon/start_onehanded_mode_key|!code/key_toggle_onehanded"
+                "settings" -> if (!params.mId.mDeviceLocked) "!icon/settings_key|!code/key_settings" else null
+                else -> KeyLabel.keyLabelToActualLabel(token, params)
+            }
         }
 
         private fun getPunctuationPopupKeys(params: KeyboardParams): List<String> {
@@ -458,12 +481,12 @@ sealed interface KeyData : AbstractKeyData {
     }
 
     private fun getAdditionalPopupKeys(params: KeyboardParams): PopupSet<AbstractKeyData>? {
-        if (groupId == GROUP_COMMA) return SimplePopups(getCommaPopupKeys(params))
+        if (groupId == GROUP_COMMA) return SimplePopups(getCommaPopupKeys(params)).also { it.isExplicit = true }
         if (groupId == GROUP_PERIOD) return getPeriodPopups(params)
         if (groupId == GROUP_ENTER) return getActionKeyPopupKeys(params)
         if (groupId == GROUP_NO_DEFAULT_POPUP) return null
         return when (label) {
-            KeyLabel.COMMA -> SimplePopups(getCommaPopupKeys(params))
+            KeyLabel.COMMA -> SimplePopups(getCommaPopupKeys(params)).also { it.isExplicit = true }
             KeyLabel.PERIOD -> getPeriodPopups(params)
             KeyLabel.ACTION -> getActionKeyPopupKeys(params)
             KeyLabel.SHIFT -> {
