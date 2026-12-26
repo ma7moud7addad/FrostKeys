@@ -85,10 +85,11 @@ class BottomActionBarView @JvmOverloads constructor(
     private val statusTextView: android.widget.TextView
     private var actionListener: ActionListener? = null
     private var voiceTouchListener: VoiceTouchListener? = null
-    private var leftKey: ToolbarKey? = ToolbarKey.ACCESS_POINT_MENU
+    private var leftKey: ToolbarKey? = ToolbarKey.TOOLBAR_EXPAND
     private var rightKey: ToolbarKey? = ToolbarKey.VOICE
     private var showsVoiceInputKey: Boolean = true
     private var isVoiceActive: Boolean = false
+    private var isToolbarExpanded: Boolean = false
     private var lastColors: Colors? = null
     private var currentHeightDp: Int = BAR_HEIGHT_DP.toInt()
     private val hideStatusRunnable = Runnable {
@@ -169,6 +170,35 @@ class BottomActionBarView @JvmOverloads constructor(
         bindSlotButton(leftButton, leftKey)
         bindSlotButton(rightButton, rightKey)
         lastColors?.let { applyTheme(it) }
+    }
+
+    fun setToolbarExpanded(expanded: Boolean, animate: Boolean = true) {
+        isToolbarExpanded = expanded
+        updateExpandArrowRotation(leftButton, leftKey, expanded, animate)
+        updateExpandArrowRotation(rightButton, rightKey, expanded, animate)
+    }
+
+    private fun updateExpandArrowRotation(
+        button: ImageButton,
+        key: ToolbarKey?,
+        expanded: Boolean,
+        animate: Boolean,
+    ) {
+        button.animate().cancel()
+        if (key != ToolbarKey.TOOLBAR_EXPAND) {
+            button.rotation = 0f
+            return
+        }
+        val targetRotation = if (expanded) 180f else 0f
+        if (animate) {
+            button.animate()
+                .rotation(targetRotation)
+                .setDuration(200L)
+                .setInterpolator(androidx.interpolator.view.animation.FastOutSlowInInterpolator())
+                .start()
+        } else {
+            button.rotation = targetRotation
+        }
     }
 
     fun applyHeightDp(heightDp: Int) {
@@ -256,9 +286,11 @@ class BottomActionBarView @JvmOverloads constructor(
             button.contentDescription = null
             button.setOnTouchListener(null)
             button.isLongClickable = false
+            button.rotation = 0f
             return
         }
         button.contentDescription = key.name.lowercase().getStringResourceOrName("", context)
+        updateExpandArrowRotation(button, key, isToolbarExpanded, animate = false)
         if (key == ToolbarKey.VOICE) {
             installVoiceTouchHandling(button)
             button.isLongClickable = false
@@ -330,7 +362,7 @@ class BottomActionBarView @JvmOverloads constructor(
     private fun resolveIcon(key: ToolbarKey): Drawable? =
         KeyboardIconsSet.instance.getNewDrawable(key.name, context)
             ?: when (key) {
-                ToolbarKey.ACCESS_POINT_MENU -> ContextCompat.getDrawable(context, R.drawable.ic_access_point_grid)
+                ToolbarKey.TOOLBAR_EXPAND -> ContextCompat.getDrawable(context, R.drawable.ic_toolbar_expand_arrow)
                 ToolbarKey.VOICE -> ContextCompat.getDrawable(context, R.drawable.sym_keyboard_voice_rounded)
                 else -> null
             }

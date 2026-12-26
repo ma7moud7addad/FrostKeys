@@ -35,7 +35,6 @@ class KeyboardStatePanelReturnTest {
         override fun setEmojiKeyboard() { lastLayout = "EMOJI" }
         override fun setClipboardKeyboard() { lastLayout = "CLIPBOARD" }
         override fun setAiToolsKeyboard() { lastLayout = "AI_TOOLS" }
-        override fun setAccessPointKeyboard() { lastLayout = "ACCESS_POINT" }
         override fun setNumpadKeyboard() { lastLayout = "NUMPAD" }
         override fun setDpadKeyboard() { lastLayout = "DPAD" }
         override fun requestUpdatingShiftState(autoCapsFlags: Int, recapitalizeMode: RecapitalizeMode?) {}

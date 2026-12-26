@@ -478,7 +478,7 @@
     <!-- Option to set the toolbar mode to show an expandable toolbar -->
     <string name="toolbar_mode_expandable" tools:keep="@string/toolbar_mode_expandable">Pinned buttons and suggestions</string>
     <!-- Option to set the toolbar mode to show the toolbar keys only -->
-    <string name="toolbar_mode_toolbar_keys" tools:keep="@string/toolbar_mode_toolbar_keys">Pinned buttons only</string>
+    <string name="toolbar_mode_toolbar_keys" tools:keep="@string/toolbar_mode_toolbar_keys">Toolbar keys only</string>
     <!-- Option to set the toolbar mode to show the suggestions strip only -->
     <string name="toolbar_mode_suggestion_strip" tools:keep="@string/toolbar_mode_suggestion_strip">Suggestions only</string>
     <!-- Option to set the toolbar mode to hidden -->
@@ -486,7 +486,7 @@
     <!-- Option to hide clipboard and emoji toolbars when main toolbar is hidden -->
     <string name="toolbar_hiding_global">Hide clipboard and emoji toolbars too</string>
     <!-- Title of the setting to set toolbar keys -->
-    <string name="toolbar_keys">Select access point menu buttons</string>
+    <string name="toolbar_keys">Select toolbar keys</string>
     <!-- Names of the toolbar keys-->
     <string name="paste" tools:keep="@string/paste" translatable="false">@android:string/paste</string>
     <string name="copy" tools:keep="@string/copy" translatable="false">@android:string/copy</string>
@@ -1451,7 +1451,7 @@ New dictionary:
     <string name="prefs_bottom_action_bar">Bottom action bar</string>
     <string name="prefs_bottom_action_bar_summary">Show extra shortcut buttons below the keyboard</string>
     <string name="prefs_bottom_action_bar_height">Bottom action bar height</string>
-    <string name="access_point_menu">Access Point Menu</string>
+    <string name="toolbar_expand">Toolbar expand key</string>
     <string name="left_toolbar_key">Left toolbar button</string>
     <string name="bottom_left_toolbar_key">Bottom-left button</string>
     <string name="bottom_right_toolbar_key">Bottom-right button</string>

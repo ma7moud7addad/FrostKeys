@@ -67,11 +67,6 @@
         <include
             android:id="@+id/klipy_palettes_view"
             layout="@layout/klipy_palettes_view" />
-        <com.macboard.keyboard.keyboard.AccessPointMenuView
-            android:id="@+id/access_point_menu_view"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:visibility="gone" />
         <com.macboard.keyboard.keyboard.internal.AiWritingToolsView
             android:id="@+id/ai_writing_tools_view"
             android:layout_width="match_parent"

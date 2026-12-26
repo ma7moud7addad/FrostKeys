@@ -32,8 +32,8 @@
             android:background="@null"
             android:hapticFeedbackEnabled="false"
             android:soundEffectsEnabled="false"
-            android:src="@drawable/ic_access_point_grid"
-            android:contentDescription="Access Point Menu" />
+            android:src="@drawable/ic_toolbar_expand_arrow"
+            android:contentDescription="@string/toolbar_expand" />
         <View
             android:id="@+id/suggestion_strip_left_divider"
             android:layout_width="2dp"

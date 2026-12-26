@@ -124,7 +124,7 @@ class BottomActionBarTest {
 
         // Top-Right = None -> right button and right divider hidden; left stays visible
         prefs.edit {
-            putString(Settings.PREF_LEFT_TOOLBAR_KEY, ToolbarKey.ACCESS_POINT_MENU.name)
+            putString(Settings.PREF_LEFT_TOOLBAR_KEY, ToolbarKey.TOOLBAR_EXPAND.name)
             putString(Settings.PREF_PERSISTENT_TOOLBAR_KEY, TOOLBAR_KEY_NONE)
         }
         Settings.getInstance().loadSettings(context, context.resources.configuration.locale, attrs)
@@ -133,6 +133,69 @@ class BottomActionBarTest {
         assertEquals(View.VISIBLE, stripRightNone.findViewById<View>(R.id.suggestion_strip_left_divider).visibility)
         assertEquals(View.GONE, stripRightNone.findViewById<View>(R.id.persistent_toolbar_key).visibility)
         assertEquals(View.GONE, stripRightNone.findViewById<View>(R.id.suggestion_strip_right_divider).visibility)
+    }
+
+    @Test
+    fun expandingInlineToolbarKeepsOuterButtonsFixedAndFlipsExpandArrowInAnyCorner() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.prefs()
+        val attrs = InputAttributes(EditorInfo(), false, context.packageName)
+
+        prefs.edit {
+            putString(Settings.PREF_LEFT_TOOLBAR_KEY, ToolbarKey.TOOLBAR_EXPAND.name)
+            putString(Settings.PREF_PERSISTENT_TOOLBAR_KEY, ToolbarKey.CLIPBOARD.name)
+        }
+        Settings.getInstance().loadSettings(context, context.resources.configuration.locale, attrs)
+        val strip = SuggestionStripView(context, null)
+        val leftBtn = strip.findViewById<View>(R.id.access_point_trigger_btn)
+        val rightBtn = strip.findViewById<View>(R.id.persistent_toolbar_key)
+        val leftDiv = strip.findViewById<View>(R.id.suggestion_strip_left_divider)
+        val rightDiv = strip.findViewById<View>(R.id.suggestion_strip_right_divider)
+        val toolbarContainer = strip.findViewById<View>(R.id.toolbar_container)
+        val toolbar = strip.findViewById<android.view.ViewGroup>(R.id.toolbar)
+
+        // Initially collapsed: center toolbar hidden, arrow at 0°, outer buttons & dividers fixed
+        assertFalse(strip.isToolbarExpanded())
+        assertEquals(View.GONE, toolbarContainer.visibility)
+        assertTrue(toolbar.childCount > 0, "Inline toolbar should be populated with enabled toolbar keys")
+        assertEquals(0f, leftBtn.rotation, 0.01f)
+        assertEquals(View.VISIBLE, leftBtn.visibility)
+        assertEquals(View.VISIBLE, rightBtn.visibility)
+        assertEquals(View.VISIBLE, leftDiv.visibility)
+        assertEquals(View.VISIBLE, rightDiv.visibility)
+
+        // Expand inline toolbar: center toolbar visible, outer buttons & dividers STILL visible, arrow at 180°
+        strip.setToolbarVisibility(true, animateArrow = false)
+        assertTrue(strip.isToolbarExpanded())
+        assertEquals(View.VISIBLE, toolbarContainer.visibility)
+        assertEquals(180f, leftBtn.rotation, 0.01f)
+        assertEquals(0f, rightBtn.rotation, 0.01f)
+        assertEquals(View.VISIBLE, leftBtn.visibility)
+        assertEquals(View.VISIBLE, rightBtn.visibility)
+        assertEquals(View.VISIBLE, leftDiv.visibility)
+        assertEquals(View.VISIBLE, rightDiv.visibility)
+
+        // Collapse again: arrow returns to 0°
+        strip.setToolbarVisibility(false, animateArrow = false)
+        assertFalse(strip.isToolbarExpanded())
+        assertEquals(View.GONE, toolbarContainer.visibility)
+        assertEquals(0f, leftBtn.rotation, 0.01f)
+
+        // BottomActionBarView also flips whichever corner holds TOOLBAR_EXPAND (0° <-> 180°)
+        val bar = BottomActionBarView(context)
+        val bottomLeft = bar.getChildAt(0)
+        val bottomRight = bar.getChildAt(2)
+        bar.applySlots(leftKey = ToolbarKey.EMOJI, rightKey = ToolbarKey.TOOLBAR_EXPAND, showsVoiceInputKey = true)
+        assertEquals(0f, bottomLeft.rotation, 0.01f)
+        assertEquals(0f, bottomRight.rotation, 0.01f)
+        bar.setToolbarExpanded(true, animate = false)
+        assertEquals(0f, bottomLeft.rotation, 0.01f)
+        assertEquals(180f, bottomRight.rotation, 0.01f)
+        bar.setToolbarExpanded(false, animate = false)
+        assertEquals(0f, bottomRight.rotation, 0.01f)
+
+        assertEquals(0f, SuggestionStripView.computeExpandArrowRotation(false))
+        assertEquals(180f, SuggestionStripView.computeExpandArrowRotation(true))
     }
 
     @Test

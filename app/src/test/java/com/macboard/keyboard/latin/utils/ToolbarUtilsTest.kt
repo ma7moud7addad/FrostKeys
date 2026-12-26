@@ -40,17 +40,17 @@ class ToolbarUtilsTest {
         // Exact required defaults
         assertEquals(ToolbarKey.EMOJI, getLeftToolbarKey(prefs))
         assertEquals(ToolbarKey.CLIPBOARD, getPersistentToolbarKey(prefs))
-        assertEquals(ToolbarKey.ACCESS_POINT_MENU, getBottomLeftToolbarKey(prefs))
+        assertEquals(ToolbarKey.TOOLBAR_EXPAND, getBottomLeftToolbarKey(prefs))
         assertEquals(ToolbarKey.VOICE, getBottomRightToolbarKey(prefs))
 
-        // Independently assign any ToolbarKey (including ACCESS_POINT_MENU & VOICE)
+        // Independently assign any ToolbarKey (including TOOLBAR_EXPAND & VOICE)
         prefs.edit {
-            putString(Settings.PREF_LEFT_TOOLBAR_KEY, ToolbarKey.ACCESS_POINT_MENU.name)
+            putString(Settings.PREF_LEFT_TOOLBAR_KEY, ToolbarKey.TOOLBAR_EXPAND.name)
             putString(Settings.PREF_PERSISTENT_TOOLBAR_KEY, ToolbarKey.VOICE.name)
             putString(Settings.PREF_BOTTOM_LEFT_TOOLBAR_KEY, ToolbarKey.UNDO.name)
             putString(Settings.PREF_BOTTOM_RIGHT_TOOLBAR_KEY, ToolbarKey.REDO.name)
         }
-        assertEquals(ToolbarKey.ACCESS_POINT_MENU, getLeftToolbarKey(prefs))
+        assertEquals(ToolbarKey.TOOLBAR_EXPAND, getLeftToolbarKey(prefs))
         assertEquals(ToolbarKey.VOICE, getPersistentToolbarKey(prefs))
         assertEquals(ToolbarKey.UNDO, getBottomLeftToolbarKey(prefs))
         assertEquals(ToolbarKey.REDO, getBottomRightToolbarKey(prefs))
@@ -69,18 +69,42 @@ class ToolbarUtilsTest {
     }
 
     @Test
-    fun accessPointMenuExcludedFromInnerMenuGridButSelectableInCorners() {
-        assertTrue(ToolbarKey.ACCESS_POINT_MENU in selectableCornerToolbarKeys())
-        assertFalse(ToolbarKey.CLOSE_HISTORY in selectableCornerToolbarKeys())
-        assertFalse(ToolbarKey.ACCESS_POINT_MENU in getEnabledToolbarKeys(prefs))
-        assertFalse(defaultToolbarPref.contains(ToolbarKey.ACCESS_POINT_MENU.name))
+    fun legacyAccessPointMenuPreferencesMigrateCleanlyToToolbarExpand() {
+        prefs.edit {
+            putString(Settings.PREF_LEFT_TOOLBAR_KEY, LEGACY_ACCESS_POINT_MENU_NAME)
+            putString(Settings.PREF_BOTTOM_LEFT_TOOLBAR_KEY, LEGACY_ACCESS_POINT_MENU_NAME)
+            putString(
+                Settings.PREF_TOOLBAR_CUSTOM_KEY_CODES,
+                "$LEGACY_ACCESS_POINT_MENU_NAME,${com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode.TOOLBAR_EXPAND},${com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode.SETTINGS}"
+            )
+        }
+        clearCustomToolbarKeyCodes()
+
+        assertEquals(ToolbarKey.TOOLBAR_EXPAND, getLeftToolbarKey(prefs))
+        assertEquals(ToolbarKey.TOOLBAR_EXPAND.name, prefs.getString(Settings.PREF_LEFT_TOOLBAR_KEY, null))
+        assertEquals(ToolbarKey.TOOLBAR_EXPAND, getBottomLeftToolbarKey(prefs))
+        assertEquals(ToolbarKey.TOOLBAR_EXPAND.name, prefs.getString(Settings.PREF_BOTTOM_LEFT_TOOLBAR_KEY, null))
+        assertEquals(
+            com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode.SETTINGS,
+            getCustomLongpressKeyCode(ToolbarKey.TOOLBAR_EXPAND, prefs)
+        )
+        clearCustomToolbarKeyCodes()
     }
 
     @Test
-    fun accessPointMenuSupportsCustomPressAndLongPressWhileVoiceLongPressIsProtected() {
+    fun toolbarExpandExcludedFromInlineToolbarAndPinnedRowsButSelectableInCorners() {
+        assertTrue(ToolbarKey.TOOLBAR_EXPAND in selectableCornerToolbarKeys())
+        assertFalse(ToolbarKey.CLOSE_HISTORY in selectableCornerToolbarKeys())
+        assertFalse(ToolbarKey.TOOLBAR_EXPAND in getEnabledToolbarKeys(prefs))
+        assertFalse(defaultToolbarPref.contains(ToolbarKey.TOOLBAR_EXPAND.name))
+        assertFalse(defaultPinnedToolbarPref.contains(ToolbarKey.TOOLBAR_EXPAND.name))
+    }
+
+    @Test
+    fun toolbarExpandSupportsCustomPressAndLongPressWhileVoiceLongPressIsProtected() {
         val codes = java.util.EnumMap<ToolbarKey, Pair<Int?, Int?>>(ToolbarKey::class.java)
-        codes[ToolbarKey.ACCESS_POINT_MENU] =
-            com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode.ACCESS_POINT to
+        codes[ToolbarKey.TOOLBAR_EXPAND] =
+            com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode.TOOLBAR_EXPAND to
                 com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode.SETTINGS
         // Attempt to set a custom long-press code on VOICE — must be strictly stripped/ignored
         codes[ToolbarKey.VOICE] =
@@ -90,12 +114,12 @@ class ToolbarUtilsTest {
         clearCustomToolbarKeyCodes()
 
         assertEquals(
-            com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode.ACCESS_POINT,
-            getCustomKeyCode(ToolbarKey.ACCESS_POINT_MENU, prefs)
+            com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode.TOOLBAR_EXPAND,
+            getCustomKeyCode(ToolbarKey.TOOLBAR_EXPAND, prefs)
         )
         assertEquals(
             com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode.SETTINGS,
-            getCustomLongpressKeyCode(ToolbarKey.ACCESS_POINT_MENU, prefs)
+            getCustomLongpressKeyCode(ToolbarKey.TOOLBAR_EXPAND, prefs)
         )
         assertEquals(
             com.macboard.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode.VOICE_INPUT,

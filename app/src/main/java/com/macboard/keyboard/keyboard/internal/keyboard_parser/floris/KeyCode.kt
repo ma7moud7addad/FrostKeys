@@ -184,7 +184,7 @@ object KeyCode {
     const val INLINE_EMOJI_SEARCH_DONE =  -10051
     const val BACKGROUND_GATHERING =     -10056
     const val BACKGROUND_GATHERING_TEMP_OFF = -10057
-    const val ACCESS_POINT =              -10052
+    const val TOOLBAR_EXPAND =            -10052
     const val GIFS =                      -10053
     const val STICKERS =                  -10054
     const val RESIZE_KEYBOARD =           -10055

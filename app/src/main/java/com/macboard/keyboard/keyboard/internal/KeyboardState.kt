@@ -36,7 +36,6 @@ class KeyboardState(private val switchActions: SwitchActions) {
         fun setEmojiKeyboard()
         fun setClipboardKeyboard()
         fun setAiToolsKeyboard()
-        fun setAccessPointKeyboard()
         fun setNumpadKeyboard()
         fun setDpadKeyboard()
         fun toggleNumpad(withSliding: Boolean, autoCapsFlags: Int, recapitalizeMode: RecapitalizeMode?, forceReturnToAlpha: Boolean)
@@ -152,7 +151,6 @@ class KeyboardState(private val switchActions: SwitchActions) {
             Mode.EMOJI -> setEmojiKeyboard()
             Mode.CLIPBOARD -> setClipboardKeyboard()
             Mode.AI_TOOLS -> setAiToolsKeyboard()
-            Mode.ACCESS_POINT -> setAccessPointKeyboard()
             // don't overwrite toggle state if reloading from orientation change, etc.
             Mode.NUMPAD -> setNumpadKeyboard(false, false, false)
             Mode.DPAD -> switchActions.setDpadKeyboard()
@@ -252,7 +250,7 @@ class KeyboardState(private val switchActions: SwitchActions) {
      * layout directly from a non-alphabet panel without going through KeyboardState.onEvent.
      */
     fun syncToAlphabetIfInPanel() {
-        if (mode == Mode.EMOJI || mode == Mode.CLIPBOARD || mode == Mode.AI_TOOLS || mode == Mode.ACCESS_POINT) {
+        if (mode == Mode.EMOJI || mode == Mode.CLIPBOARD || mode == Mode.AI_TOOLS) {
             mode = Mode.ALPHABET
             isSymbolShifted = false
             prevSymbolsKeyboardWasShifted = false
@@ -346,7 +344,6 @@ class KeyboardState(private val switchActions: SwitchActions) {
             Mode.EMOJI -> setEmojiKeyboard()
             Mode.CLIPBOARD -> setAlphabetKeyboard(autoCapsFlags, recapitalizeMode)
             Mode.AI_TOOLS -> setAiToolsKeyboard()
-            Mode.ACCESS_POINT -> setAccessPointKeyboard()
             Mode.NUMPAD -> setNumpadKeyboard(false, false, false)
             Mode.DPAD -> setDpadKeyboard()
         }
@@ -364,17 +361,6 @@ class KeyboardState(private val switchActions: SwitchActions) {
         switchActions.setAiToolsKeyboard()
     }
 
-    private fun setAccessPointKeyboard() {
-        if (DebugFlags.DEBUG_ENABLED) {
-            Log.d(TAG, "setAccessPointKeyboard")
-        }
-        mode = Mode.ACCESS_POINT
-        recapitalizeMode = null
-        // Remember caps lock mode and reset alphabet shift state.
-        prevMainKeyboardWasShiftLocked = alphabetShiftState.isShiftLocked
-        alphabetShiftState.setShiftLocked(false)
-        switchActions.setAccessPointKeyboard()
-    }
 
     private fun setNumpadKeyboard(withSliding: Boolean, forceReturnToAlpha: Boolean, rememberState: Boolean) {
         if (DebugFlags.DEBUG_ENABLED) {
@@ -427,7 +413,6 @@ class KeyboardState(private val switchActions: SwitchActions) {
             Mode.EMOJI -> setEmojiKeyboard()
             Mode.CLIPBOARD -> setClipboardKeyboard()
             Mode.AI_TOOLS -> setAiToolsKeyboard()
-            Mode.ACCESS_POINT -> setAccessPointKeyboard()
             Mode.NUMPAD -> {}
             Mode.DPAD -> setDpadKeyboard()
         }
@@ -453,7 +438,6 @@ class KeyboardState(private val switchActions: SwitchActions) {
             Mode.EMOJI -> setEmojiKeyboard()
             Mode.CLIPBOARD -> setClipboardKeyboard()
             Mode.AI_TOOLS -> setAiToolsKeyboard()
-            Mode.ACCESS_POINT -> setAccessPointKeyboard()
             Mode.NUMPAD -> setNumpadKeyboard(false, false, false)
             Mode.DPAD -> setAlphabetKeyboard(autoCapsFlags, recapitalizeMode)
         }
@@ -727,7 +711,7 @@ class KeyboardState(private val switchActions: SwitchActions) {
                     prevSymbolsKeyboardWasShifted = false
                 }
             SwitchState.SYMBOL_BEGIN ->
-                if (mode == Mode.EMOJI || mode == Mode.CLIPBOARD || mode == Mode.ACCESS_POINT) {
+                if (mode == Mode.EMOJI || mode == Mode.CLIPBOARD) {
                     // When in the Emoji keyboard or clipboard one, we don't want to switch back to the main layout even
                     // after the user hits an emoji letter followed by an enter or a space.
                 } else if (!isSpaceOrEnter(code) && (Constants.isLetterCode(code) || code == KeyCode.MULTIPLE_CODE_POINTS)) {
@@ -810,7 +794,6 @@ class KeyboardState(private val switchActions: SwitchActions) {
         EMOJI,
         CLIPBOARD,
         AI_TOOLS,
-        ACCESS_POINT,
         NUMPAD,
         DPAD,
     }

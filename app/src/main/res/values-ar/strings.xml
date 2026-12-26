@@ -327,7 +327,7 @@
     <string name="language_and_layouts_title">اللغات والتخطيطات</string>
     <string name="hint_source">حدد مصدر التلميح</string>
     <string name="popup_keys_layout" tools:keep="@string/popup_keys_layout">تخطيط</string>
-    <string name="toolbar_keys">حدد مفاتيح شريط الأدوات</string>
+    <string name="toolbar_keys">اختيار مفاتيح شريط الأدوات</string>
     <string name="full_left" tools:keep="@string/full_left">اليسار الكامل</string>
     <string name="full_right" tools:keep="@string/full_right">اليمين الكامل</string>
     <string name="show_popup_hints_summary">أظهِر تلميحات إذا كان الضغط لفترة طويلة على المفتاح يؤدي إلى تشغيل وظائف إضافية</string>
@@ -632,7 +632,7 @@
     <string name="prefs_bottom_action_bar">شريط الأزرار السفلي</string>
     <string name="prefs_bottom_action_bar_summary">إظهار أزرار اختصار أسفل الكيبورد</string>
     <string name="prefs_bottom_action_bar_height">ارتفاع الشريط السفلي</string>
-    <string name="access_point_menu">قائمة أدوات الوصول</string>
+    <string name="toolbar_expand">زر توسيع شريط الأدوات</string>
     <string name="left_toolbar_key">الزر العلوي الأيسر</string>
     <string name="bottom_left_toolbar_key">الزر السفلي الأيسر</string>
     <string name="bottom_right_toolbar_key">الزر السفلي الأيمن</string>

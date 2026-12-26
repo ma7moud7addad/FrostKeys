@@ -1510,8 +1510,7 @@ public class LatinIME extends InputMethodService implements
         if (mPendingResetToAlphabetOnShow) {
             mPendingResetToAlphabetOnShow = false;
             if (switcher.isShowingEmojiPalettes() || switcher.isShowingClipboardHistory()
-                    || switcher.isShowingKlipyPalettes() || switcher.isShowingAiWritingTools()
-                    || switcher.isShowingAccessPointMenu()) {
+                    || switcher.isShowingKlipyPalettes() || switcher.isShowingAiWritingTools()) {
                 switcher.forceResetToAlphabet(getCurrentAutoCapsState(), getCurrentRecapitalizeState());
             }
         }
@@ -1806,8 +1805,6 @@ public class LatinIME extends InputMethodService implements
                 visibleKeyboardView = mKeyboardSwitcher.getEmojiPalettesView();
             } else if (mKeyboardSwitcher.getClipboardHistoryView() != null && mKeyboardSwitcher.getClipboardHistoryView().getVisibility() == View.VISIBLE) {
                 visibleKeyboardView = mKeyboardSwitcher.getClipboardHistoryView();
-            } else if (mKeyboardSwitcher.getAccessPointMenuView() != null && mKeyboardSwitcher.getAccessPointMenuView().getVisibility() == View.VISIBLE) {
-                visibleKeyboardView = mKeyboardSwitcher.getAccessPointMenuView();
             }
         }
 
@@ -2078,11 +2075,9 @@ public class LatinIME extends InputMethodService implements
             }
             return;
         }
-        if (event.getKeyCode() == KeyCode.ACCESS_POINT) {
-            final KeyboardSwitcher switcher = KeyboardSwitcher.getInstance();
-            switcher.onToggleKeyboard(KeyboardSwitcher.KeyboardSwitchState.ACCESS_POINT);
-            if (switcher.getSuggestionStripView() != null) {
-                switcher.getSuggestionStripView().setAccessPointMenuOpen(switcher.isShowingAccessPointMenu());
+        if (event.getKeyCode() == KeyCode.TOOLBAR_EXPAND) {
+            if (hasSuggestionStripView()) {
+                mSuggestionStripView.toggleToolbarVisibility();
             }
             return;
         }
