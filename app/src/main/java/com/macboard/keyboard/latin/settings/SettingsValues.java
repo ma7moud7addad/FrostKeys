@@ -67,6 +67,8 @@ public class SettingsValues {
     public final boolean mShowEmojiDescriptions;
     public final boolean mShowBottomActionBar;
     public final int mBottomActionBarHeightDp;
+    public final int mInitialClipboardWindowScale;
+    public final int mInitialEmojiWindowScale;
     public final boolean mKeyPreviewPopupOn;
     public final boolean mShowsVoiceInputKey;
     public final boolean mLanguageSwitchKeyToOtherImes;
@@ -218,6 +220,10 @@ public class SettingsValues {
         mShowBottomActionBar = prefs.getBoolean(Settings.PREF_BOTTOM_ACTION_BAR, Defaults.PREF_BOTTOM_ACTION_BAR);
         mBottomActionBarHeightDp = com.macboard.keyboard.keyboard.BottomActionBarView.clampHeightDp(
                 prefs.getInt(Settings.PREF_BOTTOM_ACTION_BAR_HEIGHT, Defaults.PREF_BOTTOM_ACTION_BAR_HEIGHT));
+        mInitialClipboardWindowScale = com.macboard.keyboard.keyboard.ExpandablePanelController.clampInitialScalePercent(
+                prefs.getInt(Settings.PREF_INITIAL_CLIPBOARD_WINDOW_SCALE, Defaults.PREF_INITIAL_CLIPBOARD_WINDOW_SCALE));
+        mInitialEmojiWindowScale = com.macboard.keyboard.keyboard.ExpandablePanelController.clampInitialScalePercent(
+                prefs.getInt(Settings.PREF_INITIAL_EMOJI_WINDOW_SCALE, Defaults.PREF_INITIAL_EMOJI_WINDOW_SCALE));
         mKeyPreviewPopupOn = prefs.getBoolean(Settings.PREF_POPUP_ON, Defaults.PREF_POPUP_ON);
         mSlidingKeyInputPreviewEnabled = prefs.getBoolean(
                 DebugSettings.PREF_SLIDING_KEY_INPUT_PREVIEW, Defaults.PREF_SLIDING_KEY_INPUT_PREVIEW);

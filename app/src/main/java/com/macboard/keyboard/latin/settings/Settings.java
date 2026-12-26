@@ -130,6 +130,8 @@ public final class Settings implements SharedPreferences.OnSharedPreferenceChang
     public static final float KEYBOARD_HEIGHT_SCALE_MIN = 0.3f;
     public static final float KEYBOARD_HEIGHT_SCALE_MAX = 1.5f;
     public static final String PREF_BOTTOM_ROW_SCALE_PREFIX = "bottom_row_scale";
+    public static final String PREF_INITIAL_CLIPBOARD_WINDOW_SCALE = "initial_clipboard_window_scale";
+    public static final String PREF_INITIAL_EMOJI_WINDOW_SCALE = "initial_emoji_window_scale";
     public static final String PREF_BOTTOM_PADDING_SCALE_PREFIX = "bottom_padding_scale";
     public static final float BOTTOM_PADDING_SCALE_MIN = 0.0f;
     public static final float BOTTOM_PADDING_SCALE_MAX = 5.0f;

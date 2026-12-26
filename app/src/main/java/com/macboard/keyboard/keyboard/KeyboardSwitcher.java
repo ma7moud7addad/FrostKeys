@@ -923,22 +923,32 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
     }
 
     private void setActiveExpandablePanel(@Nullable final ExpandablePanel panel) {
+        setActiveExpandablePanel(panel, 0);
+    }
+
+    private void setActiveExpandablePanel(
+            @Nullable final ExpandablePanel panel,
+            final int initialScalePercent
+    ) {
         if (isSuggestionDragRemoveActive()) {
             cancelSuggestionDragRemove();
         }
         final boolean allowExpand = panel != null && (mLatinIME == null || !mLatinIME.isFullscreenMode());
         final ExpandablePanel effectivePanel = allowExpand ? panel : null;
         if (mExpandablePanelController != null) {
-            mExpandablePanelController.attachPanel(effectivePanel);
+            mExpandablePanelController.attachPanel(
+                    effectivePanel,
+                    effectivePanel != null ? initialScalePercent : 0
+            );
         }
         setExpandablePanelWindowFullscreen(effectivePanel != null);
     }
 
     public void onEmojiSearchModeChanged(final boolean inSearchMode) {
         if (inSearchMode) {
-            setActiveExpandablePanel(null);
+            setActiveExpandablePanel(null, 0);
         } else if (isShowingEmojiPalettes()) {
-            setActiveExpandablePanel(mEmojiPalettesView);
+            setActiveExpandablePanel(mEmojiPalettesView, 0);
         }
     }
 
@@ -1200,7 +1210,10 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
                     mSuggestionStripView.setAccessPointMenuOpen(false);
                 }
                 updatePersistentEmojiRow();
-                setActiveExpandablePanel(mEmojiPalettesView);
+                setActiveExpandablePanel(
+                        mEmojiPalettesView,
+                        Settings.getValues().mInitialEmojiWindowScale
+                );
                 if (mCurrentInputView != null)
                     mCurrentInputView.requestLayout();
             }
@@ -1247,7 +1260,10 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
                     mSuggestionStripView.setAccessPointMenuOpen(false);
                 }
                 updatePersistentEmojiRow();
-                setActiveExpandablePanel(mClipboardHistoryView);
+                setActiveExpandablePanel(
+                        mClipboardHistoryView,
+                        Settings.getValues().mInitialClipboardWindowScale
+                );
                 if (mCurrentInputView != null)
                     mCurrentInputView.requestLayout();
             }

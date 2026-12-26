@@ -1457,4 +1457,6 @@ New dictionary:
     <string name="bottom_right_toolbar_key">Bottom-right button</string>
     <string name="toolbar_key_none">None</string>
     <string name="voice_long_press_protected_note">Long-press is reserved for Gemini AI Voice</string>
+    <string name="prefs_initial_clipboard_window_scale">Initial clipboard window scale</string>
+    <string name="prefs_initial_emoji_window_scale">Initial emoji window scale</string>
 </resources>

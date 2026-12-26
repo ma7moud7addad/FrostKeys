@@ -2,9 +2,23 @@
 
 package com.macboard.keyboard.keyboard
 
+import android.content.Context
+import android.view.inputmethod.EditorInfo
+import androidx.core.content.edit
+import androidx.test.core.app.ApplicationProvider
+import com.macboard.keyboard.latin.InputAttributes
+import com.macboard.keyboard.latin.settings.Defaults
+import com.macboard.keyboard.latin.settings.Settings
+import com.macboard.keyboard.latin.settings.SettingsValues
+import com.macboard.keyboard.latin.utils.prefs
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
+@RunWith(RobolectricTestRunner::class)
 class ExpandablePanelControllerTest {
 
     @Test
@@ -432,6 +446,100 @@ class ExpandablePanelControllerTest {
                 stepDy = 6f,
                 fraction = 0.8f,
                 touchSlopPx = slop,
+            )
+        )
+    }
+
+    @Test
+    fun initialTargetHeightComputesAndClampsOutOfRangeInputs() {
+        val maxDelta = 1000
+        assertEquals(0f, ExpandablePanelController.computeInitialTargetExtraHeightPx(maxDelta, 0), 0.001f)
+        assertEquals(500f, ExpandablePanelController.computeInitialTargetExtraHeightPx(maxDelta, 50), 0.001f)
+        assertEquals(1000f, ExpandablePanelController.computeInitialTargetExtraHeightPx(maxDelta, 100), 0.001f)
+        assertEquals(0f, ExpandablePanelController.computeInitialTargetExtraHeightPx(maxDelta, -25), 0.001f)
+        assertEquals(1000f, ExpandablePanelController.computeInitialTargetExtraHeightPx(maxDelta, 150), 0.001f)
+        assertEquals(0f, ExpandablePanelController.computeInitialTargetExtraHeightPx(0, 100), 0.001f)
+        assertEquals(0f, ExpandablePanelController.computeInitialTargetExtraHeightPx(-100, 50), 0.001f)
+    }
+
+    @Test
+    fun initialExpandDurationScalesWithDistanceAndUsesSymmetricEaseInOutCurve() {
+        assertEquals(240L, ExpandablePanelController.computeInitialExpandDurationMs(0f))
+        assertEquals(265L, ExpandablePanelController.computeInitialExpandDurationMs(0.25f))
+        assertEquals(290L, ExpandablePanelController.computeInitialExpandDurationMs(0.5f))
+        assertEquals(340L, ExpandablePanelController.computeInitialExpandDurationMs(1f))
+        assertEquals(240L, ExpandablePanelController.computeInitialExpandDurationMs(-0.5f))
+        assertEquals(340L, ExpandablePanelController.computeInitialExpandDurationMs(1.5f))
+
+        val interpolator = ExpandablePanelController.createInitialExpandInterpolator()
+        assertEquals(0f, interpolator.getInterpolation(0f), 0.001f)
+        assertEquals(0.5f, interpolator.getInterpolation(0.5f), 0.01f)
+        assertEquals(1f, interpolator.getInterpolation(1f), 0.001f)
+
+        val q1 = interpolator.getInterpolation(0.25f)
+        val q3 = interpolator.getInterpolation(0.75f)
+        // Ease-in-out starts slower than linear, ends slower than linear, and is symmetric around 0.5.
+        assertTrue(q1 < 0.25f, "Expected slow ease-in start at t=0.25, got $q1")
+        assertTrue(q3 > 0.75f, "Expected gentle ease-out landing at t=0.75, got $q3")
+        assertEquals(1f, q1 + q3, 0.01f)
+    }
+
+    @Test
+    fun independentClipboardAndEmojiScalesAndTwoStepCollapseFromIntermediateScale() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.prefs()
+        prefs.edit {
+            remove(Settings.PREF_INITIAL_CLIPBOARD_WINDOW_SCALE)
+            remove(Settings.PREF_INITIAL_EMOJI_WINDOW_SCALE)
+        }
+        val attrs = InputAttributes(EditorInfo(), false, context.packageName)
+        val defaults = SettingsValues(context, prefs, context.resources, attrs)
+        assertEquals(Defaults.PREF_INITIAL_CLIPBOARD_WINDOW_SCALE, defaults.mInitialClipboardWindowScale)
+        assertEquals(0, defaults.mInitialClipboardWindowScale)
+        assertEquals(Defaults.PREF_INITIAL_EMOJI_WINDOW_SCALE, defaults.mInitialEmojiWindowScale)
+        assertEquals(0, defaults.mInitialEmojiWindowScale)
+
+        // Independent settings: Clipboard = 100%, Emoji = 0%
+        prefs.edit {
+            putInt(Settings.PREF_INITIAL_CLIPBOARD_WINDOW_SCALE, 100)
+            putInt(Settings.PREF_INITIAL_EMOJI_WINDOW_SCALE, 0)
+        }
+        val custom = SettingsValues(context, prefs, context.resources, attrs)
+        assertEquals(100, custom.mInitialClipboardWindowScale)
+        assertEquals(0, custom.mInitialEmojiWindowScale)
+
+        // Parked at 50% intermediate scale: dragging up expands to 100%, dragging down collapses to 0%.
+        assertEquals(
+            1f,
+            ExpandablePanelController.resolveSettleTargetFraction(
+                currentFraction = 0.65f,
+                dragStartFraction = 0.5f,
+                screenVelocityYPxPerSec = 0f,
+                flingVelocityThresholdPxPerSec = 1000f,
+            )
+        )
+        assertEquals(
+            0f,
+            ExpandablePanelController.resolveSettleTargetFraction(
+                currentFraction = 0.35f,
+                dragStartFraction = 0.5f,
+                screenVelocityYPxPerSec = 0f,
+                flingVelocityThresholdPxPerSec = 1000f,
+            )
+        )
+
+        // 2-step Hide keyboard by swipe rule: swiping down from parked 50% (startedCollapsed = false)
+        // collapses to 0% and MUST NOT hide the keyboard.
+        assertFalse(
+            ExpandablePanelController.shouldTriggerSwipeDownToHide(
+                settingEnabled = true,
+                startedInHeader = true,
+                startedCollapsed = false,
+                didEnterExpansionDuringGesture = false,
+                didTriggerHideDuringGesture = false,
+                totalDx = 0f,
+                totalDy = 220f,
+                thresholdPx = 150f,
             )
         )
     }

@@ -85,6 +85,8 @@ fun AppearanceScreen(
             Settings.PREF_EMOJI_KEY_FIT else null,
         if (prefs.getInt(Settings.PREF_EMOJI_MAX_SDK, 0) >= 24)
             Settings.PREF_EMOJI_SKIN_TONE else null,
+        Settings.PREF_INITIAL_CLIPBOARD_WINDOW_SCALE,
+        Settings.PREF_INITIAL_EMOJI_WINDOW_SCALE,
     )
     androidx.compose.runtime.DisposableEffect(Unit) {
         onDispose {
@@ -332,6 +334,28 @@ fun createAppearanceSettings(context: Context) = listOf(
             "\uD83C\uDFFF" to "\uD83C\uDFFF"
         )
         ListPreference(setting, items, Defaults.PREF_EMOJI_SKIN_TONE) { KeyboardSwitcher.getInstance().setThemeNeedsReload() }
+    },
+    Setting(context, Settings.PREF_INITIAL_CLIPBOARD_WINDOW_SCALE, R.string.prefs_initial_clipboard_window_scale) { setting ->
+        SliderPreference(
+            name = setting.title,
+            key = setting.key,
+            default = Defaults.PREF_INITIAL_CLIPBOARD_WINDOW_SCALE,
+            range = com.macboard.keyboard.keyboard.ExpandablePanelController.INITIAL_SCALE_MIN_PERCENT.toFloat()..
+                com.macboard.keyboard.keyboard.ExpandablePanelController.INITIAL_SCALE_MAX_PERCENT.toFloat(),
+            stepSize = 5,
+            description = { "$it%" },
+        )
+    },
+    Setting(context, Settings.PREF_INITIAL_EMOJI_WINDOW_SCALE, R.string.prefs_initial_emoji_window_scale) { setting ->
+        SliderPreference(
+            name = setting.title,
+            key = setting.key,
+            default = Defaults.PREF_INITIAL_EMOJI_WINDOW_SCALE,
+            range = com.macboard.keyboard.keyboard.ExpandablePanelController.INITIAL_SCALE_MIN_PERCENT.toFloat()..
+                com.macboard.keyboard.keyboard.ExpandablePanelController.INITIAL_SCALE_MAX_PERCENT.toFloat(),
+            stepSize = 5,
+            description = { "$it%" },
+        )
     },
 )
 

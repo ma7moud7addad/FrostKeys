@@ -2,6 +2,9 @@
 
 package com.macboard.keyboard.keyboard
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.os.Build
 import android.os.SystemClock
@@ -10,6 +13,7 @@ import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowInsets
+import android.view.animation.PathInterpolator
 import androidx.dynamicanimation.animation.FloatValueHolder
 import androidx.dynamicanimation.animation.SpringAnimation
 import androidx.dynamicanimation.animation.SpringForce
@@ -52,11 +56,38 @@ class ExpandablePanelController(
         const val EXPANDED_HEIGHT_SCREEN_RATIO = 0.82f
         const val SETTLE_DRAG_THRESHOLD = 0.32f
         const val SWIPE_DOWN_TO_HIDE_THRESHOLD_DP = 50f
+        const val INITIAL_SCALE_MIN_PERCENT = 0
+        const val INITIAL_SCALE_MAX_PERCENT = 100
+        const val INITIAL_EXPAND_BASE_DURATION_MS = 240L
+        const val INITIAL_EXPAND_EXTRA_DURATION_MS = 100L
+        private const val INTERMEDIATE_DRAG_COMMIT_DELTA = 0.08f
         private const val MIN_TOP_VISIBLE_APP_STRIP_DP = 24f
         private const val MIN_EXPANDABLE_DELTA_DP = 48f
         private const val FLING_VELOCITY_MULTIPLIER = 3.5f
         private const val SPRING_STIFFNESS = 480f
         private const val SPRING_DAMPING = SpringForce.DAMPING_RATIO_NO_BOUNCY
+
+        @JvmStatic
+        fun clampInitialScalePercent(scalePercent: Int): Int =
+            scalePercent.coerceIn(INITIAL_SCALE_MIN_PERCENT, INITIAL_SCALE_MAX_PERCENT)
+
+        internal fun computeInitialTargetExtraHeightPx(
+            maxExpandDeltaPx: Int,
+            scalePercent: Int,
+        ): Float {
+            if (maxExpandDeltaPx <= 0) return 0f
+            val fraction = clampInitialScalePercent(scalePercent) / 100f
+            return maxExpandDeltaPx * fraction
+        }
+
+        internal fun computeInitialExpandDurationMs(targetFraction: Float): Long {
+            val clamped = targetFraction.coerceIn(0f, 1f)
+            return INITIAL_EXPAND_BASE_DURATION_MS +
+                (INITIAL_EXPAND_EXTRA_DURATION_MS * clamped).roundToInt().toLong()
+        }
+
+        internal fun createInitialExpandInterpolator(): PathInterpolator =
+            PathInterpolator(0.45f, 0f, 0.55f, 1f)
 
         internal fun resolveSettleTargetFraction(
             currentFraction: Float,
@@ -70,10 +101,17 @@ class ExpandablePanelController(
             if (screenVelocityYPxPerSec > flingVelocityThresholdPxPerSec) {
                 return 0f
             }
-            return if (dragStartFraction < 0.5f) {
-                if (currentFraction >= SETTLE_DRAG_THRESHOLD) 1f else 0f
-            } else {
-                if (currentFraction <= 1f - SETTLE_DRAG_THRESHOLD) 0f else 1f
+            if (dragStartFraction <= 0.05f) {
+                return if (currentFraction >= SETTLE_DRAG_THRESHOLD) 1f else 0f
+            }
+            if (dragStartFraction >= 0.95f) {
+                return if (currentFraction <= 1f - SETTLE_DRAG_THRESHOLD) 0f else 1f
+            }
+            val delta = currentFraction - dragStartFraction
+            return when {
+                delta >= INTERMEDIATE_DRAG_COMMIT_DELTA -> 1f
+                delta <= -INTERMEDIATE_DRAG_COMMIT_DELTA -> 0f
+                else -> dragStartFraction.coerceIn(0f, 1f)
             }
         }
 
@@ -190,12 +228,15 @@ class ExpandablePanelController(
     private var startedCollapsed = false
     private var didEnterExpansionDuringGesture = false
     private var didTriggerHideDuringGesture = false
+    private var didInterruptAnimationOnDown = false
     private var hasExceededSlop = false
     private var gestureLockedToChild = false
     private var activePointerId = MotionEvent.INVALID_POINTER_ID
     private var velocityTracker: VelocityTracker? = null
 
     private var springAnimation: SpringAnimation? = null
+    private var initialExpandAnimator: ValueAnimator? = null
+    private var pendingInitialExpandRunnable: Runnable? = null
 
     init {
         scrimView.setOnClickListener {
@@ -205,7 +246,9 @@ class ExpandablePanelController(
         }
     }
 
-    fun attachPanel(panel: ExpandablePanel?) {
+    @JvmOverloads
+    fun attachPanel(panel: ExpandablePanel?, initialScalePercent: Int = 0) {
+        cancelPendingInitialExpand()
         if (activePanel === panel) {
             if (panel == null) {
                 resetToCollapsedImmediate()
@@ -214,14 +257,24 @@ class ExpandablePanelController(
             }
             return
         }
+        // Step 1: Always switch & render the panel first at collapsed height (0%).
         resetToCollapsedImmediate()
         activePanel = panel
         if (panel != null) {
-            frameView.post {
-                if (activePanel === panel) {
-                    refreshMaxExpandDeltaIfCollapsed()
+            val clampedScale = clampInitialScalePercent(initialScalePercent)
+            val runnable = Runnable {
+                pendingInitialExpandRunnable = null
+                if (activePanel !== panel) return@Runnable
+                refreshMaxExpandDeltaIfCollapsed()
+                if (!panel.canExpandSheet() || isDragging) return@Runnable
+                // Step 2: Gracefully animate from 0f to configured initial target height.
+                val targetExtra = computeInitialTargetExtraHeightPx(maxExpandDeltaPx, clampedScale)
+                if (targetExtra > 0.5f) {
+                    animateInitialExpansionTo(targetExtra)
                 }
             }
+            pendingInitialExpandRunnable = runnable
+            frameView.post(runnable)
         }
     }
 
@@ -242,6 +295,7 @@ class ExpandablePanelController(
     fun collapseAnimated() {
         if (activePanel == null) return
         if (currentExtraHeightPx <= 0.5f && !isDragging && !isAnimating) {
+            cancelPendingInitialExpand()
             applyExpansion(0f)
             return
         }
@@ -251,6 +305,7 @@ class ExpandablePanelController(
     }
 
     fun resetToCollapsedImmediate() {
+        cancelPendingInitialExpand()
         val alreadyCollapsed = isAlreadyCollapsedAtRest(
             currentExtraHeightPx = currentExtraHeightPx,
             isDragging = isDragging,
@@ -309,10 +364,12 @@ class ExpandablePanelController(
         val action = ev.actionMasked
         when (action) {
             MotionEvent.ACTION_DOWN -> {
-                val wasCollapsed = currentExtraHeightPx <= 0.5f && !isAnimating
+                val wasAnimating = isAnimating
+                val wasCollapsed = currentExtraHeightPx <= 0.5f && !wasAnimating
                 cancelAnimation()
                 resetGestureState()
                 startedCollapsed = wasCollapsed
+                didInterruptAnimationOnDown = wasAnimating
                 activePointerId = ev.getPointerId(0)
                 downRawX = ev.rawX
                 downRawY = ev.rawY
@@ -457,6 +514,7 @@ class ExpandablePanelController(
                 }
                 val velocityY = if (action == MotionEvent.ACTION_UP) computeScreenVelocityY() else 0f
                 val wasDragging = isDragging
+                val interruptedAnimation = didInterruptAnimationOnDown
                 isDragging = false
                 resetGestureState()
                 clearVelocityTracker()
@@ -467,7 +525,7 @@ class ExpandablePanelController(
                 }
 
                 val handled = dispatchToSuper(ev)
-                if (maxExpandDeltaPx > 0 && currentExtraHeightPx > 0.5f &&
+                if (interruptedAnimation && maxExpandDeltaPx > 0 && currentExtraHeightPx > 0.5f &&
                     currentExtraHeightPx < maxExpandDeltaPx - 0.5f
                 ) {
                     settleSheet(0f)
@@ -550,6 +608,44 @@ class ExpandablePanelController(
         animateToExtraHeight(targetHeight, startVelocityPxPerSec = -screenVelocityYPxPerSec)
     }
 
+    private fun animateInitialExpansionTo(targetExtraHeightPx: Float) {
+        cancelAnimation()
+        if (maxExpandDeltaPx <= 0) return
+        val clampedTarget = targetExtraHeightPx.coerceIn(0f, maxExpandDeltaPx.toFloat())
+        if (clampedTarget <= 0.5f) return
+
+        val targetFraction = (clampedTarget / maxExpandDeltaPx.toFloat()).coerceIn(0f, 1f)
+        isAnimating = true
+        notifyTouchRegionIfChanged(force = false)
+
+        val animator = ValueAnimator.ofFloat(0f, clampedTarget).apply {
+            duration = computeInitialExpandDurationMs(targetFraction)
+            interpolator = createInitialExpandInterpolator()
+            addUpdateListener { anim ->
+                applyExpansion(anim.animatedValue as Float)
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                private var wasCanceled = false
+
+                override fun onAnimationCancel(animation: Animator) {
+                    wasCanceled = true
+                }
+
+                override fun onAnimationEnd(animation: Animator) {
+                    if (initialExpandAnimator === animation) {
+                        initialExpandAnimator = null
+                    }
+                    if (!wasCanceled) {
+                        isAnimating = false
+                        applyExpansion(clampedTarget)
+                    }
+                }
+            })
+        }
+        initialExpandAnimator = animator
+        animator.start()
+    }
+
     private fun animateToExtraHeight(targetExtraHeightPx: Float, startVelocityPxPerSec: Float) {
         cancelAnimation()
         val clampedTarget = targetExtraHeightPx.coerceIn(0f, maxExpandDeltaPx.toFloat())
@@ -585,7 +681,15 @@ class ExpandablePanelController(
         }
     }
 
+    private fun cancelPendingInitialExpand() {
+        pendingInitialExpandRunnable?.let { frameView.removeCallbacks(it) }
+        pendingInitialExpandRunnable = null
+    }
+
     private fun cancelAnimation() {
+        cancelPendingInitialExpand()
+        initialExpandAnimator?.cancel()
+        initialExpandAnimator = null
         springAnimation?.cancel()
         springAnimation = null
         isAnimating = false
@@ -730,6 +834,7 @@ class ExpandablePanelController(
         startedCollapsed = false
         didEnterExpansionDuringGesture = false
         didTriggerHideDuringGesture = false
+        didInterruptAnimationOnDown = false
         hasExceededSlop = false
         gestureLockedToChild = false
         activePointerId = MotionEvent.INVALID_POINTER_ID
